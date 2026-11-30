@@ -965,6 +965,17 @@ struct TasteDeckTests {
         #expect(card.captionLine == "Action · Sci-Fi · 1998 · TV")
     }
 
+    @Test("Taste Deck separates side swipe zones from More Info controls and yields compact outer edges")
+    func testTasteDeckTouchZonesAndEditorialSynopsis() {
+        #expect(TasteDeckTouchZones.isInSideSwipeZone(localX: 16, cardWidth: 340))
+        #expect(TasteDeckTouchZones.isInSideSwipeZone(localX: 320, cardWidth: 340))
+        #expect(!TasteDeckTouchZones.isInSideSwipeZone(localX: 170, cardWidth: 340))
+        #expect(!TasteDeckTouchZones.cardShouldClaimDrag(startLocalX: 10, cardWidth: 340, compactContainer: true))
+        #expect(TasteDeckTouchZones.cardShouldClaimDrag(startLocalX: 40, cardWidth: 340, compactContainer: true))
+        #expect(TasteDeckTouchZones.cardShouldClaimDrag(startLocalX: 10, cardWidth: 340, compactContainer: false))
+        #expect(TasteDeckTouchZones.editorialSynopsis("eren jaeger swore") == "Eren jaeger swore")
+    }
+
     @Test("Decodes a full taste profile vector")
     func testTasteProfileVectorDecoding() throws {
         let json = """

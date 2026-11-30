@@ -481,4 +481,29 @@ struct JourneyPolicyTests {
         #expect(KuroPopGestureDelegate.allowsPop(stackCount: 2, isTransitioning: false))
         #expect(!KuroPopGestureDelegate.allowsPop(stackCount: 3, isTransitioning: true))
     }
+
+    @Test("Root journey sheet allows left-side swipe dismiss only when unstacked and uncovered")
+    func rootEdgeDismissGesture() {
+        #expect(KuroPopGestureDelegate.allowsRootEdgeDismiss(
+            stackCount: 1, isTransitioning: false, hasPresentedSheet: false, isModalInPresentation: false
+        ))
+        #expect(!KuroPopGestureDelegate.allowsRootEdgeDismiss(
+            stackCount: 2, isTransitioning: false, hasPresentedSheet: false, isModalInPresentation: false
+        ))
+        #expect(!KuroPopGestureDelegate.allowsRootEdgeDismiss(
+            stackCount: 1, isTransitioning: true, hasPresentedSheet: false, isModalInPresentation: false
+        ))
+        #expect(!KuroPopGestureDelegate.allowsRootEdgeDismiss(
+            stackCount: 1, isTransitioning: false, hasPresentedSheet: true, isModalInPresentation: false
+        ))
+        #expect(!KuroPopGestureDelegate.allowsRootEdgeDismiss(
+            stackCount: 1, isTransitioning: false, hasPresentedSheet: false, isModalInPresentation: true
+        ))
+        #expect(KuroPopGestureDelegate.isRootLeftEdgeStart(localX: 0))
+        #expect(KuroPopGestureDelegate.isRootLeftEdgeStart(localX: 36))
+        #expect(!KuroPopGestureDelegate.isRootLeftEdgeStart(localX: 60))
+        #expect(KuroPopGestureDelegate.shouldCommitRootEdgeDismiss(translationX: 68, velocityX: 100))
+        #expect(KuroPopGestureDelegate.shouldCommitRootEdgeDismiss(translationX: 30, velocityX: 400))
+        #expect(!KuroPopGestureDelegate.shouldCommitRootEdgeDismiss(translationX: 20, velocityX: 150))
+    }
 }

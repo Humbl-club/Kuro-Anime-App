@@ -2598,6 +2598,29 @@ private struct TasteModeSwitch: View {
     }
 }
 
+/// Pure touch-zone policy for `TasteSwipeDeckStage`: keeps "More info" taps strictly on explicit
+/// info controls while leaving the left and right edges free for swiping.
+nonisolated enum TasteDeckTouchZones {
+    static let sideSwipeStripWidth: CGFloat = 52
+    static let outerEdgeGuardWidth: CGFloat = 18
+
+    static func isInSideSwipeZone(localX: CGFloat, cardWidth: CGFloat) -> Bool {
+        guard cardWidth > sideSwipeStripWidth * 2 else { return false }
+        return localX <= sideSwipeStripWidth || localX >= cardWidth - sideSwipeStripWidth
+    }
+
+    static func cardShouldClaimDrag(startLocalX: CGFloat, cardWidth: CGFloat, compactContainer: Bool) -> Bool {
+        guard cardWidth > outerEdgeGuardWidth * 2 else { return false }
+        guard compactContainer else { return true }
+        return startLocalX > outerEdgeGuardWidth && startLocalX < cardWidth - outerEdgeGuardWidth
+    }
+
+    static func editorialSynopsis(_ raw: String) -> String {
+        guard let first = raw.first, first.isLowercase else { return raw }
+        return String(first).uppercased() + raw.dropFirst()
+    }
+}
+
 private struct TasteSwipeDeckStage: View {
     private enum DeckExitDirection: Equatable {
         case left
@@ -2656,7 +2679,9 @@ private struct TasteSwipeDeckStage: View {
     @Environment(LibraryStore.self) private var library
     @Environment(LibraryActions.self) private var libraryActions
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var dragOffset: CGSize = .zero
+    @State private var ignoringCurrentCardDrag = false
     @State private var departingCards: [DepartingDeckCard] = []
     @State private var lastExitDirection: DeckExitDirection = .right
     @State private var undoFlyInCardId: String? = nil
@@ -2922,19 +2947,36 @@ private struct TasteSwipeDeckStage: View {
                     .rotationEffect(.degrees(activeTilt))
                     .opacity(cardOpacity)
                     .allowsHitTesting(isTop)
-                    .gesture(isTop ? cardDragGesture(for: card) : nil)
+                    .gesture(isTop ? cardDragGesture(for: card, cardWidth: size.width) : nil)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: size.height, alignment: .top)
     }
 
-    private func cardDragGesture(for card: TasteDeckCard) -> some Gesture {
-        DragGesture(minimumDistance: 10)
+    private func cardDragGesture(for card: TasteDeckCard, cardWidth: CGFloat) -> some Gesture {
+        let compactContainer = horizontalSizeClass != .regular
+        return DragGesture(minimumDistance: 10)
             .onChanged { value in
+                if dragOffset == .zero && !ignoringCurrentCardDrag {
+                    if !TasteDeckTouchZones.cardShouldClaimDrag(
+                        startLocalX: value.startLocation.x,
+                        cardWidth: cardWidth,
+                        compactContainer: compactContainer
+                    ) {
+                        ignoringCurrentCardDrag = true
+                        return
+                    }
+                }
+                guard !ignoringCurrentCardDrag else { return }
                 if undoFlyInCardId != nil { undoFlyInCardId = nil }
                 dragOffset = value.translation
             }
             .onEnded { value in
+                if ignoringCurrentCardDrag {
+                    ignoringCurrentCardDrag = false
+                    dragOffset = .zero
+                    return
+                }
                 let dx = value.translation.width
                 let dy = value.translation.height
                 let predictedDx = value.predictedEndTranslation.width
@@ -2995,102 +3037,170 @@ private struct TasteSwipeDeckStage: View {
         badgeOpacity: Double = 0
     ) -> some View {
         let synopsis = TextNormalization.sanitizeMediaDescription(card.synopsis)
+            .map(TasteDeckTouchZones.editorialSynopsis)
         let liveBadge = dragBadgeInfo(isTop: isTop)
         let resolvedBadgeLabel = forcedBadge ?? liveBadge?.label
         let resolvedBadgeOpacity = forcedBadge != nil ? badgeOpacity : (liveBadge?.opacity ?? 0)
-        let posterHeight = max(160, (height * 0.62).rounded(.down))
+        let chips = card.metaChips
+        let metaParts = [card.captionLine, chips.joined(separator: " · ")].filter { !$0.isEmpty }
+        let cornerRadius: CGFloat = 20
 
-        return Button {
-            onOpen(card)
-        } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                ZStack(alignment: .bottomLeading) {
-                    Color.clear
-                        .frame(maxWidth: .infinity)
-                        .frame(height: posterHeight)
-                        .overlay {
-                            KuroCachedAsyncImage(url: card.imageURL, maxPixelSize: 400) { phase in
-                                if case .success(let image) = phase {
-                                    image.resizable().scaledToFill()
-                                } else {
-                                    Color.kuroMissingArt
-                                }
-                            }
+        return ZStack {
+            Color.kuroMissingArt
+                .overlay {
+                    KuroCachedAsyncImage(url: card.imageURL, maxPixelSize: 1200) { phase in
+                        if case .success(let image) = phase {
+                            image.resizable().scaledToFill()
+                        } else {
+                            Color.kuroMissingArt
                         }
-                        .clipped()
-                    LinearGradient(
-                        colors: [.clear, Color.black.opacity(0.45)],
-                        startPoint: .center,
-                        endPoint: .bottom
-                    )
-                    .allowsHitTesting(false)
+                    }
+                }
+                .clipped()
+                .allowsHitTesting(false)
 
+            // Top vignette for readable score pill and info key on bright artwork.
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [Color.black.opacity(0.42), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 84)
+                Spacer(minLength: 0)
+            }
+            .allowsHitTesting(false)
+
+            // Deep editorial scrim lifting white type smoothly off full-bleed art.
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .clear, location: 0.36),
+                    .init(color: Color.black.opacity(0.32), location: 0.56),
+                    .init(color: Color.black.opacity(0.78), location: 0.76),
+                    .init(color: Color.black.opacity(0.94), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .allowsHitTesting(false)
+
+            VStack(spacing: 0) {
+                HStack(alignment: .center, spacing: 8) {
                     if let score = card.averageScore, score > 0 {
                         Text(String(format: "%.1f ★", Double(score) / 10.0))
                             .font(.kuroCustom(11, weight: .semibold, relativeTo: .caption1, maxSize: 18))
                             .monospacedDigit()
                             .foregroundStyle(Color.white)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Color.black.opacity(0.62), in: Capsule(style: .continuous))
-                            .padding(12)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.black.opacity(0.55), in: Capsule(style: .continuous))
+                            .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
+                            .allowsHitTesting(false)
                     }
+                    Spacer(minLength: 8)
+                    Button {
+                        onOpen(card)
+                    } label: {
+                        Image(systemName: "info")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.white)
+                            .frame(width: 34, height: 34)
+                            .background(Color.black.opacity(0.52), in: Circle())
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75))
+                            .frame(minWidth: 44, minHeight: 44, alignment: .topTrailing)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(KuroPressStyle(pressedScale: 0.92))
+                    .opacity(max(0, 1.0 - resolvedBadgeOpacity * 2.5))
+                    .allowsHitTesting(resolvedBadgeOpacity <= 0.05)
+                    .accessibilityLabel(german ? "Mehr Infos zu \(card.title)" : "More info about \(card.title)")
                 }
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(KuroCardText.sanitizeTitleForCard(card.title))
-                        .font(.kuroTitle(weight: .semibold))
-                        .foregroundStyle(Color.kuroInk)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
+                // Middle artwork bands (especially left/right side strips) remain non-tappable
+                // so side swipes never accidentally open the detail sheet.
+                Spacer(minLength: 0)
 
-                    let chips = card.metaChips
-                    let metaParts = [card.captionLine, chips.joined(separator: " · ")].filter { !$0.isEmpty }
-                    if !metaParts.isEmpty {
-                        Text(metaParts.joined(separator: " · "))
-                            .font(.kuroMeta())
-                            .monospacedDigit()
-                            .foregroundStyle(Color.kuroMuted)
-                            .lineLimit(1)
-                    }
-
-                    if let synopsis, !synopsis.isEmpty {
-                        Text(synopsis)
-                            .font(.kuroBody())
-                            .foregroundStyle(Color.kuroInkSecondary)
-                            .lineLimit(height > 460 ? 3 : 2)
+                // Dedicated bottom editorial "More info" panel (inset away from side swipe areas).
+                Button {
+                    onOpen(card)
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(KuroCardText.sanitizeTitleForCard(card.title))
+                            .font(.kuroEditorial(size: 22, weight: .semibold))
+                            .foregroundStyle(Color.white)
+                            .lineLimit(2)
                             .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
+
+                        if !metaParts.isEmpty {
+                            Text(metaParts.joined(separator: " · "))
+                                .font(.kuroMeta())
+                                .monospacedDigit()
+                                .foregroundStyle(Color.white.opacity(0.76))
+                                .lineLimit(1)
+                        }
+
+                        if let synopsis, !synopsis.isEmpty {
+                            Text(synopsis)
+                                .font(.kuroBody())
+                                .foregroundStyle(Color.white.opacity(0.88))
+                                .lineLimit(height > 460 ? 3 : 2)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Rectangle()
+                            .fill(Color.white.opacity(0.16))
+                            .frame(height: 0.75)
+                            .padding(.top, 4)
+
+                        HStack(spacing: 6) {
+                            Text(german ? "Mehr Infos" : "More info")
+                                .font(.kuroCustom(11.5, weight: .medium, relativeTo: .caption1, maxSize: 18))
+                                .foregroundStyle(Color.white.opacity(0.92))
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.84))
+                        }
+                        .padding(.top, 2)
                     }
-                    Spacer(minLength: 0)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .buttonStyle(KuroPressStyle(pressedScale: 0.985))
+                .padding(.horizontal, 18)
+                .padding(.bottom, 16)
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .background(Color.kuroPaper)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.kuroLine, lineWidth: 1))
-            .shadow(color: Color.black.opacity(isTop ? 0.08 : 0.02), radius: isTop ? 8 : 3, y: 3)
-            .overlay(alignment: .topTrailing) {
-                if let resolvedBadgeLabel, resolvedBadgeOpacity > 0.02 {
-                    Text(resolvedBadgeLabel)
-                        .font(.kuroCustom(12, weight: .bold, relativeTo: .caption1, maxSize: 20))
-                        .tracking(1.4)
-                        .foregroundStyle(Color.kuroCanvasHome)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Color.kuroInk, in: Capsule(style: .continuous))
-                        .scaleEffect(0.92 + 0.08 * resolvedBadgeOpacity)
-                        .opacity(resolvedBadgeOpacity)
-                        .padding(14)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+        .shadow(color: Color.black.opacity(isTop ? 0.20 : 0.06), radius: isTop ? 16 : 6, y: isTop ? 8 : 3)
+        .overlay(alignment: .topTrailing) {
+            if let resolvedBadgeLabel, resolvedBadgeOpacity > 0.02 {
+                Text(resolvedBadgeLabel)
+                    .font(.kuroCustom(12, weight: .bold, relativeTo: .caption1, maxSize: 20))
+                    .tracking(1.4)
+                    .foregroundStyle(Color.kuroCanvasHome)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.kuroInk, in: Capsule(style: .continuous))
+                    .scaleEffect(0.92 + 0.08 * resolvedBadgeOpacity)
+                    .opacity(resolvedBadgeOpacity)
+                    .padding(14)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     private func actionRow(for card: TasteDeckCard) -> some View {

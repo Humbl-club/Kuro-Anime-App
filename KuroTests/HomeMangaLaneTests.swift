@@ -455,6 +455,18 @@ struct HomeLayoutPolicyTests {
         ))
         #expect(KuroRootPanPolicy.effectiveHorizontalTranslation(dx: 24, vx: 300) > 60)
     }
+
+    @Test("KuroRootPanPolicy recognizes left/right side-edge swipes in the intended direction")
+    func rootPanSideEdgeSwipe() {
+        #expect(KuroRootPanPolicy.isSideEdgeSwipe(localX: 12, boundsWidth: 390, translationX: 16, velocityX: 180))
+        #expect(!KuroRootPanPolicy.isSideEdgeSwipe(localX: 12, boundsWidth: 390, translationX: -16, velocityX: -180))
+        #expect(KuroRootPanPolicy.isSideEdgeSwipe(localX: 376, boundsWidth: 390, translationX: -14, velocityX: -150))
+        #expect(!KuroRootPanPolicy.isSideEdgeSwipe(localX: 376, boundsWidth: 390, translationX: 14, velocityX: 150))
+        #expect(!KuroRootPanPolicy.isSideEdgeSwipe(localX: 195, boundsWidth: 390, translationX: 25, velocityX: 200))
+        #expect(!KuroRootPanPolicy.isSideEdgeSwipe(localX: 10, boundsWidth: 40, translationX: 10, velocityX: 100))
+        #expect(KuroRootPanPolicy.sideEdgeStep(isLeftEdge: true) == -1)
+        #expect(KuroRootPanPolicy.sideEdgeStep(isLeftEdge: false) == 1)
+    }
 }
 
 // MARK: - Fixture renders (evidence; PNGs only with TEST_RUNNER_KURO_WRITE_SNAPSHOTS=1)

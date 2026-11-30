@@ -135,11 +135,14 @@ struct DiscoverCoverStory: View {
             if usesWarmPaperSpread {
                 RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
                     .strokeBorder(Color.black.opacity(0.10), lineWidth: 1)
+            } else {
+                RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
             }
         }
-        .shadow(color: Color.black.opacity(usesWarmPaperSpread ? 0.06 : 0.10),
-                radius: usesWarmPaperSpread ? 8 : 10,
-                y: usesWarmPaperSpread ? 3 : 4)
+        .shadow(color: Color.black.opacity(usesWarmPaperSpread ? 0.06 : 0.14),
+                radius: usesWarmPaperSpread ? 8 : 12,
+                y: usesWarmPaperSpread ? 3 : 5)
         .animation(KuroMotion.playsMotionNow(reduceMotion: reduceMotion) ? KuroMotion.medium : nil, value: material)
     }
 
@@ -158,12 +161,15 @@ struct DiscoverCoverStory: View {
                         .clipped()
                         .kuroZoomSource(zoomID)
                         .overlay {
-                            // A 1 pt light rim and a soft shade over the lower half.
+                            // Seamless immersive gradient blend into the extracted material foot.
                             ZStack {
-                                LinearGradient(colors: [.clear, Color.black.opacity(0.18)],
-                                               startPoint: .center, endPoint: .bottom)
+                                LinearGradient(
+                                    colors: [.clear, material.base.color.opacity(0.55), material.base.color],
+                                    startPoint: .center,
+                                    endPoint: .bottom
+                                )
                                 UnevenRoundedRectangle(topLeadingRadius: Self.radius, topTrailingRadius: Self.radius, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.15), lineWidth: 1)
+                                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
                             }
                             .allowsHitTesting(false)
                         }
