@@ -40,16 +40,18 @@ select tests.ok('PUBLIC holds no table-level SELECT on any listed table either',
   (select coalesce(bool_and(not exists (select 1 from aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) x
                                          where x.grantee = 0 and x.privilege_type = 'SELECT')), true)
      from anilist_tables t join pg_class c on c.oid = ('public.' || t.tbl)::regclass));
--- Granted list equals the columns minus anilist_id.
-select tests.eq('granted columns (anon) = all columns minus anilist_id, on every listed table',
+-- Granted list equals the columns minus anilist_id (and updated_at_anilist on anime/manga).
+select tests.eq('granted columns (anon) = all non-private columns, on every listed table',
   (select count(*) from anilist_tables t
     join pg_attribute a on a.attrelid = ('public.' || t.tbl)::regclass and a.attnum > 0 and not a.attisdropped
-   where a.attname <> 'anilist_id' and not has_column_privilege('anon', ('public.' || t.tbl)::regclass, a.attname, 'select')),
+   where not (a.attname = 'anilist_id' or (t.tbl in ('anime', 'manga') and a.attname = 'updated_at_anilist'))
+     and not has_column_privilege('anon', ('public.' || t.tbl)::regclass, a.attname, 'select')),
   0::bigint);
-select tests.eq('granted columns (authenticated) = all columns minus anilist_id, on every listed table',
+select tests.eq('granted columns (authenticated) = all non-private columns, on every listed table',
   (select count(*) from anilist_tables t
     join pg_attribute a on a.attrelid = ('public.' || t.tbl)::regclass and a.attnum > 0 and not a.attisdropped
-   where a.attname <> 'anilist_id' and not has_column_privilege('authenticated', ('public.' || t.tbl)::regclass, a.attname, 'select')),
+   where not (a.attname = 'anilist_id' or (t.tbl in ('anime', 'manga') and a.attname = 'updated_at_anilist'))
+     and not has_column_privilege('authenticated', ('public.' || t.tbl)::regclass, a.attname, 'select')),
   0::bigint);
 select tests.ok('service_role still reads anilist_id (importers and the crosswalk)',
   (select coalesce(bool_and(has_column_privilege('service_role', ('public.' || tbl)::regclass, 'anilist_id', 'select')), true) from anilist_tables));
@@ -71,6 +73,10 @@ select tests.make_user(1261);
 select tests.as_user(tests.uid(1261));
 select tests.eq('authenticated reads named catalogue columns', (select count(*) from public.manga where id = 1260101), 1::bigint);
 select tests.denied('authenticated cannot select manga.anilist_id', $q$select anilist_id from public.manga where id = 1260101$q$);
+select tests.ok('no client role may SELECT updated_at_anilist on anime or manga',
+  (select coalesce(bool_and(not has_column_privilege(r, ('public.' || tbl)::regclass, 'updated_at_anilist', 'select')), true)
+     from unnest(array['anime', 'manga']) tbl, unnest(array['anon', 'authenticated']) r
+    where exists (select 1 from pg_attribute a where a.attrelid = ('public.' || tbl)::regclass and a.attname = 'updated_at_anilist' and not a.attisdropped)));
 select tests.reset();
 
 -- ---- 2. matviews ----------------------------------------------------------------------
@@ -82,6 +88,10 @@ select tests.eq('the four trending / top-rated matviews exist',
 select tests.ok('no public matview or view readable by a client has an anilist_id column',
   not exists (select 1 from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
               where n.nspname = 'public' and c.relkind in ('m', 'v') and a.attname = 'anilist_id' and not a.attisdropped
+                and (has_table_privilege('anon', c.oid, 'select') or has_table_privilege('authenticated', c.oid, 'select'))));
+select tests.ok('no public matview readable by a client carries updated_at_anilist or site_url',
+  not exists (select 1 from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
+              where n.nspname = 'public' and c.relkind = 'm' and a.attname in ('updated_at_anilist', 'site_url') and not a.attisdropped
                 and (has_table_privilege('anon', c.oid, 'select') or has_table_privilege('authenticated', c.oid, 'select'))));
 select tests.ok('each rebuilt matview keeps its unique id index (REFRESH CONCURRENTLY) and client SELECT',
   (select bool_and(exists (select 1 from pg_indexes i where i.schemaname = 'public' and i.tablename = m and i.indexname = m || '_id_uidx')

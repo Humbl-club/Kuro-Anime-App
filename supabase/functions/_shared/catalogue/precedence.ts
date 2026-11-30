@@ -166,15 +166,19 @@ function dateBoundsMs(d: PartialDate): { earliest: number; latest: number } {
   return { earliest, latest };
 }
 
+const RELEASING_WINDOW_MS = 180 * 86_400_000;
+const LONG_RUNNING_EPISODE_THRESHOLD = 50;
+
 /**
  * Derives anime release status from canonical start/end dates and format when no source gives a status string.
- * Conservative on incomplete dates: year-only dates in the current year return null rather than guessing.
+ * Conservative on incomplete dates: never guesses RELEASING for older finite seasons lacking an end date.
  */
 export function deriveAnimeStatus(
   start: PartialDate | null,
   end: PartialDate | null,
   format: string | null,
   nowMs: number,
+  episodes: number | null = null,
 ): DerivedAnimeStatus | null {
   if (end) {
     const eb = dateBoundsMs(end);
@@ -186,7 +190,10 @@ export function deriveAnimeStatus(
   if (format?.toUpperCase() === "MOVIE" && sb.latest + 7 * 86_400_000 < nowMs) {
     return "FINISHED";
   }
-  if (sb.latest <= nowMs) return "RELEASING";
+  if (sb.latest <= nowMs) {
+    if (nowMs - sb.earliest <= RELEASING_WINDOW_MS) return "RELEASING";
+    if (episodes !== null && episodes >= LONG_RUNNING_EPISODE_THRESHOLD) return "RELEASING";
+  }
   return null;
 }
 

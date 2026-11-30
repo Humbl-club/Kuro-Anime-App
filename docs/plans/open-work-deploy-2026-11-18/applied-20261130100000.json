@@ -1,0 +1,26 @@
+{
+  "migration": {
+    "version": "20261130100000",
+    "name": "anilist_wire_cleanup_v1",
+    "file": "supabase/prepared-migrations/20261130100000_anilist_wire_cleanup_v1.sql",
+    "md5": "c4086554f98af52a6975ebba8cd97ae3",
+    "sha256": "2c921eef7809e9a5e1806b660b583f99a892fee44dcfeed1816024e85671a33b",
+    "bytes": 7968
+  },
+  "started_at": "2026-11-30T20:19:49.992599+00:00",
+  "finished_at": "2026-11-30T20:19:54.349095+00:00",
+  "api_result": [
+    {
+      "similarity": 0
+    }
+  ],
+  "verify": [
+    {
+      "version": "20261130100000",
+      "name": "anilist_wire_cleanup_v1",
+      "n": 1,
+      "s1_md5": "c4086554f98af52a6975ebba8cd97ae3",
+      "s1_len": 7968
+    }
+  ]
+}

@@ -88,12 +88,44 @@ Deno.test("adultStaysAdultAndGoesToReview", async () => {
 });
 
 Deno.test("sourceSaysAdultWinsAndIsListedAsNewlyAdult", async () => {
-  const adultAnn = { ...annRecord, genres: ["erotica"] };
+  const adultAnn = { ...annRecord, objectionable: "AO" };
   const db = animeDb({ records: [] });
   db.tables.catalogue_source_records = db.tables.catalogue_source_records.map((r) => (r.source === "ann" ? { ...r, payload: adultAnn } : r));
   await compose({ supabase: db.client }, "anime", [1]);
   assert.equal(shadow(db, "is_adult")?.value, true);
   assert.equal((shadow(db, "review:adult")?.value as { reason: string }).reason, "newly_adult");
+});
+
+Deno.test("seinenEroticaWithoutAOAndMuAdultGenreStayNonAdult", async () => {
+  const seinenAnn = { ...annRecord, genres: ["action", "erotica"], themes: ["demons"], objectionable: "MA" };
+  const db = animeDb({ records: [] });
+  db.tables.catalogue_source_records = db.tables.catalogue_source_records.map((r) => (r.source === "ann" ? { ...r, payload: seinenAnn } : r));
+  await compose({ supabase: db.client }, "anime", [1]);
+  assert.equal(shadow(db, "is_adult")?.value, false);
+  assert.equal(shadow(db, "review:adult"), undefined);
+
+  const seinenMu = { ...muRecord, genres: ["Action", "Adult", "Seinen"] };
+  const mdb = fakeSupabase({
+    tables: {
+      manga: [{ id: 5, is_adult: false }],
+      catalogue_id_links: [link("manga", 5, "mangaupdates", String(muRecord.seriesId))],
+      catalogue_source_records: [rec("mangaupdates", String(muRecord.seriesId), "manga", seinenMu)],
+    },
+  });
+  await compose({ supabase: mdb.client }, "manga", [5]);
+  assert.equal(shadow(mdb, "is_adult", 5)?.value, false);
+  assert.equal(shadow(mdb, "review:adult", 5), undefined);
+});
+
+Deno.test("wikidataSeason1SuffixIsStrippedFromAnimeEnglishTitle", async () => {
+  const db = animeDb();
+  db.tables.catalogue_source_records = db.tables.catalogue_source_records.map((r) =>
+    r.source === "wikidata"
+      ? { ...r, payload: { ...(r.payload as object), props: { ...(r.payload as { props: Record<string, string[]> }).props, "label:en": ["Demon Slayer: Kimetsu no Yaiba, season 1"] } } }
+      : r
+  );
+  await compose({ supabase: db.client }, "anime", [1]);
+  assert.equal(shadow(db, "title_english")?.value, "Demon Slayer: Kimetsu no Yaiba");
 });
 
 Deno.test("noAdultDataKeepsTodayWithoutReview", async () => {

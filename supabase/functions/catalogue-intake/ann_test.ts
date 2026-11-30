@@ -6,6 +6,7 @@ import { PoliteLimiter } from "../_shared/polite_fetch.ts";
 import { createSourceClient } from "../_shared/catalogue/source_http.ts";
 import { fakeSupabase, queuedFetch } from "./fake_supabase.ts";
 import { ANN_REPORT_URL, annFetch, annMatch, parseAnnApi, parseAnnReport, runAnn } from "./ann.ts";
+import { annDates, isAnnAdult } from "./map_ann.ts";
 
 const fast = { sleep: () => Promise.resolve(), now: () => 0, random: () => 0 };
 import { ANN_API_BATCH, ANN_API_ONE, ANN_REPORT_SAMPLE } from "./fixtures/ann_fixtures.ts";
@@ -293,4 +294,19 @@ Deno.test("retryAfterPausesAndKeepsCursor", async () => {
   assert.equal(after.cursor.fetch_after_link, 0, "the fetch cursor did not move");
   assert.equal(JSON.stringify(db.tables.import_track_state[0].last_results).includes("fetch_after_link\":0"), true);
   assert.ok(before.includes("fetch_after_link"));
+});
+
+Deno.test("annDatesAndAdultIgnorePartialEpisodeRangesAndNonAoErotica", () => {
+  assert.deepEqual(annDates("1999-10-20 to 2024-10-13 (eps. 1-1122)"), {
+    start: { year: 1999, month: 10, day: 20 },
+    end: null,
+  });
+  assert.deepEqual(annDates("2017-01-18 to 2017-04-05"), {
+    start: { year: 2017, month: 1, day: 18 },
+    end: { year: 2017, month: 4, day: 5 },
+  });
+  const base = parseAnnApi(ANN_API_ONE).records[0];
+  assert.equal(isAnnAdult({ ...base, genres: ["action", "erotica"], themes: ["demons"], objectionable: "MA" }), false);
+  assert.equal(isAnnAdult({ ...base, genres: ["romance"], themes: [], objectionable: "AO" }), true);
+  assert.equal(isAnnAdult({ ...base, genres: [], themes: ["hentai"], objectionable: "TA" }), true);
 });

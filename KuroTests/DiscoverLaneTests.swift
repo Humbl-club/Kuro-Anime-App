@@ -9,6 +9,7 @@
 
 import Foundation
 import KuroCore
+import Synchronization
 import Testing
 @testable import Kuro
 
@@ -156,6 +157,80 @@ struct DiscoverBundleOncePerLaunchTests {
         #expect(!DiscoveryTransport.failedBeforeSending(URLError(.timedOut)))
         #expect(!DiscoveryTransport.failedBeforeSending(URLError(.networkConnectionLost)))
         #expect(!DiscoveryTransport.failedBeforeSending(CancellationError()))
+    }
+
+    @Test("In-flight bundle cancelled by account transition recovers once when caller task is still alive")
+    func accountWorkCancellationRecoversWhenCallerAlive() async throws {
+        let gate = StubGate()
+        defer { gate.open() }
+        let calls = Mutex(0)
+        let harness = try PublicDataHarness { request in
+            guard request.resource == "rpc/discover_bundle" else { return .emptyArray }
+            let n = calls.withLock { count in
+                count += 1
+                return count
+            }
+            if n == 1 {
+                return PublicRowJSON.bundle(newToYou: [101]).held(by: gate)
+            }
+            return PublicRowJSON.bundle(newToYou: [202])
+        }
+        let discovery = harness.service.discovery
+        let load = Task { @MainActor in await discovery.fetchDiscoverBundle() }
+        _ = await harness.server.waitForRequest { $0.resource == "rpc/discover_bundle" }
+        discovery.cancelAccountWork()
+        let recovered = await load.value
+        #expect(recovered?.anime.newToYou.map(\.id) == [202])
+        #expect(harness.requests(to: "rpc/discover_bundle").count == 2)
+        await harness.tearDown()
+    }
+
+    @Test("In-flight bundle cancelled with the caller task does not retry")
+    func callerTaskCancellationDoesNotRetry() async throws {
+        let gate = StubGate()
+        defer { gate.open() }
+        let harness = try PublicDataHarness { request in
+            guard request.resource == "rpc/discover_bundle" else { return .emptyArray }
+            return PublicRowJSON.bundle(newToYou: [101]).held(by: gate)
+        }
+        let discovery = harness.service.discovery
+        let load = Task { @MainActor in await discovery.fetchDiscoverBundle() }
+        _ = await harness.server.waitForRequest { $0.resource == "rpc/discover_bundle" }
+        load.cancel()
+        discovery.cancelAccountWork()
+        let result = await load.value
+        #expect(result == nil)
+        #expect(harness.requests(to: "rpc/discover_bundle").count == 1)
+        await harness.tearDown()
+    }
+
+    @Test("In-flight bundle cancelled by account switch or sign-out never retries across account boundaries")
+    func accountSwitchCancellationDoesNotRetryAcrossAccounts() async throws {
+        let gate = StubGate()
+        defer { gate.open() }
+        let calls = Mutex(0)
+        let harness = try PublicDataHarness { request in
+            guard request.resource == "rpc/discover_bundle" else { return .emptyArray }
+            let n = calls.withLock { count in
+                count += 1
+                return count
+            }
+            if n == 1 {
+                return PublicRowJSON.bundle(newToYou: [101]).held(by: gate)
+            }
+            return PublicRowJSON.bundle(newToYou: [202])
+        }
+        let service = harness.service
+        let discovery = service.discovery
+        await service.session.applySession(userId: LifecycleFixtures.userA, email: "a@example.com")
+        let load = Task { @MainActor in await discovery.fetchDiscoverBundle() }
+        _ = await harness.server.waitForRequest { $0.resource == "rpc/discover_bundle" }
+        await service.session.applySession(userId: LifecycleFixtures.userB, email: "b@example.com")
+        let result = await load.value
+        #expect(result == nil)
+        #expect(discovery.discoverBundleCache.isEmpty)
+        #expect(harness.requests(to: "rpc/discover_bundle").count == 1)
+        await harness.tearDown()
     }
 
     @Test("Synchronous warm bundle and daily feature caches return at 0 ms on the same Berlin day and clear on sign-out")

@@ -52,6 +52,7 @@ struct TastePicksView: View {
     @State private var inlineDeck = TasteInlineDeckController()
     @State private var feedScrollPosition = ScrollPosition(edge: .top)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     private let cap = 8
 
@@ -62,7 +63,9 @@ struct TastePicksView: View {
     var body: some View {
         let german = KuroLocale.isGerman
         GeometryReader { geo in
-            let width = geo.size.width
+            let width = horizontalSizeClass == .regular
+                ? min(geo.size.width, KuroReadableWidth.maxWidth)
+                : geo.size.width
             if showsDeckStage && browseMode == .deck {
                 pureDeckMode(width: width, german: german)
             } else {
@@ -78,6 +81,7 @@ struct TastePicksView: View {
                         retry: { Task { await load() } },
                         onFeedback: { card, feedback in recordFeedback(feedback, card: card) }
                     )
+                    .kuroReadableWidth()
                 }
                 .scrollPosition($feedScrollPosition)
                 .scrollDisabled(false)
@@ -167,6 +171,7 @@ struct TastePicksView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(width: width, alignment: .topLeading)
+        .kuroReadableWidth()
         .frame(maxHeight: .infinity, alignment: .top)
         .background(TastePageContent.canvas(for: medium).ignoresSafeArea())
     }

@@ -32,6 +32,7 @@ struct EditorialCollectionView: View {
     @Environment(CustomListsStore.self) private var customLists: CustomListsStore?
     @Environment(\.kuroRoutes) private var routes
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var medium: MediaKind = .anime
     /// The last medium chosen here (a per-device convenience; "" until the first choice).
@@ -218,7 +219,9 @@ struct EditorialCollectionView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let width = geometry.size.width
+            let width = horizontalSizeClass == .regular
+                ? min(geometry.size.width, KuroReadableWidth.maxWidth)
+                : geometry.size.width
             let gutter = FolioPolicy.gutter(forWidth: width)
             let allLoaded = loadedItems
             let rows = filterVisibleItems(from: allLoaded)
@@ -238,6 +241,7 @@ struct EditorialCollectionView: View {
                         .animation(KuroMotion.playsMotionNow(reduceMotion: reduceMotion) ? .easeOut(duration: 0.16) : nil, value: status)
                     Color.clear.frame(height: KuroDesignSpacing.xl)
                 }
+                .kuroReadableWidth()
             }
             .scrollPosition($scrollPosition)
             .scrollDismissesKeyboard(.interactively)
@@ -263,6 +267,7 @@ struct EditorialCollectionView: View {
                     }
                 }
                 .padding(.bottom, isSelecting && !selectedKeys.isEmpty ? 0 : KuroDesignSpacing.sm)
+                .kuroReadableWidth()
                 .kuroAnimation(KuroMotion.settle, value: notice?.id)
             }
         }

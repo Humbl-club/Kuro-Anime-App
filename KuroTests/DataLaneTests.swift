@@ -41,11 +41,11 @@ struct CatalogColumnListTests {
         }
     }
 
-    @Test("The internal-column guard: safety_* and synopsis_enhanced_* (but the state gate) and description_normalized")
+    @Test("The internal-column guard: safety_*, synopsis_enhanced_* (but the state gate), description_normalized, and site_url")
     func internalColumnGuard() {
         for hidden in ["safety_state", "safety_model_rationale", "safety_last_error", "synopsis_enhanced_last_error",
                          "synopsis_enhanced_source", "synopsis_enhanced_model", "synopsis_enhanced_retry_count",
-                         "description_normalized", " safety_blocked "] {
+                         "description_normalized", "site_url", " safety_blocked "] {
             #expect(CatalogColumns.isInternalColumn(hidden), "\(hidden)")
         }
         for allowed in ["synopsis_enhanced", "synopsis_enhanced_state", "description", "id", "is_adult", "genres"] {

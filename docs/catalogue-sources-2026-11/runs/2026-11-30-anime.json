@@ -1,0 +1,2246 @@
+{
+  "run_id": "2026-11-30-anime",
+  "medium": "anime",
+  "generated_at": "2026-11-30T20:36:16.396Z",
+  "rpc": "catalogue_shadow_report_v1",
+  "report": {
+    "adult": {
+      "newly_adult": 9,
+      "review_size": 66,
+      "becomes_non_adult": 0
+    },
+    "tiers": {
+      "all": 22417,
+      "top1k": 1000,
+      "top5k": 5000,
+      "curated": 564,
+      "in_lists": 58
+    },
+    "groups": {
+      "adult": {
+        "all": {
+          "total": 22417,
+          "agreed": 7841,
+          "covered": 7850,
+          "compared": 7850,
+          "disagree_sample": [
+            {
+              "id": 6475,
+              "today": false,
+              "shadow": true
+            },
+            {
+              "id": 8363,
+              "today": false,
+              "shadow": true
+            },
+            {
+              "id": 10126,
+              "today": false,
+              "shadow": true
+            },
+            {
+              "id": 10136,
+              "today": false,
+              "shadow": true
+            },
+            {
+              "id": 10765,
+              "today": false,
+              "shadow": true
+            },
+            {
+              "id": 32586,
+              "today": false,
+              "shadow": true
+            },
+            {
+              "id": 45057,
+              "today": false,
+              "shadow": true
+            },
+            {
+              "id": 60404,
+              "today": false,
+              "shadow": true
+            },
+            {
+              "id": 63549,
+              "today": false,
+              "shadow": true
+            }
+          ]
+        },
+        "top1k": {
+          "total": 1000,
+          "agreed": 788,
+          "covered": 788,
+          "compared": 788,
+          "disagree_sample": []
+        },
+        "top5k": {
+          "total": 5000,
+          "agreed": 3397,
+          "covered": 3399,
+          "compared": 3399,
+          "disagree_sample": [
+            {
+              "id": 32586,
+              "today": false,
+              "shadow": true
+            },
+            {
+              "id": 60404,
+              "today": false,
+              "shadow": true
+            }
+          ]
+        },
+        "curated": {
+          "total": 564,
+          "agreed": 475,
+          "covered": 475,
+          "compared": 475,
+          "disagree_sample": []
+        },
+        "in_lists": {
+          "total": 58,
+          "agreed": 44,
+          "covered": 44,
+          "compared": 44,
+          "disagree_sample": []
+        }
+      },
+      "titles": {
+        "all": {
+          "total": 22417,
+          "agreed": 3792,
+          "covered": 10166,
+          "compared": 5658,
+          "disagree_sample": [
+            {
+              "id": 7,
+              "today": "Hunter x Hunter (2011)",
+              "shadow": "Hunter × Hunter"
+            },
+            {
+              "id": 20,
+              "today": "Attack on Titan Final Season",
+              "shadow": "Attack on Titan: The Final Season"
+            },
+            {
+              "id": 28,
+              "today": "Re:ZERO -Starting Life in Another World-",
+              "shadow": "Re:Zero"
+            },
+            {
+              "id": 103,
+              "today": "KONOSUBA -God's blessing on this wonderful world!",
+              "shadow": "KonoSuba"
+            },
+            {
+              "id": 114,
+              "today": "JoJo's Bizarre Adventure (TV)",
+              "shadow": "JoJo's Bizarre Adventure"
+            },
+            {
+              "id": 126,
+              "today": "The Future Diary",
+              "shadow": "Future Diary"
+            },
+            {
+              "id": 127,
+              "today": "Kaguya-sama: Love is War?",
+              "shadow": "Kaguya-sama: Love Is War, season 2"
+            },
+            {
+              "id": 135,
+              "today": "Food Wars!",
+              "shadow": "Food Wars! Shokugeki no Soma"
+            },
+            {
+              "id": 136,
+              "today": "Tokyo Ghoul √A",
+              "shadow": "Tokyo Ghoul 2nd Season"
+            },
+            {
+              "id": 138,
+              "today": "Anohana: The Flower We Saw That Day",
+              "shadow": "Anohana"
+            },
+            {
+              "id": 139,
+              "today": "HAIKYU!! 2nd Season",
+              "shadow": "Haikyu!!, season 2"
+            },
+            {
+              "id": 143,
+              "today": "Overlord",
+              "shadow": "Overlord season 1"
+            },
+            {
+              "id": 145,
+              "today": "Frieren: Beyond Journey’s End",
+              "shadow": "Frieren"
+            },
+            {
+              "id": 151,
+              "today": "KONOSUBA -God's blessing on this wonderful world! 2",
+              "shadow": "KonoSuba, season 2"
+            },
+            {
+              "id": 156,
+              "today": "HAIKYU!! 3rd Season",
+              "shadow": "Haikyū!! Karasuno High School vs Shiratorizawa Academy"
+            },
+            {
+              "id": 170,
+              "today": "Demon Slayer: Kimetsu no Yaiba Swordsmith Village Arc",
+              "shadow": "Demon Slayer: Kimetsu no Yaiba, season 3"
+            },
+            {
+              "id": 178,
+              "today": "DAN DA DAN",
+              "shadow": "Dandadan"
+            },
+            {
+              "id": 179,
+              "today": "Seraph of the End: Vampire Reign",
+              "shadow": "Seraph of the End"
+            },
+            {
+              "id": 189,
+              "today": "Hell’s Paradise",
+              "shadow": "Hell's Paradise: Jigokuraku"
+            },
+            {
+              "id": 216,
+              "today": "High School of the Dead",
+              "shadow": "Highschool of the Dead"
+            }
+          ]
+        },
+        "top1k": {
+          "total": 1000,
+          "agreed": 698,
+          "covered": 925,
+          "compared": 896,
+          "disagree_sample": [
+            {
+              "id": 7,
+              "today": "Hunter x Hunter (2011)",
+              "shadow": "Hunter × Hunter"
+            },
+            {
+              "id": 20,
+              "today": "Attack on Titan Final Season",
+              "shadow": "Attack on Titan: The Final Season"
+            },
+            {
+              "id": 28,
+              "today": "Re:ZERO -Starting Life in Another World-",
+              "shadow": "Re:Zero"
+            },
+            {
+              "id": 103,
+              "today": "KONOSUBA -God's blessing on this wonderful world!",
+              "shadow": "KonoSuba"
+            },
+            {
+              "id": 114,
+              "today": "JoJo's Bizarre Adventure (TV)",
+              "shadow": "JoJo's Bizarre Adventure"
+            },
+            {
+              "id": 126,
+              "today": "The Future Diary",
+              "shadow": "Future Diary"
+            },
+            {
+              "id": 127,
+              "today": "Kaguya-sama: Love is War?",
+              "shadow": "Kaguya-sama: Love Is War, season 2"
+            },
+            {
+              "id": 135,
+              "today": "Food Wars!",
+              "shadow": "Food Wars! Shokugeki no Soma"
+            },
+            {
+              "id": 136,
+              "today": "Tokyo Ghoul √A",
+              "shadow": "Tokyo Ghoul 2nd Season"
+            },
+            {
+              "id": 138,
+              "today": "Anohana: The Flower We Saw That Day",
+              "shadow": "Anohana"
+            },
+            {
+              "id": 139,
+              "today": "HAIKYU!! 2nd Season",
+              "shadow": "Haikyu!!, season 2"
+            },
+            {
+              "id": 143,
+              "today": "Overlord",
+              "shadow": "Overlord season 1"
+            },
+            {
+              "id": 145,
+              "today": "Frieren: Beyond Journey’s End",
+              "shadow": "Frieren"
+            },
+            {
+              "id": 151,
+              "today": "KONOSUBA -God's blessing on this wonderful world! 2",
+              "shadow": "KonoSuba, season 2"
+            },
+            {
+              "id": 156,
+              "today": "HAIKYU!! 3rd Season",
+              "shadow": "Haikyū!! Karasuno High School vs Shiratorizawa Academy"
+            },
+            {
+              "id": 170,
+              "today": "Demon Slayer: Kimetsu no Yaiba Swordsmith Village Arc",
+              "shadow": "Demon Slayer: Kimetsu no Yaiba, season 3"
+            },
+            {
+              "id": 178,
+              "today": "DAN DA DAN",
+              "shadow": "Dandadan"
+            },
+            {
+              "id": 179,
+              "today": "Seraph of the End: Vampire Reign",
+              "shadow": "Seraph of the End"
+            },
+            {
+              "id": 189,
+              "today": "Hell’s Paradise",
+              "shadow": "Hell's Paradise: Jigokuraku"
+            },
+            {
+              "id": 216,
+              "today": "High School of the Dead",
+              "shadow": "Highschool of the Dead"
+            }
+          ]
+        },
+        "top5k": {
+          "total": 5000,
+          "agreed": 2629,
+          "covered": 4071,
+          "compared": 3519,
+          "disagree_sample": [
+            {
+              "id": 7,
+              "today": "Hunter x Hunter (2011)",
+              "shadow": "Hunter × Hunter"
+            },
+            {
+              "id": 20,
+              "today": "Attack on Titan Final Season",
+              "shadow": "Attack on Titan: The Final Season"
+            },
+            {
+              "id": 28,
+              "today": "Re:ZERO -Starting Life in Another World-",
+              "shadow": "Re:Zero"
+            },
+            {
+              "id": 103,
+              "today": "KONOSUBA -God's blessing on this wonderful world!",
+              "shadow": "KonoSuba"
+            },
+            {
+              "id": 114,
+              "today": "JoJo's Bizarre Adventure (TV)",
+              "shadow": "JoJo's Bizarre Adventure"
+            },
+            {
+              "id": 126,
+              "today": "The Future Diary",
+              "shadow": "Future Diary"
+            },
+            {
+              "id": 127,
+              "today": "Kaguya-sama: Love is War?",
+              "shadow": "Kaguya-sama: Love Is War, season 2"
+            },
+            {
+              "id": 135,
+              "today": "Food Wars!",
+              "shadow": "Food Wars! Shokugeki no Soma"
+            },
+            {
+              "id": 136,
+              "today": "Tokyo Ghoul √A",
+              "shadow": "Tokyo Ghoul 2nd Season"
+            },
+            {
+              "id": 138,
+              "today": "Anohana: The Flower We Saw That Day",
+              "shadow": "Anohana"
+            },
+            {
+              "id": 139,
+              "today": "HAIKYU!! 2nd Season",
+              "shadow": "Haikyu!!, season 2"
+            },
+            {
+              "id": 143,
+              "today": "Overlord",
+              "shadow": "Overlord season 1"
+            },
+            {
+              "id": 145,
+              "today": "Frieren: Beyond Journey’s End",
+              "shadow": "Frieren"
+            },
+            {
+              "id": 151,
+              "today": "KONOSUBA -God's blessing on this wonderful world! 2",
+              "shadow": "KonoSuba, season 2"
+            },
+            {
+              "id": 156,
+              "today": "HAIKYU!! 3rd Season",
+              "shadow": "Haikyū!! Karasuno High School vs Shiratorizawa Academy"
+            },
+            {
+              "id": 170,
+              "today": "Demon Slayer: Kimetsu no Yaiba Swordsmith Village Arc",
+              "shadow": "Demon Slayer: Kimetsu no Yaiba, season 3"
+            },
+            {
+              "id": 178,
+              "today": "DAN DA DAN",
+              "shadow": "Dandadan"
+            },
+            {
+              "id": 179,
+              "today": "Seraph of the End: Vampire Reign",
+              "shadow": "Seraph of the End"
+            },
+            {
+              "id": 189,
+              "today": "Hell’s Paradise",
+              "shadow": "Hell's Paradise: Jigokuraku"
+            },
+            {
+              "id": 216,
+              "today": "High School of the Dead",
+              "shadow": "Highschool of the Dead"
+            }
+          ]
+        },
+        "curated": {
+          "total": 564,
+          "agreed": 357,
+          "covered": 524,
+          "compared": 463,
+          "disagree_sample": [
+            {
+              "id": 7,
+              "today": "Hunter x Hunter (2011)",
+              "shadow": "Hunter × Hunter"
+            },
+            {
+              "id": 28,
+              "today": "Re:ZERO -Starting Life in Another World-",
+              "shadow": "Re:Zero"
+            },
+            {
+              "id": 114,
+              "today": "JoJo's Bizarre Adventure (TV)",
+              "shadow": "JoJo's Bizarre Adventure"
+            },
+            {
+              "id": 127,
+              "today": "Kaguya-sama: Love is War?",
+              "shadow": "Kaguya-sama: Love Is War, season 2"
+            },
+            {
+              "id": 138,
+              "today": "Anohana: The Flower We Saw That Day",
+              "shadow": "Anohana"
+            },
+            {
+              "id": 143,
+              "today": "Overlord",
+              "shadow": "Overlord season 1"
+            },
+            {
+              "id": 145,
+              "today": "Frieren: Beyond Journey’s End",
+              "shadow": "Frieren"
+            },
+            {
+              "id": 178,
+              "today": "DAN DA DAN",
+              "shadow": "Dandadan"
+            },
+            {
+              "id": 189,
+              "today": "Hell’s Paradise",
+              "shadow": "Hell's Paradise: Jigokuraku"
+            },
+            {
+              "id": 218,
+              "today": "Kaguya-sama: Love is War -Ultra Romantic-",
+              "shadow": "Kaguya-sama: Love Is War, season 3"
+            },
+            {
+              "id": 225,
+              "today": "My Teen Romantic Comedy SNAFU TOO!",
+              "shadow": "My Teen Romantic Comedy SNAFU, season 2"
+            },
+            {
+              "id": 232,
+              "today": "BEASTARS",
+              "shadow": "BEASTARS First Season"
+            },
+            {
+              "id": 237,
+              "today": "MASHLE: MAGIC AND MUSCLES",
+              "shadow": "Mashle"
+            },
+            {
+              "id": 238,
+              "today": "Saga of Tanya the Evil",
+              "shadow": "The Saga of Tanya the Evil"
+            },
+            {
+              "id": 245,
+              "today": "Solo Leveling Season 2 -Arise from the Shadow-",
+              "shadow": "Solo Leveling Season 2"
+            },
+            {
+              "id": 257,
+              "today": "Neon Genesis Evangelion: The End of Evangelion",
+              "shadow": "The End of Evangelion"
+            },
+            {
+              "id": 262,
+              "today": "Blue Spring Ride",
+              "shadow": "Ao Haru Ride"
+            },
+            {
+              "id": 270,
+              "today": "Nichijou - My Ordinary Life",
+              "shadow": "Nichijou"
+            },
+            {
+              "id": 273,
+              "today": "Kimi ni Todoke: From Me to You",
+              "shadow": "Kimi ni Todoke"
+            },
+            {
+              "id": 278,
+              "today": "TONIKAWA: Over The Moon For You",
+              "shadow": "Fly Me to the Moon"
+            }
+          ]
+        },
+        "in_lists": {
+          "total": 58,
+          "agreed": 43,
+          "covered": 53,
+          "compared": 52,
+          "disagree_sample": [
+            {
+              "id": 7,
+              "today": "Hunter x Hunter (2011)",
+              "shadow": "Hunter × Hunter"
+            },
+            {
+              "id": 138,
+              "today": "Anohana: The Flower We Saw That Day",
+              "shadow": "Anohana"
+            },
+            {
+              "id": 145,
+              "today": "Frieren: Beyond Journey’s End",
+              "shadow": "Frieren"
+            },
+            {
+              "id": 377,
+              "today": "Kuroko's Basketball 2",
+              "shadow": "Kuroko's Basketball, season 2"
+            },
+            {
+              "id": 536,
+              "today": "Hajime no Ippo: The Fighting!",
+              "shadow": "Hajime no Ippo"
+            },
+            {
+              "id": 720,
+              "today": "Hunter x Hunter",
+              "shadow": "Hunter × Hunter"
+            },
+            {
+              "id": 1129,
+              "today": "Detective Conan",
+              "shadow": "Case Closed"
+            },
+            {
+              "id": 1301,
+              "today": "Hell’s Paradise Season 2",
+              "shadow": "Hell's Paradise: Jigokuraku, season 2"
+            },
+            {
+              "id": 2471,
+              "today": "Digimon Adventure tri. Chapter 1: Reunion",
+              "shadow": "Digimon Adventure Tri. 1"
+            }
+          ]
+        }
+      },
+      "identity": {
+        "all": {
+          "total": 22417,
+          "agreed": 0,
+          "covered": 10189,
+          "compared": 0,
+          "disagree_sample": []
+        },
+        "top1k": {
+          "total": 1000,
+          "agreed": 0,
+          "covered": 925,
+          "compared": 0,
+          "disagree_sample": []
+        },
+        "top5k": {
+          "total": 5000,
+          "agreed": 0,
+          "covered": 4075,
+          "compared": 0,
+          "disagree_sample": []
+        },
+        "curated": {
+          "total": 564,
+          "agreed": 0,
+          "covered": 524,
+          "compared": 0,
+          "disagree_sample": []
+        },
+        "in_lists": {
+          "total": 58,
+          "agreed": 0,
+          "covered": 53,
+          "compared": 0,
+          "disagree_sample": []
+        }
+      },
+      "facts_format": {
+        "all": {
+          "total": 22417,
+          "agreed": 7414,
+          "covered": 8027,
+          "compared": 8027,
+          "disagree_sample": [
+            {
+              "id": 167,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 335,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 729,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 846,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 847,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1064,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1098,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1209,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1283,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1372,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1385,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1423,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1424,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1445,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1538,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1541,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1585,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1672,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1720,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1754,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            }
+          ]
+        },
+        "top1k": {
+          "total": 1000,
+          "agreed": 701,
+          "covered": 708,
+          "compared": 708,
+          "disagree_sample": [
+            {
+              "id": 167,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 335,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 729,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 846,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 847,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1064,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1098,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            }
+          ]
+        },
+        "top5k": {
+          "total": 5000,
+          "agreed": 3029,
+          "covered": 3150,
+          "compared": 3150,
+          "disagree_sample": [
+            {
+              "id": 167,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 335,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 729,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 846,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 847,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1064,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1098,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1209,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1283,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1372,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1385,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1423,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1424,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1445,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1538,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1541,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1585,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1672,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1720,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 1754,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            }
+          ]
+        },
+        "curated": {
+          "total": 564,
+          "agreed": 414,
+          "covered": 419,
+          "compared": 419,
+          "disagree_sample": [
+            {
+              "id": 167,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 4917,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 8238,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 8258,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            },
+            {
+              "id": 8516,
+              "today": "TV_SHORT",
+              "shadow": "TV"
+            }
+          ]
+        },
+        "in_lists": {
+          "total": 58,
+          "agreed": 40,
+          "covered": 40,
+          "compared": 40,
+          "disagree_sample": []
+        }
+      },
+      "facts_status": {
+        "all": {
+          "total": 22417,
+          "agreed": 6388,
+          "covered": 6768,
+          "compared": 6497,
+          "disagree_sample": [
+            {
+              "id": 277,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 777,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 1649,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 1739,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 1784,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 1900,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 2063,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 2537,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 2671,
+              "today": "RELEASING",
+              "shadow": "FINISHED"
+            },
+            {
+              "id": 2739,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 2740,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 2849,
+              "today": "NOT_YET_RELEASED",
+              "shadow": "FINISHED"
+            },
+            {
+              "id": 3800,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 4170,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 4184,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 4196,
+              "today": "NOT_YET_RELEASED",
+              "shadow": "FINISHED"
+            },
+            {
+              "id": 4342,
+              "today": "RELEASING",
+              "shadow": "FINISHED"
+            },
+            {
+              "id": 4892,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 5195,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 5241,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            }
+          ]
+        },
+        "top1k": {
+          "total": 1000,
+          "agreed": 768,
+          "covered": 774,
+          "compared": 774,
+          "disagree_sample": [
+            {
+              "id": 277,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 777,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 1739,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 1784,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 2740,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 12950,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            }
+          ]
+        },
+        "top5k": {
+          "total": 5000,
+          "agreed": 3192,
+          "covered": 3226,
+          "compared": 3226,
+          "disagree_sample": [
+            {
+              "id": 277,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 777,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 1649,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 1739,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 1784,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 1900,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 2063,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 2537,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 2671,
+              "today": "RELEASING",
+              "shadow": "FINISHED"
+            },
+            {
+              "id": 2739,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 2740,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 2849,
+              "today": "NOT_YET_RELEASED",
+              "shadow": "FINISHED"
+            },
+            {
+              "id": 3800,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 4170,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 4184,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 4196,
+              "today": "NOT_YET_RELEASED",
+              "shadow": "FINISHED"
+            },
+            {
+              "id": 4342,
+              "today": "RELEASING",
+              "shadow": "FINISHED"
+            },
+            {
+              "id": 4892,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 5195,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 5284,
+              "today": "RELEASING",
+              "shadow": "FINISHED"
+            }
+          ]
+        },
+        "curated": {
+          "total": 564,
+          "agreed": 430,
+          "covered": 432,
+          "compared": 432,
+          "disagree_sample": [
+            {
+              "id": 1649,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            },
+            {
+              "id": 2671,
+              "today": "RELEASING",
+              "shadow": "FINISHED"
+            }
+          ]
+        },
+        "in_lists": {
+          "total": 58,
+          "agreed": 45,
+          "covered": 46,
+          "compared": 46,
+          "disagree_sample": [
+            {
+              "id": 2740,
+              "today": "FINISHED",
+              "shadow": "RELEASING"
+            }
+          ]
+        }
+      },
+      "titles_native": {
+        "all": {
+          "total": 22417,
+          "agreed": 0,
+          "covered": 9830,
+          "compared": 0,
+          "disagree_sample": []
+        },
+        "top1k": {
+          "total": 1000,
+          "agreed": 0,
+          "covered": 908,
+          "compared": 0,
+          "disagree_sample": []
+        },
+        "top5k": {
+          "total": 5000,
+          "agreed": 0,
+          "covered": 4005,
+          "compared": 0,
+          "disagree_sample": []
+        },
+        "curated": {
+          "total": 564,
+          "agreed": 0,
+          "covered": 518,
+          "compared": 0,
+          "disagree_sample": []
+        },
+        "in_lists": {
+          "total": 58,
+          "agreed": 0,
+          "covered": 53,
+          "compared": 0,
+          "disagree_sample": []
+        }
+      },
+      "facts_episodes": {
+        "all": {
+          "total": 22417,
+          "agreed": 5950,
+          "covered": 6521,
+          "compared": 6316,
+          "disagree_sample": [
+            {
+              "id": 21,
+              "today": 22,
+              "shadow": 47
+            },
+            {
+              "id": 128,
+              "today": 23,
+              "shadow": 24
+            },
+            {
+              "id": 167,
+              "today": 120,
+              "shadow": 23
+            },
+            {
+              "id": 172,
+              "today": 13,
+              "shadow": 14
+            },
+            {
+              "id": 173,
+              "today": 13,
+              "shadow": 12
+            },
+            {
+              "id": 195,
+              "today": 11,
+              "shadow": 13
+            },
+            {
+              "id": 203,
+              "today": 23,
+              "shadow": 24
+            },
+            {
+              "id": 217,
+              "today": 25,
+              "shadow": 75
+            },
+            {
+              "id": 220,
+              "today": 13,
+              "shadow": 14
+            },
+            {
+              "id": 277,
+              "today": 25,
+              "shadow": 62
+            },
+            {
+              "id": 300,
+              "today": 24,
+              "shadow": 25
+            },
+            {
+              "id": 306,
+              "today": 12,
+              "shadow": 16
+            },
+            {
+              "id": 317,
+              "today": 13,
+              "shadow": 21
+            },
+            {
+              "id": 323,
+              "today": 12,
+              "shadow": 24
+            },
+            {
+              "id": 344,
+              "today": 13,
+              "shadow": 16
+            },
+            {
+              "id": 351,
+              "today": 13,
+              "shadow": 17
+            },
+            {
+              "id": 370,
+              "today": 11,
+              "shadow": 22
+            },
+            {
+              "id": 389,
+              "today": 12,
+              "shadow": 24
+            },
+            {
+              "id": 391,
+              "today": 25,
+              "shadow": 26
+            },
+            {
+              "id": 417,
+              "today": 12,
+              "shadow": 13
+            }
+          ]
+        },
+        "top1k": {
+          "total": 1000,
+          "agreed": 723,
+          "covered": 766,
+          "compared": 765,
+          "disagree_sample": [
+            {
+              "id": 21,
+              "today": 22,
+              "shadow": 47
+            },
+            {
+              "id": 128,
+              "today": 23,
+              "shadow": 24
+            },
+            {
+              "id": 167,
+              "today": 120,
+              "shadow": 23
+            },
+            {
+              "id": 172,
+              "today": 13,
+              "shadow": 14
+            },
+            {
+              "id": 173,
+              "today": 13,
+              "shadow": 12
+            },
+            {
+              "id": 195,
+              "today": 11,
+              "shadow": 13
+            },
+            {
+              "id": 203,
+              "today": 23,
+              "shadow": 24
+            },
+            {
+              "id": 217,
+              "today": 25,
+              "shadow": 75
+            },
+            {
+              "id": 220,
+              "today": 13,
+              "shadow": 14
+            },
+            {
+              "id": 277,
+              "today": 25,
+              "shadow": 62
+            },
+            {
+              "id": 300,
+              "today": 24,
+              "shadow": 25
+            },
+            {
+              "id": 306,
+              "today": 12,
+              "shadow": 16
+            },
+            {
+              "id": 317,
+              "today": 13,
+              "shadow": 21
+            },
+            {
+              "id": 323,
+              "today": 12,
+              "shadow": 24
+            },
+            {
+              "id": 344,
+              "today": 13,
+              "shadow": 16
+            },
+            {
+              "id": 351,
+              "today": 13,
+              "shadow": 17
+            },
+            {
+              "id": 370,
+              "today": 11,
+              "shadow": 22
+            },
+            {
+              "id": 389,
+              "today": 12,
+              "shadow": 24
+            },
+            {
+              "id": 391,
+              "today": 25,
+              "shadow": 26
+            },
+            {
+              "id": 417,
+              "today": 12,
+              "shadow": 13
+            }
+          ]
+        },
+        "top5k": {
+          "total": 5000,
+          "agreed": 2840,
+          "covered": 3025,
+          "compared": 2995,
+          "disagree_sample": [
+            {
+              "id": 21,
+              "today": 22,
+              "shadow": 47
+            },
+            {
+              "id": 128,
+              "today": 23,
+              "shadow": 24
+            },
+            {
+              "id": 167,
+              "today": 120,
+              "shadow": 23
+            },
+            {
+              "id": 172,
+              "today": 13,
+              "shadow": 14
+            },
+            {
+              "id": 173,
+              "today": 13,
+              "shadow": 12
+            },
+            {
+              "id": 195,
+              "today": 11,
+              "shadow": 13
+            },
+            {
+              "id": 203,
+              "today": 23,
+              "shadow": 24
+            },
+            {
+              "id": 217,
+              "today": 25,
+              "shadow": 75
+            },
+            {
+              "id": 220,
+              "today": 13,
+              "shadow": 14
+            },
+            {
+              "id": 277,
+              "today": 25,
+              "shadow": 62
+            },
+            {
+              "id": 300,
+              "today": 24,
+              "shadow": 25
+            },
+            {
+              "id": 306,
+              "today": 12,
+              "shadow": 16
+            },
+            {
+              "id": 317,
+              "today": 13,
+              "shadow": 21
+            },
+            {
+              "id": 323,
+              "today": 12,
+              "shadow": 24
+            },
+            {
+              "id": 344,
+              "today": 13,
+              "shadow": 16
+            },
+            {
+              "id": 351,
+              "today": 13,
+              "shadow": 17
+            },
+            {
+              "id": 370,
+              "today": 11,
+              "shadow": 22
+            },
+            {
+              "id": 389,
+              "today": 12,
+              "shadow": 24
+            },
+            {
+              "id": 391,
+              "today": 25,
+              "shadow": 26
+            },
+            {
+              "id": 417,
+              "today": 12,
+              "shadow": 13
+            }
+          ]
+        },
+        "curated": {
+          "total": 564,
+          "agreed": 381,
+          "covered": 406,
+          "compared": 404,
+          "disagree_sample": [
+            {
+              "id": 21,
+              "today": 22,
+              "shadow": 47
+            },
+            {
+              "id": 167,
+              "today": 120,
+              "shadow": 23
+            },
+            {
+              "id": 172,
+              "today": 13,
+              "shadow": 14
+            },
+            {
+              "id": 173,
+              "today": 13,
+              "shadow": 12
+            },
+            {
+              "id": 195,
+              "today": 11,
+              "shadow": 13
+            },
+            {
+              "id": 203,
+              "today": 23,
+              "shadow": 24
+            },
+            {
+              "id": 217,
+              "today": 25,
+              "shadow": 75
+            },
+            {
+              "id": 220,
+              "today": 13,
+              "shadow": 14
+            },
+            {
+              "id": 300,
+              "today": 24,
+              "shadow": 25
+            },
+            {
+              "id": 323,
+              "today": 12,
+              "shadow": 24
+            },
+            {
+              "id": 344,
+              "today": 13,
+              "shadow": 16
+            },
+            {
+              "id": 351,
+              "today": 13,
+              "shadow": 17
+            },
+            {
+              "id": 370,
+              "today": 11,
+              "shadow": 22
+            },
+            {
+              "id": 437,
+              "today": 11,
+              "shadow": 29
+            },
+            {
+              "id": 536,
+              "today": 75,
+              "shadow": 76
+            },
+            {
+              "id": 888,
+              "today": 12,
+              "shadow": 13
+            },
+            {
+              "id": 994,
+              "today": 94,
+              "shadow": 95
+            },
+            {
+              "id": 1264,
+              "today": 15,
+              "shadow": 23
+            },
+            {
+              "id": 1420,
+              "today": 24,
+              "shadow": 26
+            },
+            {
+              "id": 2168,
+              "today": 40,
+              "shadow": 41
+            }
+          ]
+        },
+        "in_lists": {
+          "total": 58,
+          "agreed": 35,
+          "covered": 41,
+          "compared": 39,
+          "disagree_sample": [
+            {
+              "id": 21,
+              "today": 22,
+              "shadow": 47
+            },
+            {
+              "id": 128,
+              "today": 23,
+              "shadow": 24
+            },
+            {
+              "id": 217,
+              "today": 25,
+              "shadow": 75
+            },
+            {
+              "id": 536,
+              "today": 75,
+              "shadow": 76
+            }
+          ]
+        }
+      },
+      "facts_start_year": {
+        "all": {
+          "total": 22417,
+          "agreed": 9646,
+          "covered": 9874,
+          "compared": 9861,
+          "disagree_sample": [
+            {
+              "id": 127,
+              "today": 2020,
+              "shadow": 2022
+            },
+            {
+              "id": 286,
+              "today": 1998,
+              "shadow": 1997
+            },
+            {
+              "id": 540,
+              "today": 2023,
+              "shadow": 2022
+            },
+            {
+              "id": 742,
+              "today": 2020,
+              "shadow": 2019
+            },
+            {
+              "id": 928,
+              "today": 2021,
+              "shadow": 2020
+            },
+            {
+              "id": 1147,
+              "today": 2022,
+              "shadow": 2021
+            },
+            {
+              "id": 1338,
+              "today": 2002,
+              "shadow": 2001
+            },
+            {
+              "id": 1494,
+              "today": 2015,
+              "shadow": 2014
+            },
+            {
+              "id": 1512,
+              "today": 2000,
+              "shadow": 1999
+            },
+            {
+              "id": 1859,
+              "today": 2005,
+              "shadow": 2002
+            },
+            {
+              "id": 2297,
+              "today": 2027,
+              "shadow": 2026
+            },
+            {
+              "id": 2344,
+              "today": 2026,
+              "shadow": 2024
+            },
+            {
+              "id": 2357,
+              "today": 2012,
+              "shadow": 2013
+            },
+            {
+              "id": 2358,
+              "today": 2008,
+              "shadow": 2007
+            },
+            {
+              "id": 2506,
+              "today": 2018,
+              "shadow": 2017
+            },
+            {
+              "id": 2578,
+              "today": 2023,
+              "shadow": 2024
+            },
+            {
+              "id": 2689,
+              "today": 2022,
+              "shadow": 2021
+            },
+            {
+              "id": 2823,
+              "today": 2008,
+              "shadow": 2007
+            },
+            {
+              "id": 2865,
+              "today": 2005,
+              "shadow": 2006
+            },
+            {
+              "id": 2957,
+              "today": 2000,
+              "shadow": 2001
+            }
+          ]
+        },
+        "top1k": {
+          "total": 1000,
+          "agreed": 896,
+          "covered": 903,
+          "compared": 903,
+          "disagree_sample": [
+            {
+              "id": 127,
+              "today": 2020,
+              "shadow": 2022
+            },
+            {
+              "id": 286,
+              "today": 1998,
+              "shadow": 1997
+            },
+            {
+              "id": 540,
+              "today": 2023,
+              "shadow": 2022
+            },
+            {
+              "id": 742,
+              "today": 2020,
+              "shadow": 2019
+            },
+            {
+              "id": 928,
+              "today": 2021,
+              "shadow": 2020
+            },
+            {
+              "id": 1147,
+              "today": 2022,
+              "shadow": 2021
+            },
+            {
+              "id": 2344,
+              "today": 2026,
+              "shadow": 2024
+            }
+          ]
+        },
+        "top5k": {
+          "total": 5000,
+          "agreed": 3905,
+          "covered": 3954,
+          "compared": 3954,
+          "disagree_sample": [
+            {
+              "id": 127,
+              "today": 2020,
+              "shadow": 2022
+            },
+            {
+              "id": 286,
+              "today": 1998,
+              "shadow": 1997
+            },
+            {
+              "id": 540,
+              "today": 2023,
+              "shadow": 2022
+            },
+            {
+              "id": 742,
+              "today": 2020,
+              "shadow": 2019
+            },
+            {
+              "id": 928,
+              "today": 2021,
+              "shadow": 2020
+            },
+            {
+              "id": 1147,
+              "today": 2022,
+              "shadow": 2021
+            },
+            {
+              "id": 1338,
+              "today": 2002,
+              "shadow": 2001
+            },
+            {
+              "id": 1494,
+              "today": 2015,
+              "shadow": 2014
+            },
+            {
+              "id": 1512,
+              "today": 2000,
+              "shadow": 1999
+            },
+            {
+              "id": 1859,
+              "today": 2005,
+              "shadow": 2002
+            },
+            {
+              "id": 2297,
+              "today": 2027,
+              "shadow": 2026
+            },
+            {
+              "id": 2344,
+              "today": 2026,
+              "shadow": 2024
+            },
+            {
+              "id": 2357,
+              "today": 2012,
+              "shadow": 2013
+            },
+            {
+              "id": 2358,
+              "today": 2008,
+              "shadow": 2007
+            },
+            {
+              "id": 2506,
+              "today": 2018,
+              "shadow": 2017
+            },
+            {
+              "id": 2578,
+              "today": 2023,
+              "shadow": 2024
+            },
+            {
+              "id": 2689,
+              "today": 2022,
+              "shadow": 2021
+            },
+            {
+              "id": 2823,
+              "today": 2008,
+              "shadow": 2007
+            },
+            {
+              "id": 2865,
+              "today": 2005,
+              "shadow": 2006
+            },
+            {
+              "id": 2957,
+              "today": 2000,
+              "shadow": 2001
+            }
+          ]
+        },
+        "curated": {
+          "total": 564,
+          "agreed": 509,
+          "covered": 515,
+          "compared": 515,
+          "disagree_sample": [
+            {
+              "id": 127,
+              "today": 2020,
+              "shadow": 2022
+            },
+            {
+              "id": 286,
+              "today": 1998,
+              "shadow": 1997
+            },
+            {
+              "id": 540,
+              "today": 2023,
+              "shadow": 2022
+            },
+            {
+              "id": 1338,
+              "today": 2002,
+              "shadow": 2001
+            },
+            {
+              "id": 2357,
+              "today": 2012,
+              "shadow": 2013
+            },
+            {
+              "id": 6610,
+              "today": 1995,
+              "shadow": 1994
+            }
+          ]
+        },
+        "in_lists": {
+          "total": 58,
+          "agreed": 52,
+          "covered": 52,
+          "compared": 52,
+          "disagree_sample": []
+        }
+      }
+    },
+    "medium": "anime",
+    "sample": 20,
+    "generated_at": "2026-11-30T20:36:16.558209+00:00",
+    "identity_gate": {
+      "accepted_links": 15116,
+      "proposed_links": 2677,
+      "proposed_only_titles": 452,
+      "orphan_accepted_links": 0,
+      "duplicate_accepted_links": 0
+    },
+    "invalid_shadow_values": 0
+  },
+  "evaluation": {
+    "gates": [
+      {
+        "group": "identity",
+        "metric": "linked_share",
+        "tier": "in_lists",
+        "threshold": 1,
+        "value": 0.9137931034482759,
+        "n": 58,
+        "status": "fail",
+        "note": "accepted non-AniList link"
+      },
+      {
+        "group": "identity",
+        "metric": "linked_share",
+        "tier": "curated",
+        "threshold": 1,
+        "value": 0.9290780141843972,
+        "n": 564,
+        "status": "fail",
+        "note": "accepted non-AniList link"
+      },
+      {
+        "group": "identity",
+        "metric": "linked_share",
+        "tier": "top5k",
+        "threshold": 0.95,
+        "value": 0.815,
+        "n": 5000,
+        "status": "fail",
+        "note": "accepted non-AniList link"
+      },
+      {
+        "group": "identity",
+        "metric": "duplicate_accepted_links",
+        "tier": "all",
+        "threshold": 0,
+        "value": 0,
+        "n": 22417,
+        "status": "pass"
+      },
+      {
+        "group": "identity",
+        "metric": "orphan_accepted_links",
+        "tier": "all",
+        "threshold": 0,
+        "value": 0,
+        "n": 22417,
+        "status": "pass",
+        "note": "accepted links whose target title no longer exists"
+      },
+      {
+        "group": "data",
+        "metric": "invalid_shadow_values",
+        "tier": "all",
+        "threshold": 0,
+        "value": 0,
+        "n": null,
+        "status": "pass",
+        "note": "shadow values that are not a valid integer/boolean for their field"
+      },
+      {
+        "group": "identity",
+        "metric": "title_match_precision",
+        "tier": "sample",
+        "threshold": 0.99,
+        "value": null,
+        "n": 0,
+        "status": "insufficient",
+        "note": "needs the 200-title owner-reviewed sample; not computable from the shadow report"
+      },
+      {
+        "group": "titles",
+        "metric": "display_title_of_linked",
+        "tier": "all",
+        "threshold": 1,
+        "value": 0.9977426636568849,
+        "n": 10189,
+        "status": "fail"
+      },
+      {
+        "group": "titles",
+        "metric": "native_title",
+        "tier": "top5k",
+        "threshold": 0.95,
+        "value": 0.801,
+        "n": 5000,
+        "status": "fail"
+      },
+      {
+        "group": "facts",
+        "metric": "start_year_exact",
+        "tier": "all",
+        "threshold": 0.98,
+        "value": 0.9781969374302809,
+        "n": 9861,
+        "status": "fail"
+      },
+      {
+        "group": "facts",
+        "metric": "format_mapped",
+        "tier": "all",
+        "threshold": 0.97,
+        "value": 0.9236327395041735,
+        "n": 8027,
+        "status": "fail"
+      },
+      {
+        "group": "facts",
+        "metric": "episodes_finished",
+        "tier": "all",
+        "threshold": 0.97,
+        "value": 0.94205193160228,
+        "n": 6316,
+        "status": "fail"
+      },
+      {
+        "group": "adult",
+        "metric": "becomes_non_adult",
+        "tier": "all",
+        "threshold": 0,
+        "value": 0,
+        "n": 7850,
+        "status": "pass",
+        "note": "newly adult (to list for review): 9; review list size: 66"
+      },
+      {
+        "group": "relations",
+        "metric": "not_measured",
+        "tier": "-",
+        "threshold": null,
+        "value": null,
+        "n": 0,
+        "status": "insufficient",
+        "note": ">= 90% of today's SEQUEL/PREQUEL pairs among linked titles reproduced (not in the shadow report yet)"
+      },
+      {
+        "group": "popularity",
+        "metric": "not_measured",
+        "tier": "-",
+        "threshold": null,
+        "value": null,
+        "n": 0,
+        "status": "insufficient",
+        "note": "Spearman >= 0.7 on top 5k (Task 10)"
+      },
+      {
+        "group": "tags",
+        "metric": "not_measured",
+        "tier": "-",
+        "threshold": null,
+        "value": null,
+        "n": 0,
+        "status": "insufficient",
+        "note": "median top-5 tag overlap >= 60% (Task 11)"
+      },
+      {
+        "group": "episodes",
+        "metric": "not_measured",
+        "tier": "-",
+        "threshold": null,
+        "value": null,
+        "n": 0,
+        "status": "insufficient",
+        "note": "next airing within 24 h of the provider (Task 9, gate L1)"
+      },
+      {
+        "group": "synopsis",
+        "metric": "not_measured",
+        "tier": "-",
+        "threshold": null,
+        "value": null,
+        "n": 0,
+        "status": "insufficient",
+        "note": "own synopsis on >= 95% of top 5k (Task 12, gate L2)"
+      },
+      {
+        "group": "images",
+        "metric": "not_measured",
+        "tier": "-",
+        "threshold": null,
+        "value": null,
+        "n": 0,
+        "status": "insufficient",
+        "note": "licensed or Kuro artwork on 100% of visible titles (Task 13, gate L3)"
+      }
+    ],
+    "summary": {
+      "identity": "fail",
+      "data": "pass",
+      "titles": "fail",
+      "facts": "fail",
+      "adult": "pass",
+      "relations": "insufficient",
+      "popularity": "insufficient",
+      "tags": "insufficient",
+      "episodes": "insufficient",
+      "synopsis": "insufficient",
+      "images": "insufficient"
+    },
+    "min_compared": 30
+  }
+}

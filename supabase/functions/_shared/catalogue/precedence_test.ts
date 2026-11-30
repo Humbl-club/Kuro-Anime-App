@@ -139,6 +139,10 @@ Deno.test("deriveAnimeStatusHandlesUpcomingReleasingFinishedAndMovies", () => {
     "FINISHED",
   );
   assert.equal(deriveAnimeStatus({ year: 2026, month: 8, day: 1 }, null, "MOVIE", now), "FINISHED");
+  // Past season with missing end_date and finite episode count returns null (never guesses RELEASING).
+  assert.equal(deriveAnimeStatus({ year: 2019, month: 4, day: 6 }, null, "TV", now, 26), null);
+  // Long-running ongoing series without an end_date stays RELEASING.
+  assert.equal(deriveAnimeStatus({ year: 1999, month: 10, day: 20 }, null, "TV", now, 1169), "RELEASING");
 });
 
 Deno.test("prioritizeRefreshTierOrdersHotWarmCold", () => {

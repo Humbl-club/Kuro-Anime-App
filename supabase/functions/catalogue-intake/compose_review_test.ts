@@ -38,7 +38,7 @@ Deno.test("reviewFlagClearsWhenCauseIsFixed", async () => {
   await compose({ supabase: db.client }, "anime", [1]);
   assert.ok(shadow(db, "review:adult"), "flag raised: adult today but no source says so");
   // The cause is fixed: ANN now says adult, so nothing needs the owner's eyes.
-  db.tables.catalogue_source_records = db.tables.catalogue_source_records.map((r) => (r.source === "ann" ? { ...r, payload: { ...annRecord, genres: ["erotica"] } } : r));
+  db.tables.catalogue_source_records = db.tables.catalogue_source_records.map((r) => (r.source === "ann" ? { ...r, payload: { ...annRecord, themes: ["hentai"], objectionable: "AO" } } : r));
   const again = await compose({ supabase: db.client }, "anime", [1]);
   assert.equal(shadow(db, "review:adult"), undefined, "the stale flag is deleted");
   assert.ok(again.removed >= 1);
@@ -160,4 +160,21 @@ Deno.test("creditsRoundTripsAreBoundedPerChunkNotPerCredit", async () => {
   const linkInserts = db.opsOn("catalogue_id_links", "insert").length;
   assert.ok(linkInserts <= 3, `links are written in batches, got ${linkInserts} insert calls`);
   assert.equal(db.tables.catalogue_id_links.filter((l) => l.kind === "staff" && l.status === "accepted").length, 200);
+});
+
+Deno.test("composePreloadsCreditedRowsOnceAcrossManyTitles", async () => {
+  const ids = Array.from({ length: 20 }, (_, i) => i + 1);
+  const db = fakeSupabase({
+    tables: {
+      anime: ids.map((id) => ({ id, is_adult: false })),
+      catalogue_id_links: ids.map((id) => link("anime", id, "ann", String(5000 + id))),
+      catalogue_source_records: ids.map((id) => rec("ann", String(5000 + id), "anime", bigAnn(5000 + id, 2, id * 10))),
+      staff: [{ id: 1, anilist_id: null, name_full: "Person 10", name_native: null, name_romaji: null }],
+      anime_staff: [{ anime_id: 1, staff_id: 1 }],
+    },
+  });
+  const res = await compose({ supabase: db.client }, "anime", ids);
+  assert.equal(res.titles, 20);
+  // Chunk preloading issues O(1) reads regardless of title count (~15 queries total for 20 titles).
+  assert.ok(db.reads.length <= 25, `expected bounded chunk reads across 20 titles, got ${db.reads.length}`);
 });

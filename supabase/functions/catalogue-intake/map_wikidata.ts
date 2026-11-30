@@ -41,7 +41,12 @@ export function toSourceValues(record: WikidataPayload): Record<string, unknown>
   const set = (k: string, v: unknown) => {
     if (v !== null && v !== undefined && v !== "") out[k] = v;
   };
-  set("title_english", p["label:en"]?.[0]);
+  const rawEnglish = p["label:en"]?.[0];
+  const englishTitle =
+    record.medium === "anime" && typeof rawEnglish === "string"
+      ? rawEnglish.replace(/,\s*season\s+1$/i, "").trim()
+      : rawEnglish;
+  set("title_english", englishTitle);
   set("title_native", p["label:ja"]?.[0]);
   const synonyms = [...new Set([...(p["alias:en"] ?? []), ...(p["alias:ja"] ?? [])])];
   if (synonyms.length) out.title_synonyms = synonyms;

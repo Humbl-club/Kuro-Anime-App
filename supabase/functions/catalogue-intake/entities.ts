@@ -197,6 +197,68 @@ async function resolveEntity(deps: EntityDeps, kind: EntityKind, source: SourceC
   return { kuroId: id, created: true };
 }
 
+type CreditedPreloadSpec = { table: string; creditTable: string; titleColumn: string; entityColumn: string };
+
+const CREDITED_PRELOAD_SPECS: Record<Medium, CreditedPreloadSpec[]> = {
+  anime: [
+    { table: "staff", creditTable: "anime_staff", titleColumn: "anime_id", entityColumn: "staff_id" },
+    { table: "studios", creditTable: "anime_studios", titleColumn: "anime_id", entityColumn: "studio_id" },
+    { table: "characters", creditTable: "anime_characters", titleColumn: "anime_id", entityColumn: "character_id" },
+  ],
+  manga: [
+    { table: "authors", creditTable: "manga_authors", titleColumn: "manga_id", entityColumn: "author_id" },
+  ],
+};
+
+/** Preloads credited entity rows for a chunk of title ids into `deps.creditedCache` so per-title compose runs 0 extra reads. */
+export async function preloadCreditedRows(deps: EntityDeps, medium: Medium, titleIds: number[]): Promise<void> {
+  const uniqueTitles = [...new Set(titleIds)];
+  if (uniqueTitles.length === 0) return;
+  const cache = (deps.creditedCache ??= new Map());
+  for (const s of CREDITED_PRELOAD_SPECS[medium]) {
+    if (deps.shouldStop?.()) break;
+    const missing = uniqueTitles.filter((id) => !cache.has(`${s.creditTable}:${id}`));
+    if (missing.length === 0) continue;
+    const creditRows: Record<string, number>[] = [];
+    for (const part of chunk(missing, WRITE_BATCH)) {
+      if (deps.shouldStop?.()) break;
+      creditRows.push(
+        ...(await selectAll<Record<string, number>>(
+          () => deps.supabase.from(s.creditTable).select(`${s.titleColumn}, ${s.entityColumn}`).in(s.titleColumn, part),
+          [s.titleColumn, s.entityColumn],
+          s.creditTable,
+        )),
+      );
+    }
+    if (deps.shouldStop?.()) break;
+    const entityIds = [...new Set(creditRows.map((c) => Number(c[s.entityColumn])).filter((id) => Number.isFinite(id)))];
+    const entityById = new Map<number, Record<string, unknown>>();
+    for (const part of chunk(entityIds, WRITE_BATCH)) {
+      if (deps.shouldStop?.()) break;
+      for (const r of await selectAll<Record<string, unknown>>(() => deps.supabase.from(s.table).select("*").in("id", part), ["id"], s.table)) {
+        entityById.set(Number(r.id), r);
+      }
+    }
+    const byTitle = new Map<number, Map<number, Record<string, unknown>>>();
+    for (const c of creditRows) {
+      const tid = Number(c[s.titleColumn]);
+      const eid = Number(c[s.entityColumn]);
+      const entity = entityById.get(eid);
+      if (!entity) continue;
+      let bucket = byTitle.get(tid);
+      if (!bucket) {
+        bucket = new Map();
+        byTitle.set(tid, bucket);
+      }
+      bucket.set(eid, entity);
+    }
+    for (const id of missing) {
+      const rows = [...(byTitle.get(id)?.values() ?? [])];
+      cache.set(`${s.creditTable}:${id}`, Promise.resolve(rows));
+    }
+  }
+}
+
 export function resolvePerson(deps: EntityDeps, source: SourceCode, sourceKey: string, name: string, titleKuroId: number): Promise<Resolved> {
   return resolveEntity(deps, "staff", source, sourceKey, name, titleKuroId);
 }
@@ -404,13 +466,15 @@ async function preload(deps: EntityDeps, kind: EntityKind, source: SourceCode, k
     if (source === "ann" && (kind === "staff" || kind === "studio")) {
       const cwKind = kind === "staff" ? "person" : "company";
       const todo = part.filter((k) => !deps.crosswalkMap?.has(crosswalkKey(cwKind, k)));
-      const recs = await selectAll<{ source_key: string; payload: CrosswalkPayload }>(
-        () => deps.supabase.from("catalogue_source_records").select("source_key, payload").eq("source", "wikidata").eq("medium", "anime").in("source_key", todo.map((k) => crosswalkKey(cwKind, k))),
-        ["source_key"],
-        "catalogue_source_records",
-      );
-      const byKey = new Map(recs.map((r) => [r.source_key, r.payload]));
-      for (const k of todo) deps.crosswalkMap?.set(crosswalkKey(cwKind, k), byKey.get(crosswalkKey(cwKind, k)) ?? null);
+      if (todo.length > 0) {
+        const recs = await selectAll<{ source_key: string; payload: CrosswalkPayload }>(
+          () => deps.supabase.from("catalogue_source_records").select("source_key, payload").eq("source", "wikidata").eq("medium", "anime").in("source_key", todo.map((k) => crosswalkKey(cwKind, k))),
+          ["source_key"],
+          "catalogue_source_records",
+        );
+        const byKey = new Map(recs.map((r) => [r.source_key, r.payload]));
+        for (const k of todo) deps.crosswalkMap?.set(crosswalkKey(cwKind, k), byKey.get(crosswalkKey(cwKind, k)) ?? null);
+      }
     }
   }
 }

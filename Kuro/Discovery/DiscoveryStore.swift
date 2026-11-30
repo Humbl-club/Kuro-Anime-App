@@ -284,7 +284,36 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
         if !force, let cached = discoverBundleCache[key], now.timeIntervalSince(cached.storedAt) < 120 {
             return cached.value
         }
-        let bundle = try? await discoverBundleLoads.run(key: key, context: context) { @MainActor [weak self] in
+        do {
+            return try await runDiscoverBundleFetch(key: key, context: context, limit: limit, hours: hours, now: now)
+        } catch is CancellationError {
+            // During signed-out cold launch, `SessionController.handleAuthEvent(.initialSession)`
+            // calls `endSessionState()` even when already signed out (`nil -> nil`), cancelling an
+            // in-flight anonymous bundle request (`-999` / `CancellationError`) while the caller is
+            // still alive and the same account context is still current. Recover once only when the
+            // same `context` is still current (`isCurrent(context)`), so ended/switched accounts
+            // never retry across an account boundary or publish into another account's cache.
+            guard !Task.isCancelled, accountSession.isCurrent(context) else { return nil }
+            let retryNow = Date()
+            if !force, let cached = discoverBundleCache[key], retryNow.timeIntervalSince(cached.storedAt) < 120 {
+                return cached.value
+            }
+            return try? await runDiscoverBundleFetch(
+                key: key, context: context, limit: limit, hours: hours, now: retryNow
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    private func runDiscoverBundleFetch(
+        key: String,
+        context: AccountContext?,
+        limit: Int,
+        hours: Int,
+        now: Date
+    ) async throws -> DiscoverBundle? {
+        try await discoverBundleLoads.run(key: key, context: context) { @MainActor [weak self] in
             guard let self else { return nil }
             let perf = KuroPerf.begin("rpc.discover_bundle")
             do {
@@ -308,6 +337,9 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
                 self.discoverBundleCache[key] = TimedCache(value: bundle, storedAt: now)
                 trimTimedCache(&self.discoverBundleCache, maxEntries: 6)
                 return bundle
+            } catch where error is CancellationError || (error as? URLError)?.code == .cancelled {
+                KuroPerf.end(perf, message: "cancelled")
+                throw CancellationError()
             } catch {
                 #if DEBUG
                 print("❌ discover_bundle rpc: \(error)")
@@ -316,7 +348,6 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
                 return nil
             }
         }
-        return bundle ?? nil
     }
 
     // MARK: - Server-driven Discover sections (Anime)
@@ -391,7 +422,7 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
         do {
             let client = try requiredClient()
             // Uses materialized view for fast, stable results (refreshed nightly by cron).
-            var q = client.from("mv_anime_trending").select()
+            var q = client.from("mv_anime_trending").select(CatalogColumns.select(CatalogColumns.animeCard))
             if let genre, !genre.isEmpty { q = q.contains("genres", value: [genre]) }
             let statusQuery = onlyAiring ? q.eq("status", value: "RELEASING") : q
             let orderedQuery = statusQuery.order("trending", ascending: false)
