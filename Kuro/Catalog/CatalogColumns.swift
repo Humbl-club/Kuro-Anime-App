@@ -19,6 +19,7 @@ enum CatalogColumns {
     /// Decoded by `Anime` / `Manga` but internal or unused by every view: never selected.
     static let omittedDetailColumns: Set<String> = [
         "description_normalized",
+        "site_url",
         "synopsis_enhanced_source",
         "synopsis_enhanced_model",
         "synopsis_enhanced_version",
@@ -30,7 +31,7 @@ enum CatalogColumns {
         let name = column.trimmingCharacters(in: .whitespaces)
         if name.hasPrefix("safety_") { return true }
         if name.hasPrefix("synopsis_enhanced_") && name != "synopsis_enhanced_state" { return true }
-        return name == "description_normalized"
+        return name == "description_normalized" || name == "site_url"
     }
 
     /// The PostgREST `select` value for a column list.
@@ -109,7 +110,7 @@ enum CatalogColumns {
 
     static let characterEmbed = "characters(id, name_full, name_native, image_large, gender, age)"
     static let staffEmbed = "staff(id, name_full, name_native, image_large, primary_occupations)"
-    static let studioEmbed = "studios(id, name, is_animation_studio, site_url, favourites)"
+    static let studioEmbed = "studios(id, name, is_animation_studio, favourites)"
     static let authorEmbed = "authors(id, name_full, name_native, image_large)"
 
     /// Row bound for an inline credits read. The importers keep 10 characters and 10 staff per title

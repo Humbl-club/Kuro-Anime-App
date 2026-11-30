@@ -6,7 +6,7 @@ import { PoliteLimiter } from "../_shared/polite_fetch.ts";
 import { createSourceClient } from "../_shared/catalogue/source_http.ts";
 import { fakeSupabase, queuedFetch } from "./fake_supabase.ts";
 import { muFetch, muMatch, parseMuSearch, parseMuSeries, runMangaUpdates } from "./mangaupdates.ts";
-import { parseMuAnimeSpan, toSourceValues } from "./map_mangaupdates.ts";
+import { parseMuAnimeSpan, toSourceValues, isMuAdult } from "./map_mangaupdates.ts";
 import searchBerserk from "./fixtures/mu_search_berserk.json" with { type: "json" };
 import searchSolo from "./fixtures/mu_search_sololeveling.json" with { type: "json" };
 import seriesBerserk from "./fixtures/mu_series_berserk.json" with { type: "json" };
@@ -344,4 +344,11 @@ Deno.test("parsesLatestChapterFromDirectFieldOrStatus", () => {
     completed: false,
   });
   assert.equal(fromStatus?.latestChapter, 16);
+});
+
+Deno.test("isMuAdultRequiresHentaiNotMatureAdultGenre", () => {
+  const base = parseMuSeries(seriesBerserk)!;
+  assert.equal(isMuAdult({ ...base, genres: ["Action", "Adult", "Drama", "Seinen"] }), false);
+  assert.equal(isMuAdult({ ...base, genres: ["Adult", "Hentai"] }), true);
+  assert.equal(isMuAdult({ ...base, genres: ["Hentai"] }), true);
 });

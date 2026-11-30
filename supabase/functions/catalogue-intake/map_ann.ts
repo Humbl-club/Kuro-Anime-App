@@ -32,14 +32,16 @@ export function annDates(vintage: string | null): { start: Ymd | null; end: Ymd 
     found.push({ year, month: m[2] ? Number(m[2]) : null, day: m[3] ? Number(m[3]) : null });
   }
   const hasTo = /\bto\b/i.test(vintage);
-  return { start: found[0] ?? null, end: hasTo ? found[1] ?? null : null };
+  // ANN hiatus splits look like "1999-10-20 to 2024-10-13 (eps. 1-1122)"; do not emit an end date for partial episode runs.
+  const partialEpisodeSpan = /\(\s*eps?\.?\s*\d+\s*[-–]\s*\d+\s*\)/i.test(vintage);
+  return { start: found[0] ?? null, end: hasTo && !partialEpisodeSpan ? found[1] ?? null : null };
 }
 
 const KANA_OR_CJK = /[぀-ヿ㐀-鿿]/;
 
 export function isAnnAdult(r: AnnRecord): boolean {
   const lower = (xs: string[]) => xs.map((x) => x.trim().toLowerCase());
-  if (lower(r.genres).includes("erotica") || lower(r.themes).includes("hentai")) return true;
+  if (lower(r.themes).includes("hentai")) return true;
   return !!r.objectionable && /\bAO\b|18\+/i.test(r.objectionable);
 }
 

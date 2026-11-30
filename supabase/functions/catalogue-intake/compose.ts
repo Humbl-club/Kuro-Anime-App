@@ -25,7 +25,7 @@ import { toRelations as muRelations, toSourceValues as muValues } from "./map_ma
 import { toRelations as wdRelations, toSourceValues as wdValues, type WikidataPayload } from "./map_wikidata.ts";
 import type { AnnRecord } from "./ann.ts";
 import type { MuRecord } from "./mangaupdates.ts";
-import { composeCredits, CreditsBudgetError, flushPendingLinks, preloadCreditMaps, type CrosswalkPayload, type EntityDeps } from "./entities.ts";
+import { composeCredits, CreditsBudgetError, flushPendingLinks, preloadCreditedRows, preloadCreditMaps, type CrosswalkPayload, type EntityDeps } from "./entities.ts";
 
 export type ComposeDeps = {
   supabase: SupabaseLike;
@@ -156,7 +156,7 @@ export function composeTitle(
       fields.push({ field: "season_year", value: derivedSeason.season_year, source: startDateSource });
     }
     const format = typeof byField.get("format") === "string" ? (byField.get("format") as string) : null;
-    const derivedStatus = deriveAnimeStatus(start, end, format, nowMs);
+    const derivedStatus = deriveAnimeStatus(start, end, format, nowMs, num("episodes"));
     if (derivedStatus && !byField.has("status")) {
       fields.push({ field: "status", value: derivedStatus, source: endDateSource ?? startDateSource });
     }
@@ -312,6 +312,7 @@ export async function compose(deps: ComposeDeps, medium: Medium, mediaIds: numbe
     studio: chunkRecords.flatMap((r) => (r.ann?.companies ?? []).filter((c) => /animation|production/i.test(c.task)).map((x) => String(x.companyId))),
     author: chunkRecords.flatMap((r) => (r.mangaupdates?.authors ?? []).map((a) => String(a.authorId))),
   });
+  await preloadCreditedRows(creditDeps, medium, [...inputs.keys()]);
 
   const rows: ShadowRow[] = [];
   const stale: { mediaId: number; fields: string[] }[] = [];
@@ -383,7 +384,7 @@ export async function compose(deps: ComposeDeps, medium: Medium, mediaIds: numbe
 // Handler run (cursor: import_track_state `catalogue-intake:compose:<medium>`, { last_id })
 
 export const COMPOSE_DEFAULT_LIMIT = 500;
-const COMPOSE_CHUNK = 100;
+const COMPOSE_CHUNK = 50;
 
 async function readLinkedIds(supabase: SupabaseLike, medium: Medium, afterId: number, limit: number): Promise<number[]> {
   const ids: number[] = [];

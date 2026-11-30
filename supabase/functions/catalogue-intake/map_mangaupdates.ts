@@ -26,7 +26,7 @@ export function muVolumes(statusText: string): number | null {
 }
 
 export function isMuAdult(r: MuRecord): boolean {
-  return r.genres.some((g) => /^(adult|hentai)$/i.test(g.trim()));
+  return r.genres.some((g) => /^hentai$/i.test(g.trim()));
 }
 
 export type MuAnimeSpan = {

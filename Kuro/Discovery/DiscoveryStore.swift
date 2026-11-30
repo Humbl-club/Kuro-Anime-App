@@ -87,6 +87,8 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
     var discoverBundleCache: [String: TimedCache<DiscoverBundle>] = [:]
     /// In-flight bundle loads: joined only by the same key and account context.
     let discoverBundleLoads = AccountScopedLoads<String, DiscoverBundle?>()
+    /// Per-account daily feature cache (Berlin rail day), so Discover opens warm at 0 ms.
+    @ObservationIgnored private var dailyFeatureCache: [String: TimedCache<DailyFeature?>] = [:]
 
     /// Franchise component of each title read so far (`media_franchise_ids_v1`, public catalogue
     /// data: kept across sign-out, shed under memory pressure). See `DiscoveryStore+Usability.swift`.
@@ -182,6 +184,7 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
 
     func clearPrivateState() {
         discoverBundleCache.removeAll()
+        dailyFeatureCache.removeAll()
         recentSearches = []
         recentSearchesKey = nil
     }
@@ -229,6 +232,22 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
         return await fetchDiscoverBundle(limit: limit, hours: hours)
     }
 
+    /// Synchronous 0 ms lookup for today's already-warmed Discover bundle (nil when not cached yet).
+    func cachedCurrentDayBundle(limit: Int = 30, hours: Int = 24, now: Date = Date()) -> DiscoverBundle? {
+        let key = Self.bundleKey(user: accountSession.current?.userId, limit: limit, hours: hours)
+        guard let loaded = discoverBundleCache[key], Self.isSameRailDay(loaded.storedAt, now) else { return nil }
+        return loaded.value
+    }
+
+    /// Synchronous 0 ms lookup for today's cached daily feature resolution (nil when not resolved yet).
+    func cachedCurrentDayDailyFeature(now: Date = Date()) -> (resolved: Bool, feature: DailyFeature?) {
+        guard let userId = accountSession.current?.userId else { return (true, nil) }
+        guard let entry = dailyFeatureCache[userId], Self.isSameRailDay(entry.storedAt, now) else {
+            return (false, nil)
+        }
+        return (true, entry.value)
+    }
+
     /// Whether the signed-in account's bundle was stored on `now`'s rail day (false: none yet, or one
     /// from an earlier Berlin day). Discover asks this when a new visit starts (D18): a page left alive
     /// overnight reads the new day's issue instead of rebuilding yesterday's.
@@ -265,7 +284,36 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
         if !force, let cached = discoverBundleCache[key], now.timeIntervalSince(cached.storedAt) < 120 {
             return cached.value
         }
-        let bundle = try? await discoverBundleLoads.run(key: key, context: context) { @MainActor [weak self] in
+        do {
+            return try await runDiscoverBundleFetch(key: key, context: context, limit: limit, hours: hours, now: now)
+        } catch is CancellationError {
+            // During signed-out cold launch, `SessionController.handleAuthEvent(.initialSession)`
+            // calls `endSessionState()` even when already signed out (`nil -> nil`), cancelling an
+            // in-flight anonymous bundle request (`-999` / `CancellationError`) while the caller is
+            // still alive and the same account context is still current. Recover once only when the
+            // same `context` is still current (`isCurrent(context)`), so ended/switched accounts
+            // never retry across an account boundary or publish into another account's cache.
+            guard !Task.isCancelled, accountSession.isCurrent(context) else { return nil }
+            let retryNow = Date()
+            if !force, let cached = discoverBundleCache[key], retryNow.timeIntervalSince(cached.storedAt) < 120 {
+                return cached.value
+            }
+            return try? await runDiscoverBundleFetch(
+                key: key, context: context, limit: limit, hours: hours, now: retryNow
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    private func runDiscoverBundleFetch(
+        key: String,
+        context: AccountContext?,
+        limit: Int,
+        hours: Int,
+        now: Date
+    ) async throws -> DiscoverBundle? {
+        try await discoverBundleLoads.run(key: key, context: context) { @MainActor [weak self] in
             guard let self else { return nil }
             let perf = KuroPerf.begin("rpc.discover_bundle")
             do {
@@ -289,6 +337,9 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
                 self.discoverBundleCache[key] = TimedCache(value: bundle, storedAt: now)
                 trimTimedCache(&self.discoverBundleCache, maxEntries: 6)
                 return bundle
+            } catch where error is CancellationError || (error as? URLError)?.code == .cancelled {
+                KuroPerf.end(perf, message: "cancelled")
+                throw CancellationError()
             } catch {
                 #if DEBUG
                 print("❌ discover_bundle rpc: \(error)")
@@ -297,7 +348,6 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
                 return nil
             }
         }
-        return bundle ?? nil
     }
 
     // MARK: - Server-driven Discover sections (Anime)
@@ -372,7 +422,7 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
         do {
             let client = try requiredClient()
             // Uses materialized view for fast, stable results (refreshed nightly by cron).
-            var q = client.from("mv_anime_trending").select()
+            var q = client.from("mv_anime_trending").select(CatalogColumns.select(CatalogColumns.animeCard))
             if let genre, !genre.isEmpty { q = q.contains("genres", value: [genre]) }
             let statusQuery = onlyAiring ? q.eq("status", value: "RELEASING") : q
             let orderedQuery = statusQuery.order("trending", ascending: false)
@@ -526,16 +576,22 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
 
     /// nil on error OR empty rotation (no eligible boosts) — callers fall back
     /// to the legacy hero in both cases.
-    func fetchDailyFeature() async -> DailyFeature? {
+    func fetchDailyFeature(force: Bool = false, now: Date = Date()) async -> DailyFeature? {
         // W5: the RPC needs an account (it raises when signed out), so a guest never sends it.
-        guard accountSession.current != nil else { return nil }
+        guard let context = accountSession.current else { return nil }
+        if !force, let cached = dailyFeatureCache[context.userId], Self.isSameRailDay(cached.storedAt, now) {
+            return cached.value
+        }
         do {
             let client = try requiredClient()
             let rows: [DailyFeature] = try await client
                 .rpc("fetch_daily_feature")
                 .execute()
                 .value
-            return rows.first
+            guard accountSession.isCurrent(context) else { return nil }
+            let feature = rows.first
+            dailyFeatureCache[context.userId] = TimedCache(value: feature, storedAt: now)
+            return feature
         } catch {
             #if DEBUG
             print("❌ fetchDailyFeature error: \(error)")

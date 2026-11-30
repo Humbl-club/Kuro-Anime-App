@@ -15,11 +15,11 @@ import Foundation
 struct CatalogColumnsTests {
     @Test func noSelectNamesAnilistId() {
         for (name, columns) in CatalogColumns.allColumnLists {
-            #expect(!columns.contains { $0.contains("anilist") }, "\(name) selects an AniList column")
+            #expect(!columns.contains { $0.contains("anilist") || $0 == "site_url" }, "\(name) selects an AniList column")
         }
         for select in [CatalogColumns.characterEmbed, CatalogColumns.staffEmbed, CatalogColumns.authorEmbed,
                        CatalogColumns.studioEmbed, CatalogStore.exportIdentityColumns] {
-            #expect(!select.contains("anilist"), "\(select)")
+            #expect(!select.contains("anilist") && !select.contains("site_url"), "\(select)")
         }
     }
 }
