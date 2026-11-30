@@ -217,11 +217,21 @@ struct DiscoverCoverTile: View {
                                 placeholder: HomeInk.posterFill, seedHex: card.media.coverImageColor,
                                 usesMaterialWash: true)
                         .frame(width: width, height: height)
+                        .overlay(alignment: .bottom) {
+                            LinearGradient(
+                                colors: [.clear, Color.black.opacity(0.45)],
+                                startPoint: .center,
+                                endPoint: .bottom
+                            )
+                            .frame(height: (height * 0.42).rounded())
+                            .allowsHitTesting(false)
+                        }
                         .clipShape(RoundedRectangle(cornerRadius: DiscoverCoverTile.coverRadius, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: DiscoverCoverTile.coverRadius, style: .continuous)
-                                .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
                         )
+                        .shadow(color: Color.black.opacity(0.10), radius: 6, y: 3)
                         .kuroZoomSource(zoomID)
                         .overlay(alignment: .topLeading) { if isNew { DiscoverNewTab() } }
                         .overlay(alignment: .bottomLeading) {

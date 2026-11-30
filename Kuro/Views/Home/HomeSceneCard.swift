@@ -182,12 +182,15 @@ struct HomeSceneCard<Key: View>: View {
                         .clipped()
                         .kuroZoomSource(zoomSourceID)
                         .overlay {
-                            // `::after`: a 1 pt light rim and a soft shade toward the foot.
+                            // Seamless immersive gradient melt from artwork into the card's extracted material foot.
                             ZStack {
-                                LinearGradient(colors: [.clear, Color.black.opacity(0.18)],
-                                               startPoint: .center, endPoint: .bottom)
-                                UnevenRoundedRectangle(topLeadingRadius: 5, topTrailingRadius: 5, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(Double(0x25) / 255), lineWidth: 1)
+                                LinearGradient(
+                                    colors: [.clear, material.base.color.opacity(0.45), material.base.color],
+                                    startPoint: .center,
+                                    endPoint: .bottom
+                                )
+                                UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
                             }
                             .allowsHitTesting(false)
                         }
@@ -204,7 +207,7 @@ struct HomeSceneCard<Key: View>: View {
                         .padding(8)
                 }
             }
-            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 5, topTrailingRadius: 5, style: .continuous))
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14, style: .continuous))
             foot
             if let fact { factRow(fact) }
             if let nextRelease {
@@ -215,8 +218,12 @@ struct HomeSceneCard<Key: View>: View {
             LinearGradient(colors: [material.base.color, material.deep.color],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-        .shadow(color: Color(hex: "19221B", opacity: Double(0x0A) / 255), radius: 1, y: 1)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+        )
+        .shadow(color: Color.black.opacity(0.12), radius: 10, y: 4)
         .animation(KuroMotion.playsMotionNow(reduceMotion: reduceMotion) ? KuroMotion.medium : nil, value: material)
     }
 

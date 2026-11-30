@@ -300,14 +300,15 @@ struct KuroInteractivePopEnabler: UIViewControllerRepresentable {
 /// The pop gesture's delegate (one per navigation controller, held by it).
 final class KuroPopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
     private weak var navigationController: UINavigationController?
+    private weak var rootEdgeDismissGesture: UIPanGestureRecognizer?
     private static var key: UInt8 = 0
+    nonisolated static let rootDismissEdgeWidth: CGFloat = 36
 
     private init(_ navigationController: UINavigationController) {
         self.navigationController = navigationController
     }
 
     static func install(on navigationController: UINavigationController) {
-        guard let gesture = navigationController.interactivePopGestureRecognizer else { return }
         let delegate: KuroPopGestureDelegate
         if let existing = objc_getAssociatedObject(navigationController, &key) as? KuroPopGestureDelegate {
             delegate = existing
@@ -315,8 +316,20 @@ final class KuroPopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
             delegate = KuroPopGestureDelegate(navigationController)
             objc_setAssociatedObject(navigationController, &key, delegate, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
-        if gesture.delegate !== delegate { gesture.delegate = delegate }
-        gesture.isEnabled = true
+        if let gesture = navigationController.interactivePopGestureRecognizer {
+            if gesture.delegate !== delegate { gesture.delegate = delegate }
+            gesture.isEnabled = true
+        }
+        if delegate.rootEdgeDismissGesture == nil, let navView = navigationController.view {
+            let dismissPan = UIPanGestureRecognizer(target: delegate, action: #selector(handleRootEdgeDismiss(_:)))
+            dismissPan.cancelsTouchesInView = true
+            dismissPan.delaysTouchesBegan = false
+            dismissPan.delaysTouchesEnded = false
+            dismissPan.maximumNumberOfTouches = 1
+            dismissPan.delegate = delegate
+            navView.addGestureRecognizer(dismissPan)
+            delegate.rootEdgeDismissGesture = dismissPan
+        }
     }
 
     /// The pure rule: a page to pop to and no transition running.
@@ -324,9 +337,108 @@ final class KuroPopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
         stackCount > 1 && !isTransitioning
     }
 
+    /// Left-to-right side swipe on a journey's root page dismisses back to the originating page
+    /// (works along the full left side on both phone sheets and centered iPad modal sheets).
+    nonisolated static func allowsRootEdgeDismiss(
+        stackCount: Int,
+        isTransitioning: Bool,
+        hasPresentedSheet: Bool,
+        isModalInPresentation: Bool
+    ) -> Bool {
+        stackCount == 1 && !isTransitioning && !hasPresentedSheet && !isModalInPresentation
+    }
+
+    nonisolated static func isRootLeftEdgeStart(localX: CGFloat, edgeWidth: CGFloat = rootDismissEdgeWidth) -> Bool {
+        localX >= 0 && localX <= edgeWidth
+    }
+
+    nonisolated static func shouldCommitRootEdgeDismiss(translationX: CGFloat, velocityX: CGFloat) -> Bool {
+        translationX >= 68 || (translationX >= 28 && velocityX >= 360)
+    }
+
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let navigationController else { return false }
+        if gestureRecognizer === rootEdgeDismissGesture,
+           let pan = gestureRecognizer as? UIPanGestureRecognizer,
+           let navView = navigationController.view {
+            let modalBlocked = navigationController.isModalInPresentation
+                || (navigationController.topViewController?.isModalInPresentation ?? false)
+            guard Self.allowsRootEdgeDismiss(
+                stackCount: navigationController.viewControllers.count,
+                isTransitioning: navigationController.transitionCoordinator != nil,
+                hasPresentedSheet: navigationController.presentedViewController != nil,
+                isModalInPresentation: modalBlocked
+            ) else {
+                return false
+            }
+            let startX = pan.location(in: navView).x
+            guard Self.isRootLeftEdgeStart(localX: startX) else { return false }
+            let translation = pan.translation(in: navView)
+            let velocity = pan.velocity(in: navView)
+            let movingRight = velocity.x > 0 || translation.x > 0
+            return movingRight && abs(velocity.x) > abs(velocity.y) * 1.15
+        }
         return Self.allowsPop(stackCount: navigationController.viewControllers.count,
                               isTransitioning: navigationController.transitionCoordinator != nil)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        if gestureRecognizer === rootEdgeDismissGesture {
+            return false
+        }
+        return false
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        gestureRecognizer === rootEdgeDismissGesture
+            || gestureRecognizer === navigationController?.interactivePopGestureRecognizer
+    }
+
+    @objc private func handleRootEdgeDismiss(_ pan: UIPanGestureRecognizer) {
+        guard let navigationController, let navView = navigationController.view else { return }
+        let dx = max(0, pan.translation(in: navView).x)
+        let vx = pan.velocity(in: navView).x
+
+        switch pan.state {
+        case .began, .changed:
+            navView.transform = CGAffineTransform(translationX: dx, y: 0)
+        case .ended:
+            if Self.shouldCommitRootEdgeDismiss(translationX: dx, velocityX: vx) {
+                UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut]) {
+                    navView.transform = CGAffineTransform(translationX: navView.bounds.width, y: 0)
+                    navView.alpha = 0.85
+                } completion: { _ in
+                    navigationController.dismiss(animated: false) {
+                        navView.transform = .identity
+                        navView.alpha = 1
+                    }
+                    if navigationController.presentingViewController == nil {
+                        navView.transform = .identity
+                        navView.alpha = 1
+                    }
+                }
+            } else {
+                UIView.animate(
+                    withDuration: 0.26,
+                    delay: 0,
+                    usingSpringWithDamping: 0.86,
+                    initialSpringVelocity: 0
+                ) {
+                    navView.transform = .identity
+                }
+            }
+        case .cancelled, .failed:
+            UIView.animate(withDuration: 0.20) {
+                navView.transform = .identity
+            }
+        default:
+            break
+        }
     }
 }
