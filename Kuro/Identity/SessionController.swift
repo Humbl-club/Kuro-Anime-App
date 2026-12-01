@@ -1000,6 +1000,7 @@ final class SessionController {
 
     private func bootstrapAccountData() async {
         let context = accountSession.current
+        availability.hydrateLocalStreamingRegion(for: context)
         if let context, let home = libraryActions.home {
             await home.restorePersonalSnapshot(for: context)
             guard accountSession.isCurrent(context) else { return }
@@ -1041,11 +1042,16 @@ final class SessionController {
             }
         }
 
-        // Streaming availability: load registry + user services (non-blocking)
-        if flags.isStreamingAvailabilityV1Enabled {
+        // Streaming availability: load registry + user services / region preference (non-blocking)
+        if flags.isStreamingAvailabilityV1Enabled || flags.isStreamingAvailabilityCountryV3Enabled {
             Task {
-                await availability.fetchStreamingServiceRegistry()
-                await availability.fetchUserStreamingServices()
+                if flags.isStreamingAvailabilityV1Enabled {
+                    await availability.fetchStreamingServiceRegistry()
+                    await availability.fetchUserStreamingServices()
+                }
+                if flags.isStreamingAvailabilityCountryV3Enabled {
+                    await availability.fetchUserStreamingRegion()
+                }
             }
         }
     }

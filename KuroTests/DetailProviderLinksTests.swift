@@ -55,14 +55,22 @@ private struct DetailLinksHarness {
     let service: AppGraph
     let defaults: TestDefaults
 
-    init(streamingAvailability: Bool, responder: @escaping StubServer.Responder) throws {
+    init(
+        streamingAvailability: Bool,
+        countryV3: Bool = false,
+        responder: @escaping StubServer.Responder
+    ) throws {
         defaults = try TestDefaults()
         server = StubServer()
         server.respond(with: responder)
         let flag = "streaming_availability_v1"
+        let countryFlag = "streaming_availability_country_v3"
         let flags = FeatureFlags(
             userDefaults: defaults.defaults,
-            launchArguments: [streamingAvailability ? "--ff-on=\(flag)" : "--ff-off=\(flag)"]
+            launchArguments: [
+                streamingAvailability ? "--ff-on=\(flag)" : "--ff-off=\(flag)",
+                countryV3 ? "--ff-on=\(countryFlag)" : "--ff-off=\(countryFlag)",
+            ]
         )
         service = AppComposition.testingGraph(
             testingUserDefaults: defaults.defaults,
@@ -525,6 +533,75 @@ struct DetailProviderLinksTests {
         let calls = harness.requests(to: "rpc/batch_provider_availability_for_media_v2")
         #expect(calls.count == 2)
         #expect(calls.last?.jsonObject?["p_audio_lang"] as? String == "de")
+        await harness.tearDown()
+    }
+
+    @Test("Country-scoped streaming availability v3 calls v3/v2 RPCs with resolved region, filters foreign providers, and invalidates on region switch")
+    func countryScopedStreamingAvailabilityV3() async throws {
+        let harness = try DetailLinksHarness(streamingAvailability: true, countryV3: true) { request in
+            switch request.resource {
+            case "external_links":
+                return Self.animeCatalog
+            case "rpc/get_media_availability_status_v2":
+                return Self.missingStatus
+            case "rpc/save_user_streaming_region":
+                return .json(#"{"success":true}"#)
+            case "rpc/enqueue_media_availability_refresh_v2":
+                return .json(#"{"success":true,"queued":true}"#)
+            case "rpc/batch_provider_availability_for_media_v3":
+                // Intentionally return one DE offer and one US-only offer to verify client belt-and-suspenders filtering.
+                return .json("""
+                    [{"media_type":"ANIME","media_id":\(Self.animeId),"providers":[
+                      {"slug":"crunchyroll","display_name":"Crunchyroll","url":"\(Self.crunchyrollURL)",
+                       "languages":["ja","de"],"audio_languages":["ja","de"],"subtitle_languages":["de"],
+                       "countries_by_audio_lang":{"de":["DE"]},"countries_by_sub_lang":{"de":["DE"]},"is_stale":false},
+                      {"slug":"netflix","display_name":"Netflix","url":"\(Self.netflixURL)",
+                       "languages":["en"],"audio_languages":["en"],"subtitle_languages":["en"],
+                       "countries_by_audio_lang":{"en":["US"]},"countries_by_sub_lang":{"en":["US"]},"is_stale":false}
+                    ]}]
+                    """)
+            default:
+                return .emptyArray
+            }
+        }
+
+        _ = harness.service.accountSession.begin(userId: "Region-User-1")
+        let ctx1 = try #require(harness.service.accountSession.current)
+        #expect(await harness.availability.saveUserStreamingRegion("de") == true)
+        let deSnapshot = try #require(await harness.availability.resolveWatchLinks(
+            animeId: Self.animeId,
+            originalLanguage: "ja",
+            progress: nil,
+            locale: "de_DE"
+        ))
+        // Foreign US-only Netflix offer must never appear when active region is DE.
+        #expect(deSnapshot.all.map(\.title) == ["Crunchyroll"])
+        let v3Calls1 = harness.requests(to: "rpc/batch_provider_availability_for_media_v3")
+        #expect(v3Calls1.count == 1)
+        #expect(v3Calls1.last?.jsonObject?["p_country_code"] as? String == "DE")
+        let statusCalls1 = harness.requests(to: "rpc/get_media_availability_status_v2")
+        #expect(statusCalls1.last?.jsonObject?["p_country_code"] as? String == "DE")
+        let enqueueCalls1 = harness.requests(to: "rpc/enqueue_media_availability_refresh_v2")
+        #expect(enqueueCalls1.last?.jsonObject?["p_country_code"] as? String == "DE")
+
+        // Switching region to FR clears region-scoped caches and re-queries for FR.
+        #expect(await harness.availability.saveUserStreamingRegion("FR") == true)
+        #expect(harness.requests(to: "rpc/save_user_streaming_region").last?.jsonObject?["p_country_code"] as? String == "FR")
+        let frSnapshot = try #require(await harness.availability.resolveWatchLinks(
+            animeId: Self.animeId,
+            originalLanguage: "ja",
+            progress: nil,
+            locale: "de_DE"
+        ))
+        #expect(harness.requests(to: "rpc/batch_provider_availability_for_media_v3").last?.jsonObject?["p_country_code"] as? String == "FR")
+        #expect(frSnapshot.all.allSatisfy { !$0.isVerified }) // neither DE nor US matches FR -> safe catalog fallback
+
+        // Account switch clears private region override, and re-hydrating restores user 1's FR override.
+        harness.availability.clearPrivateState()
+        #expect(harness.availability.userStreamingRegionOverride == nil)
+        harness.availability.hydrateLocalStreamingRegion(for: ctx1)
+        #expect(harness.availability.userStreamingRegionOverride == "FR")
+
         await harness.tearDown()
     }
 }

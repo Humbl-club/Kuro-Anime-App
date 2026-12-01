@@ -2,8 +2,38 @@
 import type { RawRelation } from "../_shared/catalogue/precedence.ts";
 import type { MuRecord } from "./mangaupdates.ts";
 
-const FORMAT: Record<string, string> = { manga: "MANGA", manhwa: "MANGA", manhua: "MANGA", novel: "NOVEL", "one-shot": "ONE_SHOT" };
+const FORMAT: Record<string, string> = {
+  manga: "MANGA",
+  manhwa: "MANGA",
+  manhua: "MANGA",
+  novel: "NOVEL",
+  "light novel": "NOVEL",
+  "one-shot": "ONE_SHOT",
+  oneshot: "ONE_SHOT",
+  "one shot": "ONE_SHOT",
+};
 const COUNTRY: Record<string, string> = { manga: "JP", manhwa: "KR", manhua: "CN" };
+
+const MU_KANA = /[\u3040-\u30FF]/;
+const MU_HANGUL = /[\uAC00-\uD7AF\u1100-\u11FF]/;
+const MU_CJK = /[\u4E00-\u9FFF\u3400-\u4DBF]/;
+
+/** Extracts the original native-script title (Kana/CJK for JP, Hangul for KR, Hanzi for CN) from MangaUpdates `associated` aliases. */
+export function muNativeTitle(associated: readonly string[], countryOfOrigin: string | null): string | null {
+  const candidates = associated.map((s) => s.trim()).filter((s) => s.length > 0);
+  if (candidates.length === 0) return null;
+  if (countryOfOrigin === "KR") {
+    return candidates.find((s) => MU_HANGUL.test(s) && !MU_KANA.test(s)) ?? null;
+  }
+  if (countryOfOrigin === "CN") {
+    return candidates.find((s) => MU_CJK.test(s) && !MU_KANA.test(s) && !MU_HANGUL.test(s)) ?? null;
+  }
+  return (
+    candidates.find((s) => MU_KANA.test(s) && !MU_HANGUL.test(s)) ??
+    candidates.find((s) => MU_CJK.test(s) && !MU_HANGUL.test(s)) ??
+    null
+  );
+}
 
 export function muFormat(type: string | null): string | null {
   return type ? FORMAT[type.trim().toLowerCase()] ?? null : null;
@@ -75,14 +105,16 @@ export function toSourceValues(r: MuRecord): Record<string, unknown> {
   const set = (k: string, v: unknown) => {
     if (v !== null && v !== undefined && v !== "") out[k] = v;
   };
+  const country = r.type ? COUNTRY[r.type.trim().toLowerCase()] ?? null : null;
   // MangaUpdates' main title is the English or romanised title; Wikidata's English label outranks it.
   set("title_english", r.title);
+  set("title_native", muNativeTitle(r.associated, country));
   if (r.associated.length) out.title_synonyms = r.associated;
   set("format", muFormat(r.type));
   set("status", muStatus(r.status, r.completed));
   set("volumes", muVolumes(r.status));
   set("start_date_year", r.year);
-  set("country_of_origin", r.type ? COUNTRY[r.type.trim().toLowerCase()] : null);
+  set("country_of_origin", country);
   if (r.genres.length > 0) out.is_adult = isMuAdult(r);
   const span = parseMuAnimeSpan(r.animeStart, r.animeEnd);
   if (span) out.anime_adaptation_span = span;

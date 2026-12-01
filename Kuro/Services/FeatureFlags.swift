@@ -53,6 +53,7 @@ final class FeatureFlags {
     var isClubsNotificationsV1Enabled: Bool { evaluate("clubs_notifications_v1") }
     var isSocialActivityV1Enabled: Bool { evaluate("social_activity_v1") }
     var isStreamingAvailabilityV1Enabled: Bool { evaluate("streaming_availability_v1") }
+    var isStreamingAvailabilityCountryV3Enabled: Bool { evaluate("streaming_availability_country_v3") }
     var isCreditsCastV1Enabled: Bool { evaluate("credits_cast_v1") }
     var tasteDeckV1Enabled: Bool { evaluate("taste_deck_v1") }
     var seriesFoundationV1Enabled: Bool { evaluate("series_foundation_v1") }

@@ -480,6 +480,22 @@ struct HomeLayoutPolicyTests {
         #expect(KuroRootPanPolicy.normalizedReleaseVelocity(velocityX: -200, remainingDistance: 100) == 0)
         #expect(KuroRootPanPolicy.normalizedReleaseVelocity(velocityX: 200, remainingDistance: 0.5) == 0)
     }
+
+    @Test("KuroHeaderScrubMath resolves neighbor progress, pill width/opacity, and edge rubber-banding")
+    func headerScrubMathPolicy() {
+        let forwardHalf = KuroHeaderScrubMath.resolve(selectionIndex: 1, pageCount: 5, dampedOffset: -195, pagerWidth: 390)
+        #expect(forwardHalf.neighborIndex == 2)
+        #expect(forwardHalf.forward == true)
+        #expect(abs(forwardHalf.progress - 0.5) < 0.001)
+        #expect(abs(KuroHeaderScrubMath.indicatorWidth(for: 1, selectionIndex: 1, scrub: forwardHalf) - 7.5) < 0.001)
+        #expect(abs(KuroHeaderScrubMath.indicatorWidth(for: 2, selectionIndex: 1, scrub: forwardHalf) - 7.5) < 0.001)
+        #expect(abs(KuroHeaderScrubMath.indicatorOpacity(for: 1, selectionIndex: 1, scrub: forwardHalf, onPicture: false) - 0.6) < 0.001)
+
+        let leadingEdgeBounce = KuroHeaderScrubMath.resolve(selectionIndex: 0, pageCount: 5, dampedOffset: 40, pagerWidth: 390)
+        #expect(leadingEdgeBounce.neighborIndex == nil)
+        #expect(leadingEdgeBounce.progress == 0)
+        #expect(abs(leadingEdgeBounce.rubberBandOffset - 3.2) < 0.001)
+    }
 }
 
 // MARK: - Fixture renders (evidence; PNGs only with TEST_RUNNER_KURO_WRITE_SNAPSHOTS=1)

@@ -6,7 +6,7 @@ import { PoliteLimiter } from "../_shared/polite_fetch.ts";
 import { createSourceClient } from "../_shared/catalogue/source_http.ts";
 import { fakeSupabase, queuedFetch } from "./fake_supabase.ts";
 import { muFetch, muMatch, parseMuSearch, parseMuSeries, runMangaUpdates } from "./mangaupdates.ts";
-import { parseMuAnimeSpan, toSourceValues, isMuAdult } from "./map_mangaupdates.ts";
+import { isMuAdult, muFormat, muNativeTitle, parseMuAnimeSpan, toSourceValues } from "./map_mangaupdates.ts";
 import searchBerserk from "./fixtures/mu_search_berserk.json" with { type: "json" };
 import searchSolo from "./fixtures/mu_search_sololeveling.json" with { type: "json" };
 import seriesBerserk from "./fixtures/mu_series_berserk.json" with { type: "json" };
@@ -351,4 +351,16 @@ Deno.test("isMuAdultRequiresHentaiNotMatureAdultGenre", () => {
   assert.equal(isMuAdult({ ...base, genres: ["Action", "Adult", "Drama", "Seinen"] }), false);
   assert.equal(isMuAdult({ ...base, genres: ["Adult", "Hentai"] }), true);
   assert.equal(isMuAdult({ ...base, genres: ["Hentai"] }), true);
+});
+
+Deno.test("muNativeTitleExtractsOriginalScriptAndSafeFormats", () => {
+  assert.equal(muNativeTitle(["烙印戰士", "베르세르크", "ベルセルク", "Berserk"], "JP"), "ベルセルク");
+  assert.equal(muNativeTitle(["Only Romanji", "剣風伝奇"], "JP"), "剣風伝奇");
+  assert.equal(muNativeTitle(["Solo Leveling", "ナ・ホンジャ", "나 혼자만 레벨업"], "KR"), "나 혼자만 레벨업");
+  assert.equal(muNativeTitle(["나 혼자만", "全职高手"], "CN"), "全职高手");
+  assert.equal(muNativeTitle(["English Alt Only"], "JP"), null);
+  assert.equal(muFormat("Light Novel"), "NOVEL");
+  assert.equal(muFormat("Oneshot"), "ONE_SHOT");
+  assert.equal(muFormat("One Shot"), "ONE_SHOT");
+  assert.equal(muFormat("Doujinshi"), null);
 });
