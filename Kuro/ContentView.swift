@@ -223,10 +223,10 @@ struct KuroMainView: View {
     /// The measured size of the root (`kuro_root`) container: the pager's real width on any device.
     @State private var rootSize: CGSize = .zero
     @State private var suppressCardTaps = false
-    /// The same suppression, read by the pages' routes at tap time (`KuroPagerTapGate`).
+    /// The same suppression, read by the pages' routes and deliberate taps at fire time (`KuroPagerTapGate`, zero redraws).
     @State private var pagerTapGate = KuroPagerTapGate()
     @State private var tapSuppressionResetTask: Task<Void, Never>? = nil
-    @State private var didTrackSuppressionThisGesture = false
+    @State private var warmNeighborsTask: Task<Void, Never>? = nil
     @State private var didApplyStartArgument = false
     /// A start argument, a deep link, onboarding or the user's own paging chose the page. From then
     /// on, hydrating the series flags never moves the pager to Home (`pageAfterSeriesHomeChange`).
@@ -236,8 +236,7 @@ struct KuroMainView: View {
     /// Set on appear from the signed-in account's completion (this tree is keyed by the account).
     @State private var showOnboarding = false
     @State private var edgeBounceOffset: CGFloat = 0
-    /// Isolated 120 Hz interactive drag state observed ONLY inside `KuroSectionPager`'s offset layer
-    /// so horizontal finger tracking never re-evaluates `KuroMainView`, the header, or any tab page.
+    /// Isolated 120 Hz scroll state observed ONLY inside the header's tiny scrubbing indicator leaf.
     @State private var pagerDrag = KuroPagerDragState()
     @State private var pendingJoinCode: String? = nil
     @State private var pendingConciergePrompt: String? = nil
@@ -284,7 +283,6 @@ struct KuroMainView: View {
                                                             loaded: library.loadState == .loaded,
                                                             entryCount: library.allEntries.count)
     }
-    private let swipeThreshold: CGFloat = 40
 
     private var conciergeEditorialV1Enabled: Bool {
         // Concierge has fully migrated to the editorial shell.
@@ -324,30 +322,12 @@ struct KuroMainView: View {
         }
     }
 
-    private func currentDampedDrag(currentIndex: Int) -> CGFloat {
-        KuroPagerDragState.dampedOffset(
-            raw: pagerDrag.offset,
-            selectionIndex: currentIndex,
-            pageCount: swipeOrder.count,
-            width: max(1, rootWidth)
-        )
-    }
-
-    private func commitPagerStep(_ step: Int, velocityX: CGFloat = 0) {
+    private func commitPagerStep(_ step: Int) {
         guard let currentIndex = swipeOrder.firstIndex(of: selection) else { return }
         let nextIndex = currentIndex + step
-        let currentDrag = currentDampedDrag(currentIndex: currentIndex)
         guard swipeOrder.indices.contains(nextIndex) else {
-            let hadLiveRubberBand = abs(pagerDrag.offset) > 1
-            pagerDrag.releaseUnitVelocity = KuroRootPanPolicy.normalizedReleaseVelocity(
-                velocityX: velocityX,
-                remainingDistance: -currentDrag
-            )
-            pagerDrag.lastCommittedScrubProgress = 0
-            pagerDrag.isDragging = false
-            pagerDrag.offset = 0
             KuroAccessibility.impactHaptic(.rigid)
-            guard !reduceMotion, !hadLiveRubberBand else { return }
+            guard !reduceMotion else { return }
             let bounceDirection: CGFloat = step > 0 ? -1 : 1
             withAnimation(KuroMotion.contact) {
                 edgeBounceOffset = bounceDirection * 12
@@ -357,21 +337,60 @@ struct KuroMainView: View {
             }
             return
         }
-        let width = max(1, rootWidth)
-        let currentX = (-CGFloat(currentIndex) * width) + currentDrag
-        let destX = -CGFloat(nextIndex) * width
-        let progressBeforeCommit = min(1, max(0, abs(currentDrag) / width))
-        pagerDrag.releaseUnitVelocity = KuroRootPanPolicy.normalizedReleaseVelocity(
-            velocityX: velocityX,
-            remainingDistance: destX - currentX
-        )
-        pagerDrag.lastCommittedScrubProgress = pagerDrag.isDragging ? progressBeforeCommit : 0
-        pagerDrag.isDragging = false
-        pagerDrag.offset = 0
+        pagerDrag.lastCommittedScrubProgress = 0
+        pagerDrag.releaseUnitVelocity = 0
         pageChosen = true
         selection = swipeOrder[nextIndex]
-        mountedSections.insert(selection)
         KuroAccessibility.impactHaptic(.light)
+    }
+
+    private func warmNeighbors(around target: Section) {
+        guard let index = swipeOrder.firstIndex(of: target) else {
+            if !mountedSections.contains(target) {
+                mountedSections.insert(target)
+            }
+            return
+        }
+        var next: Set<Section> = [target]
+        if swipeOrder.indices.contains(index - 1) {
+            next.insert(swipeOrder[index - 1])
+        }
+        if swipeOrder.indices.contains(index + 1) {
+            next.insert(swipeOrder[index + 1])
+        }
+        let missing = next.subtracting(mountedSections)
+        if !missing.isEmpty {
+            mountedSections.formUnion(missing)
+        }
+    }
+
+    private func scheduleWarmNeighbors(around target: Section) {
+        warmNeighborsTask?.cancel()
+        warmNeighborsTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled, !pagerDrag.isScrolling else { return }
+            warmNeighbors(around: target)
+        }
+    }
+
+    private func handlePagerScrollBegan() {
+        tapSuppressionResetTask?.cancel()
+        warmNeighborsTask?.cancel()
+        if flags.isSwipeTapGuardEnabled {
+            pagerTapGate.isSuppressed = true
+        }
+    }
+
+    private func handlePagerScrollIdle() {
+        if !mountedSections.contains(selection) {
+            mountedSections.insert(selection)
+        }
+        if flags.isSwipeTapGuardEnabled {
+            scheduleTapSuppressionReset(delayNs: 80_000_000)
+        } else {
+            pagerTapGate.isSuppressed = false
+        }
+        scheduleWarmNeighbors(around: selection)
     }
 
     private func scheduleTapSuppressionReset(delayNs: UInt64 = 120_000_000) {
@@ -379,7 +398,6 @@ struct KuroMainView: View {
         tapSuppressionResetTask = Task {
             try? await Task.sleep(nanoseconds: delayNs)
             guard !Task.isCancelled else { return }
-            suppressCardTaps = false
             pagerTapGate.isSuppressed = false
         }
     }
@@ -488,69 +506,15 @@ struct KuroMainView: View {
                                 showSearchSheet = true
                             },
                             bottomInset: pagerProxy.safeAreaInsets.bottom,
-                            dragState: pagerDrag
+                            dragState: pagerDrag,
+                            onScrollBegan: { handlePagerScrollBegan() },
+                            onScrollIdle: { handlePagerScrollIdle() }
 	                    )
                     .offset(x: edgeBounceOffset)
                     .background(Color.clear)
                     // Extend the pager to the screen's bottom edge; individual sections restore
                     // `bottomInset` cleanly inside the pager.
                     .ignoresSafeArea(.container, edges: .bottom)
-                    .background(
-                        KuroRootPagerPanOverlay(
-                            isEnabled: keyboardShortcutsEnabled,
-                            swipeThreshold: swipeThreshold,
-                            onSuppressTaps: {
-                                guard flags.isSwipeTapGuardEnabled else { return }
-                                if !suppressCardTaps {
-                                    suppressCardTaps = true
-                                }
-                                pagerTapGate.isSuppressed = true
-                                if !didTrackSuppressionThisGesture {
-                                    didTrackSuppressionThisGesture = true
-                                    interactionTelemetry.trackInteractionEvent(
-                                        "card_tap_suppressed_during_swipe",
-                                        surface: "root_pager",
-                                        result: "active"
-                                    )
-                                }
-                            },
-                            onSwipeEnded: { fastFlick in
-                                didTrackSuppressionThisGesture = false
-                                guard flags.isSwipeTapGuardEnabled else {
-                                    suppressCardTaps = false
-                                    pagerTapGate.isSuppressed = false
-                                    return
-                                }
-                                if suppressCardTaps {
-                                    let delayNs: UInt64 = fastFlick ? 280_000_000 : 120_000_000
-                                    scheduleTapSuppressionReset(delayNs: delayNs)
-                                }
-                            },
-                            onCommitDirection: { step, velocityX in
-                                commitPagerStep(step, velocityX: velocityX)
-                            },
-                            onDragChanged: { dx in
-                                guard !reduceMotion else { return }
-                                pagerDrag.lastCommittedScrubProgress = 0
-                                pagerDrag.releaseUnitVelocity = 0
-                                pagerDrag.isDragging = true
-                                pagerDrag.offset = dx
-                            },
-                            onDragCancelled: { velocityX in
-                                let currentIndex = swipeOrder.firstIndex(of: selection) ?? 0
-                                let currentDrag = currentDampedDrag(currentIndex: currentIndex)
-                                pagerDrag.releaseUnitVelocity = KuroRootPanPolicy.normalizedReleaseVelocity(
-                                    velocityX: velocityX,
-                                    remainingDistance: -currentDrag
-                                )
-                                pagerDrag.lastCommittedScrubProgress = 0
-                                pagerDrag.isDragging = false
-                                pagerDrag.offset = 0
-                            }
-                        )
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                    )
                 }
             }
         }
@@ -630,11 +594,22 @@ struct KuroMainView: View {
                     // VoiceOver adjust, onboarding, import navigation, Profile's Collection link).
                     if newValue != autoSelectedPage { pageChosen = true }
                     autoSelectedPage = nil
-	                mountedSections.insert(newValue)
+                    if !pagerDrag.isScrolling {
+                        mountedSections.insert(newValue)
+                        scheduleWarmNeighbors(around: newValue)
+                    }
                     if newValue == .clubs {
                         clubs.clearClubNotificationBadge()
                     }
 	            }
+            .onChange(of: swipeOrder) { _, _ in
+                if !pagerDrag.isScrolling {
+                    warmNeighbors(around: selection)
+                }
+            }
+            .onAppear {
+                warmNeighbors(around: selection)
+            }
 	            .task {
 	                // Warm the Discover bundle and daily feature concurrently so the first Discover render feels instant.
                 async let bundleWarm = discovery.ensureDiscoverBundle(limit: 30, hours: 24)
@@ -665,6 +640,7 @@ struct KuroMainView: View {
             .kuroNavigationLayer("search", isPresented: $showSearchSheet)
             .onDisappear {
                 tapSuppressionResetTask?.cancel()
+                warmNeighborsTask?.cancel()
             }
             // W5: the title a guest tried to track or add to a club re-opens once, for the same account.
             // Observation, not `onAppear`: the replay sets the key after this tree appeared.
@@ -1002,6 +978,51 @@ nonisolated enum KuroHeaderScrubMath {
         )
     }
 
+    static func resolveContinuous(
+        contentOffsetX: CGFloat,
+        pageCount: Int,
+        pagerWidth: CGFloat
+    ) -> State {
+        guard pageCount > 0, pagerWidth > 1 else {
+            return State(currentIndex: 0, neighborIndex: nil, progress: 0, forward: true, rubberBandOffset: 0)
+        }
+        if contentOffsetX < -0.5 {
+            return State(
+                currentIndex: 0,
+                neighborIndex: nil,
+                progress: 0,
+                forward: false,
+                rubberBandOffset: (-contentOffsetX) * 0.08
+            )
+        }
+        let maxOffset = CGFloat(pageCount - 1) * pagerWidth
+        if contentOffsetX > maxOffset + 0.5 {
+            return State(
+                currentIndex: pageCount - 1,
+                neighborIndex: nil,
+                progress: 0,
+                forward: true,
+                rubberBandOffset: -(contentOffsetX - maxOffset) * 0.08
+            )
+        }
+        let exactPage = max(0, min(CGFloat(pageCount - 1), contentOffsetX / pagerWidth))
+        let leftIndex = min(pageCount - 1, Int(floor(exactPage)))
+        let fraction = exactPage - CGFloat(leftIndex)
+        if fraction <= 0.002 || leftIndex >= pageCount - 1 {
+            return State(currentIndex: leftIndex, neighborIndex: nil, progress: 0, forward: true, rubberBandOffset: 0)
+        }
+        if fraction >= 0.998 {
+            return State(currentIndex: leftIndex + 1, neighborIndex: nil, progress: 0, forward: true, rubberBandOffset: 0)
+        }
+        return State(
+            currentIndex: leftIndex,
+            neighborIndex: leftIndex + 1,
+            progress: fraction,
+            forward: true,
+            rubberBandOffset: 0
+        )
+    }
+
     static func indicatorWidth(for index: Int, selectionIndex: Int, scrub: State) -> CGFloat {
         guard let neighbor = scrub.neighborIndex, scrub.progress > 0 else {
             return index == selectionIndex ? 12 : 3
@@ -1030,8 +1051,7 @@ nonisolated enum KuroHeaderScrubMath {
     }
 }
 
-/// Isolated 120 Hz horizontal drag state so live finger-tracking only invalidates the pager's
-/// `.offset(x:)` modifier and the header's tiny scrubbing indicator leaf.
+/// Isolated 120 Hz horizontal scroll state observed ONLY inside the header's tiny scrubbing indicator leaf.
 @MainActor
 @Observable
 final class KuroPagerDragState {
@@ -1039,6 +1059,8 @@ final class KuroPagerDragState {
     var isDragging: Bool = false
     var releaseUnitVelocity: CGFloat = 0
     var lastCommittedScrubProgress: CGFloat = 0
+    var contentOffsetX: CGFloat = 0
+    var isScrolling: Bool = false
 
     static func dampedOffset(raw: CGFloat, selectionIndex: Int, pageCount: Int, width: CGFloat) -> CGFloat {
         guard raw != 0 else { return 0 }
@@ -1049,35 +1071,6 @@ final class KuroPagerDragState {
             return raw * 0.24
         }
         return max(-width, min(width, raw))
-    }
-}
-
-/// Applies the live pager offset (`-selectionIndex * width + dampedDrag`) in its own view layer so
-/// `KuroSectionPager` and its mounted children are not re-evaluated on every drag frame.
-private struct KuroPagerOffsetModifier: ViewModifier {
-    let selectionIndex: Int
-    let pageCount: Int
-    let width: CGFloat
-    let dragState: KuroPagerDragState
-    let reduceMotion: Bool
-
-    private var dampedDragOffset: CGFloat {
-        KuroPagerDragState.dampedOffset(
-            raw: dragState.offset,
-            selectionIndex: selectionIndex,
-            pageCount: pageCount,
-            width: width
-        )
-    }
-
-    func body(content: Content) -> some View {
-        let targetX = (-CGFloat(selectionIndex) * width) + dampedDragOffset
-        let settleAnimation: Animation? = (reduceMotion || dragState.isDragging)
-            ? nil
-            : .interpolatingSpring(duration: 0.30, bounce: 0.0, initialVelocity: dragState.releaseUnitVelocity)
-        content
-            .offset(x: targetX)
-            .animation(settleAnimation, value: targetX)
     }
 }
 
@@ -1118,7 +1111,66 @@ private struct KuroSectionPager: View {
     /// runs edge-to-edge; every other page gets the inset back as padding.
     var bottomInset: CGFloat = 0
     let dragState: KuroPagerDragState
+    var onScrollBegan: () -> Void = {}
+    var onScrollIdle: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var scrolledSection: Section?
+    @State private var hasAppeared = false
+
+    init(
+        selection: Binding<Section>,
+        mountedSections: Binding<Set<Section>>,
+        order: [Section],
+        suppressCardTaps: Bool,
+        tapGate: KuroPagerTapGate,
+        pendingConciergePrompt: String?,
+        pendingJoinCode: Binding<String?>,
+        onOpenImport: @escaping () -> Void,
+        onFindTitle: @escaping (String) -> Void = { _ in },
+        onOpenCollection: @escaping () -> Void = {},
+        onOpenBrowse: @escaping () -> Void = {},
+        onImportNavigation: @escaping (ImportResultDestination) -> Void,
+        onExploreTaste: @escaping () -> Void = {},
+        onOpenClubs: @escaping () -> Void = {},
+        homeNewAccountLatch: Bool?,
+        tasteMedium: Binding<MediaKind>,
+        discoverIssue: Binding<EditorialDiscoverView.DiscoverMediaTypeFilter>,
+        discoverScroll: Binding<ScrollPosition>,
+        discoverTopTick: Int = 0,
+        sectionTopTicks: [Section: Int] = [:],
+        onDiscoverSearch: @escaping () -> Void = {},
+        bottomInset: CGFloat = 0,
+        dragState: KuroPagerDragState,
+        onScrollBegan: @escaping () -> Void = {},
+        onScrollIdle: @escaping () -> Void = {}
+    ) {
+        self._selection = selection
+        self._mountedSections = mountedSections
+        self.order = order
+        self.suppressCardTaps = suppressCardTaps
+        self.tapGate = tapGate
+        self.pendingConciergePrompt = pendingConciergePrompt
+        self._pendingJoinCode = pendingJoinCode
+        self.onOpenImport = onOpenImport
+        self.onFindTitle = onFindTitle
+        self.onOpenCollection = onOpenCollection
+        self.onOpenBrowse = onOpenBrowse
+        self.onImportNavigation = onImportNavigation
+        self.onExploreTaste = onExploreTaste
+        self.onOpenClubs = onOpenClubs
+        self.homeNewAccountLatch = homeNewAccountLatch
+        self._tasteMedium = tasteMedium
+        self._discoverIssue = discoverIssue
+        self._discoverScroll = discoverScroll
+        self.discoverTopTick = discoverTopTick
+        self.sectionTopTicks = sectionTopTicks
+        self.onDiscoverSearch = onDiscoverSearch
+        self.bottomInset = bottomInset
+        self.dragState = dragState
+        self.onScrollBegan = onScrollBegan
+        self.onScrollIdle = onScrollIdle
+        self._scrolledSection = State(initialValue: selection.wrappedValue)
+    }
 
     private var selectionIndex: Int {
         order.firstIndex(of: selection) ?? 0
@@ -1129,39 +1181,82 @@ private struct KuroSectionPager: View {
             let width = max(1, geo.size.width)
             let height = max(1, geo.size.height)
 
-            HStack(spacing: 0) {
-                ForEach(order, id: \.self) { section in
-                    page(for: section)
-                        // Restore the bottom safe-area inset for every pager section so bottom
-                        // toasts and scroll ends clear the Home Indicator cleanly.
-                        .padding(.bottom, bottomInset)
-                        .frame(width: width, height: height)
-                        .allowsHitTesting(section == selection)
-                        .accessibilityHidden(section != selection)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(order, id: \.self) { section in
+                        page(for: section)
+                            // Restore the bottom safe-area inset for every pager section so bottom
+                            // toasts and scroll ends clear the Home Indicator cleanly.
+                            .padding(.bottom, bottomInset)
+                            .frame(width: width, height: height)
+                            .id(section)
+                            .accessibilityHidden(section != selection)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $scrolledSection)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .onScrollGeometryChange(for: CGFloat.self) { scrollGeo in
+                scrollGeo.contentOffset.x
+            } action: { _, newOffsetX in
+                guard !reduceMotion else { return }
+                if abs(dragState.contentOffsetX - newOffsetX) >= 0.5 {
+                    dragState.contentOffsetX = newOffsetX
                 }
             }
-            .environment(\.kuroSuppressCardTaps, suppressCardTaps)
+            .onScrollPhaseChange { _, newPhase in
+                let active = newPhase != .idle
+                dragState.isScrolling = active
+                if active {
+                    onScrollBegan()
+                } else {
+                    dragState.contentOffsetX = CGFloat(selectionIndex) * width
+                    onScrollIdle()
+                }
+            }
+            .onAppear {
+                if scrolledSection != selection {
+                    scrolledSection = selection
+                }
+                dragState.contentOffsetX = CGFloat(selectionIndex) * width
+                hasAppeared = true
+            }
+            .onChange(of: scrolledSection) { _, newValue in
+                guard let newValue, newValue != selection else { return }
+                selection = newValue
+                KuroAccessibility.impactHaptic(.light)
+            }
+            .onChange(of: selection) { _, newValue in
+                guard scrolledSection != newValue else { return }
+                if !mountedSections.contains(newValue) {
+                    mountedSections.insert(newValue)
+                }
+                if reduceMotion || !hasAppeared {
+                    scrolledSection = newValue
+                } else {
+                    withAnimation(.snappy(duration: 0.30, extraBounce: 0)) {
+                        scrolledSection = newValue
+                    }
+                }
+            }
+            .onChange(of: order) { _, _ in
+                if scrolledSection != selection {
+                    scrolledSection = selection
+                }
+                dragState.contentOffsetX = CGFloat(selectionIndex) * width
+            }
+            .environment(\.kuroSuppressCardTaps, false)
+            .environment(\.kuroPagerTapGate, tapGate)
             .modifier(KuroPagerTapGateModifier(gate: tapGate))
-            .modifier(KuroPagerOffsetModifier(
-                selectionIndex: selectionIndex,
-                pageCount: order.count,
-                width: width,
-                dragState: dragState,
-                reduceMotion: reduceMotion
-            ))
-            .clipped()
         }
     }
 
     @ViewBuilder
     private func page(for section: Section) -> some View {
-        let sectionIdx = order.firstIndex(of: section) ?? 0
-        let distance = abs(selectionIndex - sectionIdx)
-        // Keep visited sections warm alongside immediate neighbors so tab switches never tear down
-        // and synchronously remount heavy SwiftUI trees mid-transition.
-        let shouldMount = mountedSections.contains(section) || distance <= 1
-
-        if shouldMount {
+        // Visited sections and pre-warmed neighbors stay warm while off-screen pages wait until scroll settles.
+        if mountedSections.contains(section) {
             Group {
                 if guest?.isGuest == true, GuestPager.invitationSections.contains(section) {
                     // W5: Taste, Home, Collection and Clubs are accounts' pages; a guest sees an invitation.
@@ -1686,6 +1781,15 @@ struct KuroHeaderNew: View {
                 titleProgress = 1.0
             }
             .onChange(of: selection) { _, newValue in
+                if dragState?.isScrolling == true || !playsMotion {
+                    previousSection = nil
+                    displayedSection = newValue
+                    titleProgress = 1.0
+                    titleAnimationTask?.cancel()
+                    previousSectionCleanupTask?.cancel()
+                    return
+                }
+
                 let oldIndex = swipeOrder.firstIndex(of: displayedSection) ?? 0
                 let newIndex = swipeOrder.firstIndex(of: newValue) ?? 0
                 isForwardTransition = newIndex > oldIndex
@@ -1755,37 +1859,32 @@ private struct KuroHeaderScrubbingIndicator: View {
 
     var body: some View {
         let selectionIndex = swipeOrder.firstIndex(of: selection) ?? 0
-        let isLiveDragging = (dragState?.isDragging == true) && playsMotion && pagerWidth > 1
-        let dampedOffset: CGFloat = isLiveDragging
-            ? KuroPagerDragState.dampedOffset(
-                raw: dragState?.offset ?? 0,
-                selectionIndex: selectionIndex,
+        let isLiveScrolling = (dragState?.isScrolling == true) && playsMotion && pagerWidth > 1
+        let scrub = isLiveScrolling
+            ? KuroHeaderScrubMath.resolveContinuous(
+                contentOffsetX: dragState?.contentOffsetX ?? 0,
                 pageCount: swipeOrder.count,
-                width: pagerWidth
-            )
-            : 0
-        let scrub = isLiveDragging
-            ? KuroHeaderScrubMath.resolve(
-                selectionIndex: selectionIndex,
-                pageCount: swipeOrder.count,
-                dampedOffset: dampedOffset,
                 pagerWidth: pagerWidth
             )
             : KuroHeaderScrubMath.State(currentIndex: selectionIndex, neighborIndex: nil, progress: 0, forward: true, rubberBandOffset: 0)
+        let activeIndex = isLiveScrolling ? scrub.currentIndex : selectionIndex
 
         return VStack(spacing: 5) {
             HStack(spacing: 3) {
-                if isLiveDragging, let neighborIndex = scrub.neighborIndex, swipeOrder.indices.contains(neighborIndex) {
+                if isLiveScrolling,
+                   let neighborIndex = scrub.neighborIndex,
+                   swipeOrder.indices.contains(scrub.currentIndex),
+                   swipeOrder.indices.contains(neighborIndex) {
                     HeaderPageName(
                         current: swipeOrder[neighborIndex].spokenName,
-                        previous: swipeOrder[selectionIndex].spokenName,
+                        previous: swipeOrder[scrub.currentIndex].spokenName,
                         progress: scrub.progress,
-                        forward: scrub.forward,
+                        forward: true,
                         onPicture: onPicture
                     )
-                } else if isLiveDragging {
+                } else if isLiveScrolling, swipeOrder.indices.contains(scrub.currentIndex) {
                     HeaderPageName(
-                        current: displayedSection.spokenName,
+                        current: swipeOrder[scrub.currentIndex].spokenName,
                         previous: nil,
                         progress: 1,
                         forward: true,
@@ -1810,8 +1909,8 @@ private struct KuroHeaderScrubbingIndicator: View {
             // Position indicators (active pill capsule vs. 3 pt dots).
             HStack(spacing: 4) {
                 ForEach(Array(swipeOrder.enumerated()), id: \.element) { index, section in
-                    let width = KuroHeaderScrubMath.indicatorWidth(for: index, selectionIndex: selectionIndex, scrub: scrub)
-                    let opacity = KuroHeaderScrubMath.indicatorOpacity(for: index, selectionIndex: selectionIndex, scrub: scrub, onPicture: onPicture)
+                    let width = KuroHeaderScrubMath.indicatorWidth(for: index, selectionIndex: activeIndex, scrub: scrub)
+                    let opacity = KuroHeaderScrubMath.indicatorOpacity(for: index, selectionIndex: activeIndex, scrub: scrub, onPicture: onPicture)
                     ZStack {
                         Capsule(style: .continuous)
                             .fill(Color.kuroControlInk.opacity(opacity))
@@ -1827,8 +1926,8 @@ private struct KuroHeaderScrubbingIndicator: View {
                     }
                 }
             }
-            .animation(isLiveDragging || !playsMotion ? nil : KuroMotion.settle, value: selection)
-            .animation(isLiveDragging || !playsMotion ? nil : KuroMotion.settle, value: isLiveDragging)
+            .animation(isLiveScrolling || !playsMotion ? nil : KuroMotion.settle, value: selection)
+            .animation(isLiveScrolling || !playsMotion ? nil : KuroMotion.settle, value: isLiveScrolling)
             .accessibilityHidden(true)
         }
     }
