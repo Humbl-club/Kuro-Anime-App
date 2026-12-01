@@ -16,7 +16,7 @@ Apply/Resume/Undo reserve affected Library keys through the same typed API. Atte
 
 The [integrated executor and rules](../handoffs/2026-10-07-integrated-testflight-execution.md) cover both product waves and all release gates. No hard line caps: files400–600lines, stateful types350–500including extensions and capabilities2,000–3,000are review signals only. Keep/split depends on independent authority, lifetime, permissions, dependencies and recovery. Library owns durable tracking; Home caches a bounded personal snapshot, never club bodies. Profile import policy and Concierge chat-action lifetime have named owners; ordinary presentation stays account-keyed in views. Local cache/owner tests do not prove installed/live behavior.
 
-TastePicksView is the mounted Taste surface. The unreferenced TasteDeckView alternative is deferred; retained server/model contracts are compatibility inputs, not a second current product.
+TastePicksView is the mounted Taste surface (with extracted, EN/DE-localized `TasteLeaningsSheet`). The unmounted `TasteDeckView` UI file was retired cleanly in Wave 4 while preserving `TasteDeckModel.signalBanner` in `Kuro/Taste/TasteDeckBanner.swift`; retained server/model contracts are compatibility inputs, not a second current product.
 
 Capability model/RPC contracts now live with Catalog, Imports, Providers, Discovery, Search, Collection, Clubs and Social. Retired central model/RPC files are absent. The ownership manifest must include new Home snapshot, Profile coordinator and Concierge lifetime sources.
 
