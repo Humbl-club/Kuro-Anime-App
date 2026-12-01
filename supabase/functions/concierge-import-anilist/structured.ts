@@ -1,10 +1,15 @@
 // Structured AniList list rows for the durable import job.
 // The concierge text line stays a separate preview. Missing fields stay absent.
-import type { AniListEntry, AniListMediaType } from "./lines.ts";
+import { type AniListEntry, type AniListMediaType, pickTitle, yearFor } from "./lines.ts";
 
 export type LibraryImportItem = {
   medium: "anime" | "manga";
   external_id: string;
+  title: string | null;
+  title_romaji: string | null;
+  title_native: string | null;
+  release_year: number | null;
+  media_format: string | null;
   status: string;
   progress: number | null;
   volumes_progress: number | null;
@@ -32,9 +37,17 @@ function fuzzyDate(value: AniListEntry["startedAt"]): string | null {
 
 export function libraryItem(type: AniListMediaType, entry: AniListEntry): LibraryImportItem {
   const raw = entry.scoreFormat ? entry.scoreRaw : (entry.scoreRaw ?? entry.score);
+  const picked = pickTitle(entry.media.title);
+  const romaji = entry.media.title.romaji?.trim() ?? "";
+  const native = entry.media.title.native?.trim() ?? "";
   return {
     medium: type === "ANIME" ? "anime" : "manga",
     external_id: String(entry.media.id),
+    title: picked ? picked : null,
+    title_romaji: romaji ? romaji : null,
+    title_native: native ? native : null,
+    release_year: yearFor(entry),
+    media_format: entry.media.format ?? null,
     status: entry.status.toLowerCase(),
     progress: entry.progress,
     volumes_progress: entry.progressVolumes ?? null,

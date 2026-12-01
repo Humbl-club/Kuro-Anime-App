@@ -78,3 +78,8 @@ These statements are based on the source code (as of 2026-11-02) but were not co
 - **CSP hash:** the inline script in `kontakt.html` is allowed by `script-src 'sha256-…'` in `vercel.json`. After ANY change to that script, recompute and replace the hash, or browsers block the form:
   `python3 -c "import re,hashlib,base64;s=open('web/legal/kontakt.html').read();b=re.search(r'<script>(.*?)</script>',s,re.S).group(1);print('sha256-'+base64.b64encode(hashlib.sha256(b.encode()).digest()).decode())"`
 - `connect-src` allows exactly the function URL; `form-action 'none'` stays (the form is sent by `fetch`, never natively).
+
+## 5. Universal Links (`kuro.app`) & App Store Connect Portal Prerequisites
+- `web/legal/.well-known/apple-app-site-association` uses `appIDs: ["YLG68JL5Y7.com.Kuro.app"]` matching `DEVELOPMENT_TEAM = YLG68JL5Y7` and `PRODUCT_BUNDLE_IDENTIFIER = com.Kuro.app`. Verify that `YLG68JL5Y7.com.Kuro.app` matches your App Store Connect distribution signing Team ID before release.
+- Attach the `kuro.app` and `www.kuro.app` custom domains in the Vercel project `kuro-legal` (`DNS` -> `vercel.json` serves `/.well-known/apple-app-site-association` as `application/json` and rewrites `/anime/:id`, `/manga/:id`, `/club/:id`, `/join/:code` to `/open.html`).
+- Keep `KuroLegalLinks.legalSiteBase = "https://kuro-legal.vercel.app"` until DNS cutover is verified, then switch `legalSiteBase` (and `ALLOWED_ORIGINS` in `contact-submit`) to `https://kuro.app`.

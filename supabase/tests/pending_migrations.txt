@@ -77,3 +77,5 @@
 
 # 2026-12-01 Country-scoped streaming availability v3 (prepared only; owner approval required to deploy).
 20261201100000_streaming_availability_country_scope_v3.sql
+
+# 2026-12-01 v1.1 Waves 1/2/5 migrations (20261201110000, 20261201120000, 20261201130000): promoted to supabase/migrations/ for authorized deploy.

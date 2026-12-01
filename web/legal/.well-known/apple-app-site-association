@@ -1,0 +1,17 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["YLG68JL5Y7.com.Kuro.app"],
+        "components": [
+          { "/": "/anime/*", "comment": "Open anime detail in Kuro" },
+          { "/": "/manga/*", "comment": "Open manga detail in Kuro" },
+          { "/": "/club/*", "comment": "Open private club in Kuro" },
+          { "/": "/join/*", "comment": "Join a private club by invite code in Kuro" },
+          { "/": "/collection", "comment": "Open personal collection in Kuro" },
+          { "/": "/discover", "comment": "Open Discover in Kuro" }
+        ]
+      }
+    ]
+  }
+}
