@@ -194,6 +194,8 @@ final class ProviderAvailabilityStore: AccountScopedState {
     /// When each prefetch key last answered successfully (`providerPrefetchTTL`): a fresh key is not
     /// requested again.
     @ObservationIgnored private var providerPrefetchFetchedAt: [String: Date] = [:]
+    /// Which country code `providerAvailabilityCache` was last populated for when `streaming_availability_country_v3` is enabled.
+    @ObservationIgnored private var loadedAvailabilityCountry: String? = nil
     /// How long a batch prefetch answer is reused (matches `detailAvailabilityTTL`).
     nonisolated static let providerPrefetchTTL: TimeInterval = 10 * 60
     var availabilityRefreshEnqueueCooldown: [String: Date] = [:]
@@ -217,11 +219,17 @@ final class ProviderAvailabilityStore: AccountScopedState {
     // MARK: Private state (account-scoped)
 
     var userStreamingServices: [String] = []
+    /// Per-account manual region override (2-letter ISO code, nil = automatic device region).
+    var userStreamingRegionOverride: String? = nil
     var clubSharedProvidersCache: [String: ClubSharedProvidersResponse] = [:]
     /// Per-club invalidation generation, bumped by `invalidateClubSharedProviders(clubId:)` and
     /// checked where `fetchClubSharedProviders` publishes.
     @ObservationIgnored private var clubSharedProvidersGeneration: [String: Int] = [:]
     @ObservationIgnored private var clubDisclosureGeneration = 0
+
+    var effectiveStreamingCountryCode: String {
+        KuroStreamingRegion.resolve(override: userStreamingRegionOverride)
+    }
 
     // MARK: AccountScopedState
 
@@ -231,10 +239,25 @@ final class ProviderAvailabilityStore: AccountScopedState {
     func cancelAccountWork() {}
 
     func clearPrivateState() {
+        let prevEffective = effectiveStreamingCountryCode
         userStreamingServices = []
+        userStreamingRegionOverride = nil
         clubSharedProvidersCache.removeAll()
         clubSharedProvidersGeneration.removeAll()
         clubDisclosureGeneration += 1
+        if flags.isStreamingAvailabilityCountryV3Enabled && effectiveStreamingCountryCode != prevEffective {
+            invalidateRegionScopedAvailabilityCaches()
+        }
+    }
+
+    func invalidateRegionScopedAvailabilityCaches() {
+        providerAvailabilityCache.removeAll()
+        providerCache.removeAll()
+        detailAvailabilityStatusCache.removeAll()
+        detailProviderAvailabilityFetchedAt.removeAll()
+        providerPrefetchFetchedAt.removeAll()
+        availabilityRefreshEnqueueCooldown.removeAll()
+        loadedAvailabilityCountry = nil
     }
 
     /// Drops the shared-provider aggregate of `clubId` after a club revocation (the caller left the
@@ -368,20 +391,45 @@ final class ProviderAvailabilityStore: AccountScopedState {
               let jsonString = String(data: jsonData, encoding: .utf8) else { return false }
         do {
             let client = try requiredClient()
-            let params = RPCBatchProviderAvailabilityV2Params(
-                p_items: jsonString,
-                p_audio_lang: preferredAudioLang,
-                p_sub_lang: preferredSubLang,
-                p_include_unknown: includeUnknown
-            )
-            let raw: [ProviderAvailabilityBatchItem] = try await client
-                .rpc("batch_provider_availability_for_media_v2", params: params)
-                .execute()
-                .value
+            let useCountryV3 = flags.isStreamingAvailabilityCountryV3Enabled
+            let countryCode = effectiveStreamingCountryCode
+            if useCountryV3, let loaded = loadedAvailabilityCountry, loaded != countryCode {
+                invalidateRegionScopedAvailabilityCaches()
+            }
+            let raw: [ProviderAvailabilityBatchItem]
+            if useCountryV3 {
+                let params = RPCBatchProviderAvailabilityV3Params(
+                    p_items: jsonString,
+                    p_country_code: countryCode,
+                    p_audio_lang: preferredAudioLang,
+                    p_sub_lang: preferredSubLang,
+                    p_include_unknown: includeUnknown
+                )
+                raw = try await client
+                    .rpc("batch_provider_availability_for_media_v3", params: params)
+                    .execute()
+                    .value
+                guard effectiveStreamingCountryCode == countryCode else { return false }
+                loadedAvailabilityCountry = countryCode
+            } else {
+                let params = RPCBatchProviderAvailabilityV2Params(
+                    p_items: jsonString,
+                    p_audio_lang: preferredAudioLang,
+                    p_sub_lang: preferredSubLang,
+                    p_include_unknown: includeUnknown
+                )
+                raw = try await client
+                    .rpc("batch_provider_availability_for_media_v2", params: params)
+                    .execute()
+                    .value
+            }
             for item in raw {
                 let key = "\(item.mediaType)-\(item.mediaId)"
-                providerAvailabilityCache[key] = item.providers
-                providerCache[key] = item.providers.map {
+                let filteredProviders = useCountryV3
+                    ? item.providers.compactMap { $0.filtered(forCountryCode: countryCode) }
+                    : item.providers
+                providerAvailabilityCache[key] = filteredProviders
+                providerCache[key] = filteredProviders.map {
                     ProviderInfo(slug: $0.slug, display_name: $0.displayName, language: $0.languages.first)
                 }
             }
@@ -403,13 +451,15 @@ final class ProviderAvailabilityStore: AccountScopedState {
         preferredSubLang: String? = nil,
         includeUnknown: Bool = true
     ) {
+        let countryScope = flags.isStreamingAvailabilityCountryV3Enabled ? effectiveStreamingCountryCode : nil
         let keyOf: ((mediaType: String, mediaId: Int)) -> String = { item in
             Self.providerAvailabilityPrefetchKey(
                 mediaType: item.mediaType,
                 mediaId: item.mediaId,
                 audio: preferredAudioLang,
                 sub: preferredSubLang,
-                includeUnknown: includeUnknown
+                includeUnknown: includeUnknown,
+                countryCode: countryScope
             )
         }
         guard let claim = beginProviderPrefetch(items: items, key: keyOf) else { return }
@@ -520,9 +570,12 @@ final class ProviderAvailabilityStore: AccountScopedState {
         mediaId: Int,
         audio: String?,
         sub: String?,
-        includeUnknown: Bool
+        includeUnknown: Bool,
+        countryCode: String? = nil
     ) -> String {
-        "v2|\(availabilityKey(mediaType: mediaType, mediaId: mediaId))|a=\(audio ?? "")|s=\(sub ?? "")|u=\(includeUnknown ? 1 : 0)"
+        let base = "v2|\(availabilityKey(mediaType: mediaType, mediaId: mediaId))|a=\(audio ?? "")|s=\(sub ?? "")|u=\(includeUnknown ? 1 : 0)"
+        guard let country = KuroStreamingRegion.normalize(countryCode) else { return base }
+        return "\(base)|c=\(country)"
     }
 
     /// The keys of `keys` a prefetch should request: de-duplicated in first-seen order, without keys
@@ -574,20 +627,38 @@ final class ProviderAvailabilityStore: AccountScopedState {
         reason: String,
         knownStatusRows rows: [MediaAvailabilityStatus]
     ) async -> Bool {
-        if isAvailabilityRefreshCoolingDown(mediaType: mediaType, mediaId: mediaId) { return false }
+        let regionCode = flags.isStreamingAvailabilityCountryV3Enabled ? effectiveStreamingCountryCode : nil
+        if isAvailabilityRefreshCoolingDown(mediaType: mediaType, mediaId: mediaId, countryCode: regionCode) { return false }
         guard Self.shouldQueueAvailabilityRefresh(rows.first) else { return false }
         do {
             let client = try requiredClient()
-            let enqueueParams = RPCEnqueueMediaAvailabilityRefreshParams(
-                p_media_type: mediaType.uppercased(),
-                p_media_id: mediaId,
-                p_reason: reason
-            )
-            let _: AnyJSON = try await client
-                .rpc("enqueue_media_availability_refresh", params: enqueueParams)
-                .execute()
-                .value
-            availabilityRefreshEnqueueCooldown[Self.availabilityKey(mediaType: mediaType, mediaId: mediaId)] = Date()
+            if flags.isStreamingAvailabilityCountryV3Enabled {
+                let enqueueCountry = regionCode ?? effectiveStreamingCountryCode
+                let enqueueParams = RPCEnqueueMediaAvailabilityRefreshV2Params(
+                    p_media_type: mediaType.uppercased(),
+                    p_media_id: mediaId,
+                    p_country_code: enqueueCountry,
+                    p_reason: reason
+                )
+                let _: AnyJSON = try await client
+                    .rpc("enqueue_media_availability_refresh_v2", params: enqueueParams)
+                    .execute()
+                    .value
+                guard effectiveStreamingCountryCode == enqueueCountry else { return false }
+            } else {
+                let enqueueParams = RPCEnqueueMediaAvailabilityRefreshParams(
+                    p_media_type: mediaType.uppercased(),
+                    p_media_id: mediaId,
+                    p_reason: reason
+                )
+                let _: AnyJSON = try await client
+                    .rpc("enqueue_media_availability_refresh", params: enqueueParams)
+                    .execute()
+                    .value
+            }
+            if !flags.isStreamingAvailabilityCountryV3Enabled || effectiveStreamingCountryCode == regionCode {
+                availabilityRefreshEnqueueCooldown[Self.availabilityKey(mediaType: mediaType, mediaId: mediaId, countryCode: regionCode)] = Date()
+            }
             return true
         } catch {
             #if DEBUG
@@ -599,8 +670,9 @@ final class ProviderAvailabilityStore: AccountScopedState {
 
     /// Whether a refresh of this media was enqueued within the last 10 minutes (the detail caption
     /// keeps saying "Refreshing" while the status still looks stale).
-    func isAvailabilityRefreshCoolingDown(mediaType: String, mediaId: Int) -> Bool {
-        guard let last = availabilityRefreshEnqueueCooldown[Self.availabilityKey(mediaType: mediaType, mediaId: mediaId)] else {
+    func isAvailabilityRefreshCoolingDown(mediaType: String, mediaId: Int, countryCode: String? = nil) -> Bool {
+        let resolvedCountry = countryCode ?? (flags.isStreamingAvailabilityCountryV3Enabled ? effectiveStreamingCountryCode : nil)
+        guard let last = availabilityRefreshEnqueueCooldown[Self.availabilityKey(mediaType: mediaType, mediaId: mediaId, countryCode: resolvedCountry)] else {
             return false
         }
         return Date().timeIntervalSince(last) < 10 * 60
@@ -613,9 +685,11 @@ final class ProviderAvailabilityStore: AccountScopedState {
         return !status.hasRows || (status.staleDays ?? 999) >= 30
     }
 
-    /// The per-media key of the availability caches ("ANIME-42").
-    nonisolated static func availabilityKey(mediaType: String, mediaId: Int) -> String {
-        "\(mediaType.uppercased())-\(mediaId)"
+    /// The per-media key of the availability caches ("ANIME-42", or "ANIME-42|DE" when country-scoped).
+    nonisolated static func availabilityKey(mediaType: String, mediaId: Int, countryCode: String? = nil) -> String {
+        let base = "\(mediaType.uppercased())-\(mediaId)"
+        guard let country = KuroStreamingRegion.normalize(countryCode) else { return base }
+        return "\(base)|\(country)"
     }
 
     // MARK: Detail link resolution caches
@@ -623,14 +697,14 @@ final class ProviderAvailabilityStore: AccountScopedState {
     /// The status rows of one media for the detail link resolution: served from
     /// `detailAvailabilityStatusCache` within `detailAvailabilityTTL`, otherwise read once and kept.
     /// nil when the read failed (nothing is cached then).
-    func detailAvailabilityStatusRows(mediaType: String, mediaId: Int) async -> [MediaAvailabilityStatus]? {
-        let key = Self.availabilityKey(mediaType: mediaType, mediaId: mediaId)
+    func detailAvailabilityStatusRows(mediaType: String, mediaId: Int, countryCode: String? = nil) async -> [MediaAvailabilityStatus]? {
+        let key = Self.availabilityKey(mediaType: mediaType, mediaId: mediaId, countryCode: countryCode)
         if let cached = detailAvailabilityStatusCache[key],
            Date().timeIntervalSince(cached.storedAt) < Self.detailAvailabilityTTL {
             return cached.value
         }
         do {
-            let rows = try await fetchMediaAvailabilityStatusRows(mediaType: mediaType, mediaId: mediaId)
+            let rows = try await fetchMediaAvailabilityStatusRows(mediaType: mediaType, mediaId: mediaId, countryCode: countryCode)
             trimTimedCache(&detailAvailabilityStatusCache, maxEntries: 100)
             detailAvailabilityStatusCache[key] = TimedCache(value: rows, storedAt: Date())
             return rows
@@ -642,20 +716,20 @@ final class ProviderAvailabilityStore: AccountScopedState {
         }
     }
 
-    /// Whether the detail resolution should fetch provider v2 for this media and audio language: not
-    /// within `detailAvailabilityTTL` of its last fetch.
-    func shouldFetchDetailProviderAvailability(mediaType: String, mediaId: Int, audio: String) -> Bool {
-        let key = "\(Self.availabilityKey(mediaType: mediaType, mediaId: mediaId))|\(audio)"
+    /// Whether the detail resolution should fetch provider v2/v3 for this media, audio language, and country:
+    /// not within `detailAvailabilityTTL` of its last fetch.
+    func shouldFetchDetailProviderAvailability(mediaType: String, mediaId: Int, audio: String, countryCode: String? = nil) -> Bool {
+        let key = "\(Self.availabilityKey(mediaType: mediaType, mediaId: mediaId, countryCode: countryCode))|\(audio)"
         guard let last = detailProviderAvailabilityFetchedAt[key] else { return true }
         return Date().timeIntervalSince(last) >= Self.detailAvailabilityTTL
     }
 
-    func markDetailProviderAvailabilityFetched(mediaType: String, mediaId: Int, audio: String) {
+    func markDetailProviderAvailabilityFetched(mediaType: String, mediaId: Int, audio: String, countryCode: String? = nil) {
         if detailProviderAvailabilityFetchedAt.count > 200 {
             let cutoff = Date().addingTimeInterval(-Self.detailAvailabilityTTL)
             detailProviderAvailabilityFetchedAt = detailProviderAvailabilityFetchedAt.filter { $0.value > cutoff }
         }
-        detailProviderAvailabilityFetchedAt["\(Self.availabilityKey(mediaType: mediaType, mediaId: mediaId))|\(audio)"] = Date()
+        detailProviderAvailabilityFetchedAt["\(Self.availabilityKey(mediaType: mediaType, mediaId: mediaId, countryCode: countryCode))|\(audio)"] = Date()
     }
 
     func mediaAvailabilityStatus(
@@ -706,9 +780,22 @@ final class ProviderAvailabilityStore: AccountScopedState {
 
     private func fetchMediaAvailabilityStatusRows(
         mediaType: String,
-        mediaId: Int
+        mediaId: Int,
+        countryCode: String? = nil
     ) async throws -> [MediaAvailabilityStatus] {
         let client = try requiredClient()
+        if flags.isStreamingAvailabilityCountryV3Enabled {
+            let resolvedCountry = KuroStreamingRegion.normalize(countryCode) ?? effectiveStreamingCountryCode
+            let params = RPCGetMediaAvailabilityStatusV2Params(
+                p_media_type: mediaType.uppercased(),
+                p_media_id: mediaId,
+                p_country_code: resolvedCountry
+            )
+            return try await client
+                .rpc("get_media_availability_status_v2", params: params)
+                .execute()
+                .value
+        }
         let params = RPCGetMediaAvailabilityStatusParams(
             p_media_type: mediaType.uppercased(),
             p_media_id: mediaId
@@ -744,7 +831,126 @@ final class ProviderAvailabilityStore: AccountScopedState {
         }
     }
 
-    // MARK: - The account's services and club-shared providers (account-scoped)
+    // MARK: - The account's services, region preference and club-shared providers (account-scoped)
+
+    private static func streamingRegionDefaultsKey(userId: String) -> String {
+        "com.kuro.streaming.regionOverride.\(userId.lowercased())"
+    }
+
+    func hydrateLocalStreamingRegion(for context: AccountContext?) {
+        let prevEffective = effectiveStreamingCountryCode
+        guard let context else {
+            userStreamingRegionOverride = nil
+            if flags.isStreamingAvailabilityCountryV3Enabled && effectiveStreamingCountryCode != prevEffective {
+                invalidateRegionScopedAvailabilityCaches()
+            }
+            return
+        }
+        let stored = userDefaults.string(forKey: Self.streamingRegionDefaultsKey(userId: context.userId))
+        userStreamingRegionOverride = KuroStreamingRegion.normalize(stored)
+        if flags.isStreamingAvailabilityCountryV3Enabled && effectiveStreamingCountryCode != prevEffective {
+            invalidateRegionScopedAvailabilityCaches()
+        }
+    }
+
+    func fetchUserStreamingRegion() async {
+        guard flags.isStreamingAvailabilityCountryV3Enabled else { return }
+        let context = accountSession.current
+        do {
+            struct Row: Decodable { let country_code: String? }
+            let client = try requiredClient()
+            let rows: [Row] = try await accountSession.withCredentialLease(for: context) {
+                try await client
+                    .from("user_streaming_preferences")
+                    .select("country_code")
+                    .limit(1)
+                    .execute()
+                    .value
+            }
+            guard accountSession.isCurrent(context), !Task.isCancelled else { return }
+            let prevEffective = effectiveStreamingCountryCode
+            let remoteCode = KuroStreamingRegion.normalize(rows.first?.country_code)
+            userStreamingRegionOverride = remoteCode
+            if let context {
+                let key = Self.streamingRegionDefaultsKey(userId: context.userId)
+                if let remoteCode {
+                    userDefaults.set(remoteCode, forKey: key)
+                } else {
+                    userDefaults.removeObject(forKey: key)
+                }
+            }
+            if effectiveStreamingCountryCode != prevEffective {
+                invalidateRegionScopedAvailabilityCaches()
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            #if DEBUG
+            print("[Streaming] fetchUserStreamingRegion error: \(error.localizedDescription)")
+            #endif
+        }
+    }
+
+    @discardableResult
+    func saveUserStreamingRegion(_ rawCode: String?) async -> Bool {
+        let trimmed = rawCode?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let normalized = trimmed.isEmpty ? nil : KuroStreamingRegion.normalize(trimmed)
+        if !trimmed.isEmpty && normalized == nil {
+            return false
+        }
+        let context = accountSession.current
+        let previousOverride = userStreamingRegionOverride
+        let previousEffective = effectiveStreamingCountryCode
+
+        userStreamingRegionOverride = normalized
+        if let context {
+            let key = Self.streamingRegionDefaultsKey(userId: context.userId)
+            if let normalized {
+                userDefaults.set(normalized, forKey: key)
+            } else {
+                userDefaults.removeObject(forKey: key)
+            }
+        }
+        if effectiveStreamingCountryCode != previousEffective {
+            invalidateRegionScopedAvailabilityCaches()
+        }
+
+        guard flags.isStreamingAvailabilityCountryV3Enabled, let context else {
+            return true
+        }
+        do {
+            let client = try requiredClient()
+            let params = RPCSaveStreamingRegionParams(p_country_code: normalized)
+            let _: AnyJSON = try await accountSession.withCredentialLease(for: context) {
+                try await client
+                    .rpc("save_user_streaming_region", params: params)
+                    .execute()
+                    .value
+            }
+            guard accountSession.isCurrent(context), !Task.isCancelled else { return false }
+            return true
+        } catch is CancellationError {
+            return false
+        } catch {
+            if accountSession.isCurrent(context) {
+                let rolledEffective = effectiveStreamingCountryCode
+                userStreamingRegionOverride = previousOverride
+                let key = Self.streamingRegionDefaultsKey(userId: context.userId)
+                if let previousOverride {
+                    userDefaults.set(previousOverride, forKey: key)
+                } else {
+                    userDefaults.removeObject(forKey: key)
+                }
+                if effectiveStreamingCountryCode != rolledEffective {
+                    invalidateRegionScopedAvailabilityCaches()
+                }
+            }
+            #if DEBUG
+            print("[Streaming] saveUserStreamingRegion error: \(error.localizedDescription)")
+            #endif
+            return false
+        }
+    }
 
     func fetchUserStreamingServices() async {
         let context = accountSession.current

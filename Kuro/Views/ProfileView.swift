@@ -55,6 +55,7 @@ struct ProfileView: View {
     @State private var showDeleteConfirmation: Bool = false
     @State private var isDeleting: Bool = false
     @State private var showServicePicker: Bool = false
+    @State private var showRegionPicker: Bool = false
     @State private var showAniListImportSheet: Bool = false
     @State private var pendingAniListReview: ImportOutcome?
     @State private var pendingAniListTicket: AccountActionScope.Ticket?
@@ -637,6 +638,9 @@ struct ProfileView: View {
                 // Release reminders (spec §12.3): asks for permission only when turned on.
                 ProfileRemindersRow()
 
+                rowHairline
+                streamingRegionRow
+
                 if flags.isStreamingAvailabilityV1Enabled {
                     rowHairline
                     streamingServicesRow
@@ -644,6 +648,11 @@ struct ProfileView: View {
             }
             .sheet(isPresented: $showServicePicker) {
                 StreamingServicePickerSheet()
+                    .environment(\.shellPageLifetime, nil)
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showRegionPicker) {
+                StreamingRegionPickerSheet()
                     .environment(\.shellPageLifetime, nil)
                     .presentationDragIndicator(.visible)
             }
@@ -684,6 +693,24 @@ struct ProfileView: View {
                 showToast(.error, title: german ? "Nicht aktualisiert" : "Couldn't refresh",
                           subtitle: german ? "Versuch es gleich noch einmal." : "Try again in a moment.")
             }
+        }
+    }
+
+    private var streamingRegionRow: some View {
+        let german = isGermanLocale
+        let code = availability.effectiveStreamingCountryCode
+        let countryName = KuroStreamingRegion.localizedName(for: code)
+        let subtitle = availability.userStreamingRegionOverride == nil
+            ? (german ? "Automatisch (\(countryName))" : "Automatic (\(countryName))")
+            : countryName
+        return ProfileQuietRow(
+            title: german ? "Streaming-Region" : "Streaming region",
+            subtitle: subtitle,
+            trailing: code,
+            icon: "globe",
+            showsChevron: true
+        ) {
+            showRegionPicker = true
         }
     }
 
@@ -1251,6 +1278,7 @@ private struct StreamingServicePickerSheet: View {
 
 private struct ServiceToggleRow: View {
     let name: String
+    var detail: String? = nil
     let isSelected: Bool
     let action: () -> Void
 
@@ -1270,6 +1298,13 @@ private struct ServiceToggleRow: View {
                     .foregroundStyle(Color.kuroInk)
 
                 Spacer()
+
+                if let detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.kuroCaption(weight: .medium))
+                        .foregroundStyle(Color.kuroInkSecondary)
+                        .monospacedDigit()
+                }
             }
             .padding(.horizontal, 20)
             .frame(minHeight: 44)
@@ -1277,6 +1312,136 @@ private struct ServiceToggleRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+}
+
+// MARK: - Streaming Region Picker Sheet
+
+private struct StreamingRegionPickerSheet: View {
+    @Environment(IdentityStore.self) private var identity
+    @Environment(ProviderAvailabilityStore.self) private var availability
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedOverride: String? = nil
+    @State private var isSaving: Bool = false
+    @State private var actionScope = AccountActionScope()
+    @State private var saveFailed = false
+
+    private var deviceCode: String {
+        KuroStreamingRegion.deviceCountryCode()
+    }
+
+    var body: some View {
+        let ticket = actionScope.capture(session: availability.accountSession)
+        return NavigationStack {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: KuroDesignSpacing.lg) {
+                    Text(KuroLocale.text(
+                        "Choose the country used for streaming availability, dub, and subtitle checks.",
+                        "Wähle das Land für Streaming-Verfügbarkeit, Synchro und Untertitel."
+                    ))
+                    .font(.kuroBody())
+                    .foregroundStyle(Color.kuroInkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20)
+
+                    VStack(alignment: .leading, spacing: KuroDesignSpacing.sm) {
+                        ServiceToggleRow(
+                            name: KuroLocale.text(
+                                "Automatic (\(KuroStreamingRegion.localizedName(for: deviceCode)))",
+                                "Automatisch (\(KuroStreamingRegion.localizedName(for: deviceCode)))"
+                            ),
+                            detail: deviceCode,
+                            isSelected: selectedOverride == nil
+                        ) {
+                            selectedOverride = nil
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: KuroDesignSpacing.sm) {
+                        KuroSectionHeader(KuroLocale.text("Europe", "Europa"), size: .title)
+                            .padding(.horizontal, 20)
+
+                        ForEach(KuroStreamingRegion.launchEuropeanRegions, id: \.self) { code in
+                            ServiceToggleRow(
+                                name: KuroStreamingRegion.localizedName(for: code),
+                                detail: code,
+                                isSelected: selectedOverride == code
+                            ) {
+                                selectedOverride = code
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: KuroDesignSpacing.sm) {
+                        KuroSectionHeader(KuroLocale.text("Other regions", "Weitere Regionen"), size: .title)
+                            .padding(.horizontal, 20)
+
+                        ForEach(KuroStreamingRegion.additionalRegions, id: \.self) { code in
+                            ServiceToggleRow(
+                                name: KuroStreamingRegion.localizedName(for: code),
+                                detail: code,
+                                isSelected: selectedOverride == code
+                            ) {
+                                selectedOverride = code
+                            }
+                        }
+                    }
+
+                    Spacer(minLength: 24)
+                }
+                .padding(.top, KuroDesignSpacing.md)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(KuroLocale.text("Streaming region", "Streaming-Region"))
+                        .font(.kuroCustom(15, weight: .semibold, relativeTo: .headline, maxSize: 28)).tracking(-0.2)
+                        .foregroundStyle(Color.kuroInk)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        let choice = selectedOverride
+                        actionScope.launch(origin: ticket, session: availability.accountSession) { origin in
+                            guard actionScope.isCurrent(origin, session: availability.accountSession) else { return }
+                            isSaving = true
+                            let saved = await availability.saveUserStreamingRegion(choice)
+                            guard actionScope.isCurrent(origin, session: availability.accountSession) else { return }
+                            isSaving = false
+                            if saved { dismiss() } else { saveFailed = true }
+                        }
+                    } label: {
+                        if isSaving {
+                            KuroBusyMark(width: 28)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .accessibilityLabel(KuroLocale.text("Saving", "Wird gesichert"))
+                        } else {
+                            Text(KuroLocale.text("Save", "Sichern"))
+                                .font(.kuroBody(weight: .medium))
+                                .foregroundStyle(Color.kuroInk)
+                        }
+                    }
+                    .disabled(isSaving)
+                }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(KuroLocale.text("Cancel", "Abbrechen")) { dismiss() }
+                        .font(.kuroBody(weight: .regular))
+                        .foregroundStyle(Color.kuroInk)
+                }
+            }
+        }
+        .task(id: identity.currentUserId) {
+            actionScope.deactivate()
+            actionScope.activate(session: availability.accountSession)
+            selectedOverride = availability.userStreamingRegionOverride
+            isSaving = false; saveFailed = false
+        }
+        .alert(KuroLocale.text("Region wasn't saved", "Region wurde nicht gesichert"), isPresented: $saveFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(KuroLocale.text("Try again when you're online.", "Versuch es erneut, sobald du online bist."))
+        }
+        .onDisappear { actionScope.deactivate() }
     }
 }
 

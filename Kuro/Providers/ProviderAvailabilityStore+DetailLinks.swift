@@ -137,16 +137,17 @@ extension ProviderAvailabilityStore {
         preferredSite: String?
     ) async -> ProviderLinkSnapshot? {
         let isStreamingAvailabilityEnabled = flags.isStreamingAvailabilityV1Enabled
+        let regionCode = flags.isStreamingAvailabilityCountryV3Enabled ? effectiveStreamingCountryCode : nil
         var availabilityStatus: MediaAvailabilityStatus? = nil
         var requestedRefresh = false
         if isStreamingAvailabilityEnabled {
-            // One status read per media id within `detailAvailabilityTTL` (the anime page re-resolves on
-            // every progress change); the enqueue decision reuses it instead of reading it again, and a
-            // requested refresh is reported by `requestedRefresh` (the caption says "Checking", also on
-            // later resolutions within the enqueue cooldown), so the status is not re-read after the write.
-            let statusRows = await detailAvailabilityStatusRows(mediaType: mediaType, mediaId: mediaId)
+            // One status read per media id (and country when v3 enabled) within `detailAvailabilityTTL`
+            // (the anime page re-resolves on every progress change); the enqueue decision reuses it
+            // instead of reading it again, and a requested refresh is reported by `requestedRefresh`
+            // (the caption keeps saying "Checking" also on later resolutions within the cooldown).
+            let statusRows = await detailAvailabilityStatusRows(mediaType: mediaType, mediaId: mediaId, countryCode: regionCode)
             availabilityStatus = statusRows?.first
-            if shouldFetchDetailProviderAvailability(mediaType: mediaType, mediaId: mediaId, audio: preferredAudio) {
+            if shouldFetchDetailProviderAvailability(mediaType: mediaType, mediaId: mediaId, audio: preferredAudio, countryCode: regionCode) {
                 let loaded = await loadProviderAvailabilityV2(
                     items: [(mediaType: mediaType, mediaId: mediaId)],
                     preferredAudioLang: preferredAudio,
@@ -154,7 +155,7 @@ extension ProviderAvailabilityStore {
                     includeUnknown: true
                 )
                 if loaded {
-                    markDetailProviderAvailabilityFetched(mediaType: mediaType, mediaId: mediaId, audio: preferredAudio)
+                    markDetailProviderAvailabilityFetched(mediaType: mediaType, mediaId: mediaId, audio: preferredAudio, countryCode: regionCode)
                 }
             }
             if let statusRows {
@@ -169,7 +170,7 @@ extension ProviderAvailabilityStore {
                 // on the next resolution (a progress change or a reopen) instead of falling back to
                 // "Last checked <old date>".
                 requestedRefresh = enqueued || (
-                    isAvailabilityRefreshCoolingDown(mediaType: mediaType, mediaId: mediaId)
+                    isAvailabilityRefreshCoolingDown(mediaType: mediaType, mediaId: mediaId, countryCode: regionCode)
                         && Self.shouldQueueAvailabilityRefresh(statusRows.first)
                 )
             }

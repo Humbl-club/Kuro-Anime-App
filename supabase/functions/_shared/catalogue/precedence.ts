@@ -20,7 +20,7 @@ function entries(columns: readonly string[], order: readonly Source[]): [string,
  * Ordered sources per column; a source that is not listed is never used for that column.
  * Anime: titles from Wikidata labels then ANN (romaji the other way round); format, episode count
  * and duration from ANN then Wikidata; dates from Wikidata (full dates) then ANN (vintage).
- * Manga: every facts column from MangaUpdates then Wikidata; native title only exists on Wikidata.
+ * Manga: facts columns from MangaUpdates then Wikidata; native title prefers Wikidata, then MangaUpdates.
  * The start and end date triples are chosen as a unit by the composer (one source for all parts).
  */
 export const PRECEDENCE: Record<Medium, Record<string, readonly Source[]>> = {
@@ -37,7 +37,7 @@ export const PRECEDENCE: Record<Medium, Record<string, readonly Source[]>> = {
   ]),
   manga: Object.fromEntries([
     ["title_english", ["wikidata", "mangaupdates"]],
-    ["title_native", ["wikidata"]],
+    ["title_native", ["wikidata", "mangaupdates"]],
     ["title_synonyms", ["mangaupdates", "wikidata"]],
     ...entries(["format", "status", "chapters", "volumes", "country_of_origin", ...DATES], ["mangaupdates", "wikidata"]),
     ["is_adult", ["mangaupdates", "wikidata"]],

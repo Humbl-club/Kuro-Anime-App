@@ -343,6 +343,7 @@ struct KuroMainView: View {
                 velocityX: velocityX,
                 remainingDistance: -currentDrag
             )
+            pagerDrag.lastCommittedScrubProgress = 0
             pagerDrag.isDragging = false
             pagerDrag.offset = 0
             KuroAccessibility.impactHaptic(.rigid)
@@ -359,10 +360,12 @@ struct KuroMainView: View {
         let width = max(1, rootWidth)
         let currentX = (-CGFloat(currentIndex) * width) + currentDrag
         let destX = -CGFloat(nextIndex) * width
+        let progressBeforeCommit = min(1, max(0, abs(currentDrag) / width))
         pagerDrag.releaseUnitVelocity = KuroRootPanPolicy.normalizedReleaseVelocity(
             velocityX: velocityX,
             remainingDistance: destX - currentX
         )
+        pagerDrag.lastCommittedScrubProgress = pagerDrag.isDragging ? progressBeforeCommit : 0
         pagerDrag.isDragging = false
         pagerDrag.offset = 0
         pageChosen = true
@@ -381,40 +384,57 @@ struct KuroMainView: View {
         }
     }
     
-    var body: some View {
-	        ZStack {
-	            if homeInvitation {
-	                HomePagePicture(isActive: scenePhase == .active)
-	                    .ignoresSafeArea()
-	                HomeInvitationWash()
-	            } else {
-	                selection.canvas(mangaHome: home.medium == "manga", mangaTaste: tasteMedium == .manga,
-	                                 mangaDiscover: discoverIssue == .manga).ignoresSafeArea()
-	                    .animation(KuroMotion.playsMotionNow(reduceMotion: reduceMotion) ? KuroMotion.medium : nil,
-	                               value: selection.canvas(mangaHome: home.medium == "manga", mangaTaste: tasteMedium == .manga,
-	                                                       mangaDiscover: discoverIssue == .manga))
-	            }
+    @ViewBuilder
+    private var backgroundCanvas: some View {
+        if homeInvitation {
+            HomePagePicture(isActive: scenePhase == .active)
+                .ignoresSafeArea()
+            HomeInvitationWash()
+        } else {
+            let canvasColor = selection.canvas(
+                mangaHome: home.medium == "manga",
+                mangaTaste: tasteMedium == .manga,
+                mangaDiscover: discoverIssue == .manga
+            )
+            canvasColor.ignoresSafeArea()
+                .animation(
+                    KuroMotion.playsMotionNow(reduceMotion: reduceMotion) ? KuroMotion.medium : nil,
+                    value: canvasColor
+                )
+        }
+    }
 
-	            VStack(spacing: 0) {
-                if !hidesHeaderForConcierge {
-                    KuroHeaderNew(
-                        selection: $selection,
-                        showProfileSheet: $showProfileSheet,
-                        showSearchSheet: $showSearchSheet,
-                        onOpenSearch: {
-                            // Series Home: the selected medium is the default scope (rulebook 14.6).
-                            pendingSearchScope = flags.seriesHomeNativeV1Enabled
-                                ? (home.medium == "manga" ? .manga : .anime)
-                                : .all
-                            searchSession += 1
-                            showSearchSheet = true
-                        },
-                        onPicture: homeInvitation,
-                        tasteMedium: tasteMedium,
-                        discoverIssue: discoverIssue,
-                        onTitleTap: { triggerScrollToTop() }
-                    )
-                }
+    @ViewBuilder
+    private var mainHeader: some View {
+        if !hidesHeaderForConcierge {
+            KuroHeaderNew(
+                selection: $selection,
+                showProfileSheet: $showProfileSheet,
+                showSearchSheet: $showSearchSheet,
+                onOpenSearch: {
+                    // Series Home: the selected medium is the default scope (rulebook 14.6).
+                    pendingSearchScope = flags.seriesHomeNativeV1Enabled
+                        ? (home.medium == "manga" ? .manga : .anime)
+                        : .all
+                    searchSession += 1
+                    showSearchSheet = true
+                },
+                onPicture: homeInvitation,
+                tasteMedium: tasteMedium,
+                discoverIssue: discoverIssue,
+                onTitleTap: { triggerScrollToTop() },
+                dragState: pagerDrag,
+                pagerWidth: rootWidth
+            )
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            backgroundCanvas
+
+            VStack(spacing: 0) {
+                mainHeader
 
                 // Header-driven pager: keeps sections mounted once visited.
 	                GeometryReader { pagerProxy in
@@ -511,6 +531,7 @@ struct KuroMainView: View {
                             },
                             onDragChanged: { dx in
                                 guard !reduceMotion else { return }
+                                pagerDrag.lastCommittedScrubProgress = 0
                                 pagerDrag.releaseUnitVelocity = 0
                                 pagerDrag.isDragging = true
                                 pagerDrag.offset = dx
@@ -522,6 +543,7 @@ struct KuroMainView: View {
                                     velocityX: velocityX,
                                     remainingDistance: -currentDrag
                                 )
+                                pagerDrag.lastCommittedScrubProgress = 0
                                 pagerDrag.isDragging = false
                                 pagerDrag.offset = 0
                             }
@@ -866,6 +888,27 @@ extension KuroMainView {
             sectionShortcut("2", index: 1)
             sectionShortcut("3", index: 2)
             sectionShortcut("4", index: 3)
+            sectionShortcut("5", index: 4)
+
+            Button("") {
+                commitPagerStep(-1)
+            }
+            .keyboardShortcut("[", modifiers: .command)
+
+            Button("") {
+                commitPagerStep(1)
+            }
+            .keyboardShortcut("]", modifiers: .command)
+
+            Button("") {
+                commitPagerStep(-1)
+            }
+            .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+
+            Button("") {
+                commitPagerStep(1)
+            }
+            .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
         }
         .frame(width: 0, height: 0)
         .clipped()
@@ -878,6 +921,8 @@ extension KuroMainView {
         if swipeOrder.indices.contains(index) {
             Button("") {
                 let target = swipeOrder[index]
+                pagerDrag.lastCommittedScrubProgress = 0
+                pagerDrag.releaseUnitVelocity = 0
                 pageChosen = true
                 selection = target
                 mountedSections.insert(target)
@@ -917,14 +962,83 @@ extension KuroMainView {
     }
 }
 
+/// Pure live-scrubbing math for the header title and pill indicators (unit-tested in KuroTests).
+nonisolated enum KuroHeaderScrubMath {
+    struct State: Equatable {
+        let currentIndex: Int
+        let neighborIndex: Int?
+        let progress: CGFloat
+        let forward: Bool
+        let rubberBandOffset: CGFloat
+    }
+
+    static func resolve(
+        selectionIndex: Int,
+        pageCount: Int,
+        dampedOffset: CGFloat,
+        pagerWidth: CGFloat
+    ) -> State {
+        guard pageCount > 0, pagerWidth > 1, abs(dampedOffset) > 0.5 else {
+            return State(currentIndex: selectionIndex, neighborIndex: nil, progress: 0, forward: true, rubberBandOffset: 0)
+        }
+        let forward = dampedOffset < 0
+        let candidateNeighbor = selectionIndex + (forward ? 1 : -1)
+        guard candidateNeighbor >= 0 && candidateNeighbor < pageCount else {
+            return State(
+                currentIndex: selectionIndex,
+                neighborIndex: nil,
+                progress: 0,
+                forward: forward,
+                rubberBandOffset: dampedOffset * 0.08
+            )
+        }
+        let progress = min(1, max(0, abs(dampedOffset) / pagerWidth))
+        return State(
+            currentIndex: selectionIndex,
+            neighborIndex: candidateNeighbor,
+            progress: progress,
+            forward: forward,
+            rubberBandOffset: 0
+        )
+    }
+
+    static func indicatorWidth(for index: Int, selectionIndex: Int, scrub: State) -> CGFloat {
+        guard let neighbor = scrub.neighborIndex, scrub.progress > 0 else {
+            return index == selectionIndex ? 12 : 3
+        }
+        if index == selectionIndex {
+            return 12 - (9 * scrub.progress)
+        }
+        if index == neighbor {
+            return 3 + (9 * scrub.progress)
+        }
+        return 3
+    }
+
+    static func indicatorOpacity(for index: Int, selectionIndex: Int, scrub: State, onPicture: Bool) -> Double {
+        let base: Double = onPicture ? 0.30 : 0.20
+        guard let neighbor = scrub.neighborIndex, scrub.progress > 0 else {
+            return index == selectionIndex ? 1.0 : base
+        }
+        if index == selectionIndex {
+            return 1.0 - (1.0 - base) * Double(scrub.progress)
+        }
+        if index == neighbor {
+            return base + (1.0 - base) * Double(scrub.progress)
+        }
+        return base
+    }
+}
+
 /// Isolated 120 Hz horizontal drag state so live finger-tracking only invalidates the pager's
-/// `.offset(x:)` modifier and never re-renders the header or individual section pages.
+/// `.offset(x:)` modifier and the header's tiny scrubbing indicator leaf.
 @MainActor
 @Observable
-private final class KuroPagerDragState {
+final class KuroPagerDragState {
     var offset: CGFloat = 0
     var isDragging: Bool = false
     var releaseUnitVelocity: CGFloat = 0
+    var lastCommittedScrubProgress: CGFloat = 0
 
     static func dampedOffset(raw: CGFloat, selectionIndex: Int, pageCount: Int, width: CGFloat) -> CGFloat {
         guard raw != 0 else { return 0 }
@@ -1292,6 +1406,8 @@ struct KuroHeaderNew: View {
     var discoverIssue: EditorialDiscoverView.DiscoverMediaTypeFilter = .all
     /// While Discover is the page, tapping the centred name scrolls it to the top (usability §5.10).
     var onTitleTap: (() -> Void)? = nil
+    var dragState: KuroPagerDragState? = nil
+    var pagerWidth: CGFloat = 0
     @Environment(IdentityStore.self) private var identity
     @Environment(GuestSession.self) private var guest: GuestSession?
     @Environment(\.kuroRoutes) private var routes
@@ -1403,44 +1519,19 @@ struct KuroHeaderNew: View {
                 }
             }
         } label: {
-            VStack(spacing: 5) {
-                HStack(spacing: 3) {
-                    HeaderPageName(
-                        current: displayedSection.spokenName,
-                        previous: previousSection?.spokenName,
-                        progress: titleProgress,
-                        forward: isForwardTransition,
-                        onPicture: onPicture
-                    )
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 7.5, weight: .semibold))
-                        .foregroundStyle(inkColor.opacity(0.45))
-                        .accessibilityHidden(true)
-                }
-
-                // Position indicators (active pill capsule vs. 3 pt dots).
-                HStack(spacing: 4) {
-                    ForEach(swipeOrder, id: \.self) { section in
-                        ZStack {
-                            Capsule(style: .continuous)
-                                .fill(section == selection
-                                      ? Color.kuroControlInk
-                                      : inkColor.opacity(onPicture ? 0.30 : 0.20))
-                                .frame(width: section == selection ? 12 : 3, height: 3)
-
-                            // Badge dot for Clubs when unseen activity exists (monochrome).
-                            if section == .clubs && clubs.hasUnseenClubActivity && selection != .clubs {
-                                Circle()
-                                    .fill(Color.kuroControlInk)
-                                    .frame(width: 5, height: 5)
-                                    .offset(x: 4, y: -3)
-                            }
-                        }
-                    }
-                }
-                .animation(playsMotion ? KuroMotion.settle : nil, value: selection)
-                .accessibilityHidden(true)
-            }
+            KuroHeaderScrubbingIndicator(
+                selection: selection,
+                swipeOrder: swipeOrder,
+                displayedSection: displayedSection,
+                previousSection: previousSection,
+                titleProgress: titleProgress,
+                isForwardTransition: isForwardTransition,
+                onPicture: onPicture,
+                playsMotion: playsMotion,
+                hasUnseenClubActivity: clubs.hasUnseenClubActivity,
+                dragState: dragState,
+                pagerWidth: pagerWidth
+            )
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -1601,13 +1692,19 @@ struct KuroHeaderNew: View {
                 previousSection = displayedSection
                 displayedSection = newValue
 
-                titleProgress = 0.0
+                let startProgress = dragState?.lastCommittedScrubProgress ?? 0
+                dragState?.lastCommittedScrubProgress = 0
+                titleProgress = startProgress
                 titleAnimationTask?.cancel()
-                titleAnimationTask = Task { @MainActor in
-                    await Task.yield()
-                    guard !Task.isCancelled, displayedSection == newValue else { return }
-                    withAnimation(playsMotion ? KuroMotion.settle : nil) {
-                        titleProgress = 1.0
+                if startProgress >= 0.999 || !playsMotion {
+                    titleProgress = 1.0
+                } else {
+                    titleAnimationTask = Task { @MainActor in
+                        await Task.yield()
+                        guard !Task.isCancelled, displayedSection == newValue else { return }
+                        withAnimation(KuroMotion.settle) {
+                            titleProgress = 1.0
+                        }
                     }
                 }
 
@@ -1639,6 +1736,101 @@ struct KuroHeaderNew: View {
         .frame(minHeight: 54)
         .background(onPicture ? Color.clear : canvas)
         .animation(playsMotion ? KuroMotion.medium : nil, value: canvas)
+    }
+}
+
+/// Leaf-isolated scrubbing title + pill indicator so 120 Hz finger tracking never re-evaluates `KuroHeaderNew`.
+private struct KuroHeaderScrubbingIndicator: View {
+    let selection: KuroMainView.Section
+    let swipeOrder: [KuroMainView.Section]
+    let displayedSection: KuroMainView.Section
+    let previousSection: KuroMainView.Section?
+    let titleProgress: CGFloat
+    let isForwardTransition: Bool
+    let onPicture: Bool
+    let playsMotion: Bool
+    let hasUnseenClubActivity: Bool
+    let dragState: KuroPagerDragState?
+    let pagerWidth: CGFloat
+
+    var body: some View {
+        let selectionIndex = swipeOrder.firstIndex(of: selection) ?? 0
+        let isLiveDragging = (dragState?.isDragging == true) && playsMotion && pagerWidth > 1
+        let dampedOffset: CGFloat = isLiveDragging
+            ? KuroPagerDragState.dampedOffset(
+                raw: dragState?.offset ?? 0,
+                selectionIndex: selectionIndex,
+                pageCount: swipeOrder.count,
+                width: pagerWidth
+            )
+            : 0
+        let scrub = isLiveDragging
+            ? KuroHeaderScrubMath.resolve(
+                selectionIndex: selectionIndex,
+                pageCount: swipeOrder.count,
+                dampedOffset: dampedOffset,
+                pagerWidth: pagerWidth
+            )
+            : KuroHeaderScrubMath.State(currentIndex: selectionIndex, neighborIndex: nil, progress: 0, forward: true, rubberBandOffset: 0)
+
+        return VStack(spacing: 5) {
+            HStack(spacing: 3) {
+                if isLiveDragging, let neighborIndex = scrub.neighborIndex, swipeOrder.indices.contains(neighborIndex) {
+                    HeaderPageName(
+                        current: swipeOrder[neighborIndex].spokenName,
+                        previous: swipeOrder[selectionIndex].spokenName,
+                        progress: scrub.progress,
+                        forward: scrub.forward,
+                        onPicture: onPicture
+                    )
+                } else if isLiveDragging {
+                    HeaderPageName(
+                        current: displayedSection.spokenName,
+                        previous: nil,
+                        progress: 1,
+                        forward: true,
+                        onPicture: onPicture
+                    )
+                    .offset(x: scrub.rubberBandOffset)
+                } else {
+                    HeaderPageName(
+                        current: displayedSection.spokenName,
+                        previous: previousSection?.spokenName,
+                        progress: titleProgress,
+                        forward: isForwardTransition,
+                        onPicture: onPicture
+                    )
+                }
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7.5, weight: .semibold))
+                    .foregroundStyle(Color.kuroInk.opacity(0.45))
+                    .accessibilityHidden(true)
+            }
+
+            // Position indicators (active pill capsule vs. 3 pt dots).
+            HStack(spacing: 4) {
+                ForEach(Array(swipeOrder.enumerated()), id: \.element) { index, section in
+                    let width = KuroHeaderScrubMath.indicatorWidth(for: index, selectionIndex: selectionIndex, scrub: scrub)
+                    let opacity = KuroHeaderScrubMath.indicatorOpacity(for: index, selectionIndex: selectionIndex, scrub: scrub, onPicture: onPicture)
+                    ZStack {
+                        Capsule(style: .continuous)
+                            .fill(Color.kuroControlInk.opacity(opacity))
+                            .frame(width: width, height: 3)
+
+                        // Badge dot for Clubs when unseen activity exists (monochrome).
+                        if section == .clubs && hasUnseenClubActivity && selection != .clubs {
+                            Circle()
+                                .fill(Color.kuroControlInk)
+                                .frame(width: 5, height: 5)
+                                .offset(x: 4, y: -3)
+                        }
+                    }
+                }
+            }
+            .animation(isLiveDragging || !playsMotion ? nil : KuroMotion.settle, value: selection)
+            .animation(isLiveDragging || !playsMotion ? nil : KuroMotion.settle, value: isLiveDragging)
+            .accessibilityHidden(true)
+        }
     }
 }
 

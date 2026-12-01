@@ -49,6 +49,20 @@ Deno.test("sourceNotListedForColumnIsIgnored", () => {
   assert.equal(pick("no_such_column", "anime", [{ source: "ann", value: "x" }]), null);
 });
 
+Deno.test("mangaNativeTitlePrefersWikidataThenMangaupdates", () => {
+  assert.deepEqual(
+    pick("title_native", "manga", [
+      { source: "mangaupdates", value: "ベルセルク" },
+      { source: "wikidata", value: "ベルセルク (WD)" },
+    ]),
+    { source: "wikidata", value: "ベルセルク (WD)" },
+  );
+  assert.deepEqual(
+    pick("title_native", "manga", [{ source: "mangaupdates", value: "ベルセルク" }]),
+    { source: "mangaupdates", value: "ベルセルク" },
+  );
+});
+
 Deno.test("adultAnySourceTrue", () => {
   assert.deepEqual(composeAdult(false, [false, true]), { value: true, review: false, newlyAdult: true });
   assert.deepEqual(composeAdult(null, [true]), { value: true, review: false, newlyAdult: true });

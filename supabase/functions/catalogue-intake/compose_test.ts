@@ -167,7 +167,27 @@ Deno.test("mangaFactsComeFromMangaUpdates", async () => {
   assert.equal(shadow(db, "volumes", 5)?.value, 43);
   assert.equal(shadow(db, "start_date_year", 5)?.value, 1989);
   assert.equal(shadow(db, "country_of_origin", 5)?.value, "JP");
-  assert.equal(shadow(db, "title_native", 5), undefined);
+  assert.equal(shadow(db, "title_native", 5)?.value, "ベルセルク");
+  assert.equal(shadow(db, "title_native", 5)?.source, "mangaupdates");
+});
+
+Deno.test("wikidataNativeOutranksMangaUpdatesOnManga", async () => {
+  const db = fakeSupabase({
+    tables: {
+      manga: [{ id: 5, is_adult: false }],
+      catalogue_id_links: [
+        link("manga", 5, "wikidata", "Q5"),
+        link("manga", 5, "mangaupdates", String(muRecord.seriesId)),
+      ],
+      catalogue_source_records: [
+        wd("Q5", "manga", { "label:ja": ["ベルセルク・WD"] }),
+        rec("mangaupdates", String(muRecord.seriesId), "manga", muRecord),
+      ],
+    },
+  });
+  await compose({ supabase: db.client }, "manga", [5]);
+  assert.equal(shadow(db, "title_native", 5)?.value, "ベルセルク・WD");
+  assert.equal(shadow(db, "title_native", 5)?.source, "wikidata");
 });
 
 Deno.test("runComposeAdvancesCursorOverLinkedTitles", async () => {

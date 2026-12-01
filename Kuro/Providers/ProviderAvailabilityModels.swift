@@ -143,6 +143,79 @@ struct ProviderAvailabilityProvider: Decodable, Sendable {
         case countriesBySubtitleLang = "countries_by_sub_lang"
         case isStale = "is_stale"
     }
+
+    /// Belt-and-suspenders client country filter so cross-country offers never leak even if a cached or partial payload includes multiple regions.
+    nonisolated func filtered(forCountryCode countryCode: String) -> ProviderAvailabilityProvider? {
+        guard let normalized = KuroStreamingRegion.normalize(countryCode) else { return self }
+        if countriesByAudioLang.isEmpty && countriesBySubtitleLang.isEmpty {
+            return self
+        }
+
+        func filterMap(_ source: [String: [String]]) -> [String: [String]] {
+            var out: [String: [String]] = [:]
+            for (lang, countries) in source {
+                let matched = countries.filter { KuroStreamingRegion.normalize($0) == normalized }
+                if !matched.isEmpty {
+                    out[lang] = matched
+                }
+            }
+            return out
+        }
+
+        let filteredAudioCountries = filterMap(countriesByAudioLang)
+        let filteredSubCountries = filterMap(countriesBySubtitleLang)
+        if filteredAudioCountries.isEmpty && filteredSubCountries.isEmpty {
+            return nil
+        }
+        let filteredAudioLanguages = audioLanguages.filter { filteredAudioCountries[$0] != nil }
+        let filteredSubtitleLanguages = subtitleLanguages.filter { filteredSubCountries[$0] != nil }
+        let effectiveAudio = filteredAudioLanguages.isEmpty ? Array(filteredAudioCountries.keys).sorted() : filteredAudioLanguages
+        let effectiveSub = filteredSubtitleLanguages.isEmpty ? Array(filteredSubCountries.keys).sorted() : filteredSubtitleLanguages
+        let filteredLanguages = Array(Set(effectiveAudio + effectiveSub)).sorted()
+        return ProviderAvailabilityProvider(
+            slug: slug,
+            displayName: displayName,
+            url: url,
+            languages: filteredLanguages,
+            audioLanguages: effectiveAudio,
+            subtitleLanguages: effectiveSub,
+            countriesByAudioLang: filteredAudioCountries,
+            countriesBySubtitleLang: filteredSubCountries,
+            isStale: isStale
+        )
+    }
+}
+
+/// Pure country/storefront normalization helpers for country-scoped streaming availability.
+nonisolated enum KuroStreamingRegion {
+    static let launchEuropeanRegions: [String] = [
+        "DE", "AT", "CH", "GB", "FR", "NL", "ES", "IT", "PL", "BE",
+        "SE", "DK", "NO", "FI", "IE", "PT", "CZ", "GR", "RO", "HU",
+        "SK", "HR", "BG", "LT", "LV", "EE", "SI", "LU", "CY", "MT", "IS",
+    ]
+    static let additionalRegions: [String] = ["US", "CA", "AU", "JP"]
+
+    static func normalize(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+              trimmed.count == 2,
+              trimmed.allSatisfy({ $0.isASCII && $0.isLetter }) else {
+            return nil
+        }
+        return trimmed
+    }
+
+    static func deviceCountryCode(locale: Locale = .current) -> String {
+        normalize(locale.region?.identifier) ?? "DE"
+    }
+
+    static func resolve(override: String?, locale: Locale = .current) -> String {
+        normalize(override) ?? deviceCountryCode(locale: locale)
+    }
+
+    static func localizedName(for code: String, locale: Locale = .current) -> String {
+        guard let normalized = normalize(code) else { return code }
+        return locale.localizedString(forRegionCode: normalized) ?? normalized
+    }
 }
 
 struct ProviderAvailabilityBatchItem: Decodable, Sendable {
