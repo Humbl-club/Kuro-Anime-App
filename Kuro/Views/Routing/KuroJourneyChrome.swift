@@ -304,6 +304,7 @@ final class KuroPopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
     private weak var activeDismissView: UIView?
     private weak var activeDimmingView: UIView?
     private var initialDimmingAlpha: CGFloat = 1
+    private var rootDismissStartX: CGFloat = 0
     private static var key: UInt8 = 0
     nonisolated static let rootDismissEdgeWidth: CGFloat = 36
 
@@ -429,11 +430,13 @@ final class KuroPopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
                     && abs(sibling.frame.height - (sibling.superview?.bounds.height ?? 0)) <= 2
             }
             initialDimmingAlpha = activeDimmingView?.alpha ?? 1
+            let initialRef = targetView.superview ?? targetView.window ?? navView
+            rootDismissStartX = pan.translation(in: initialRef).x
         }
 
         let targetView = activeDismissView ?? navView
         let referenceView = targetView.superview ?? targetView.window ?? navView
-        let dx = max(0, pan.translation(in: referenceView).x)
+        let dx = max(0, pan.translation(in: referenceView).x - rootDismissStartX)
         let vx = pan.velocity(in: referenceView).x
         let width = max(1, targetView.bounds.width)
         let progress = min(1, dx / width)
@@ -447,17 +450,29 @@ final class KuroPopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
             let savedAlpha = initialDimmingAlpha
             activeDismissView = nil
             activeDimmingView = nil
+            rootDismissStartX = 0
             if Self.shouldCommitRootEdgeDismiss(translationX: dx, velocityX: vx) {
-                let duration = Self.rootEdgeDismissDuration(remainingDistance: width - dx, velocityX: vx)
-                UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut]) {
+                let remaining = max(1, width - dx)
+                let duration = Self.rootEdgeDismissDuration(remainingDistance: remaining, velocityX: vx)
+                let initialVel: CGFloat = min(6, max(0, vx / remaining))
+                UIView.animate(
+                    withDuration: duration,
+                    delay: 0,
+                    usingSpringWithDamping: 1.0,
+                    initialSpringVelocity: initialVel,
+                    options: [.allowUserInteraction]
+                ) {
                     targetView.transform = CGAffineTransform(translationX: width, y: 0)
                     dimming?.alpha = 0
                 } completion: { _ in
+                    targetView.alpha = 0
                     navigationController.dismiss(animated: false) {
+                        targetView.alpha = 1
                         targetView.transform = .identity
                         dimming?.alpha = savedAlpha
                     }
                     if navigationController.presentingViewController == nil {
+                        targetView.alpha = 1
                         targetView.transform = .identity
                         dimming?.alpha = savedAlpha
                     }
@@ -479,6 +494,7 @@ final class KuroPopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
             let savedAlpha = initialDimmingAlpha
             activeDismissView = nil
             activeDimmingView = nil
+            rootDismissStartX = 0
             UIView.animate(withDuration: 0.20) {
                 targetView.transform = .identity
                 dimming?.alpha = savedAlpha

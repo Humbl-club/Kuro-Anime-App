@@ -4,11 +4,12 @@ struct KuroDeliberateTapModifier: ViewModifier {
     let action: () -> Void
 
     @Environment(\.kuroSuppressCardTaps) private var suppressCardTaps
+    @Environment(\.kuroPagerTapGate) private var pagerTapGate
 
     func body(content: Content) -> some View {
         content
             .onTapGesture {
-                guard !suppressCardTaps else { return }
+                guard !suppressCardTaps && !(pagerTapGate?.isSuppressed ?? false) else { return }
                 action()
             }
     }

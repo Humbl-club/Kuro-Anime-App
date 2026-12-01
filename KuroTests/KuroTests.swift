@@ -974,6 +974,26 @@ struct TasteDeckTests {
         #expect(TasteDeckTouchZones.cardShouldClaimDrag(startLocalX: 40, cardWidth: 340, compactContainer: true))
         #expect(TasteDeckTouchZones.cardShouldClaimDrag(startLocalX: 10, cardWidth: 340, compactContainer: false))
         #expect(TasteDeckTouchZones.editorialSynopsis("eren jaeger swore") == "Eren jaeger swore")
+
+        // Edge touches defer to the horizontal section pager on compact phones.
+        #expect(!TasteDeckTouchZones.shouldBeginCardPan(
+            startLocalX: 10, cardWidth: 340, compactContainer: true,
+            translation: CGPoint(x: 20, y: 0), velocity: CGPoint(x: 240, y: 0)
+        ))
+        // Downward vertical drags defer to Taste's vertical scroll view.
+        #expect(!TasteDeckTouchZones.shouldBeginCardPan(
+            startLocalX: 170, cardWidth: 340, compactContainer: true,
+            translation: CGPoint(x: 2, y: 24), velocity: CGPoint(x: 10, y: 260)
+        ))
+        // Center horizontal and upward swipes belong to the card deck.
+        #expect(TasteDeckTouchZones.shouldBeginCardPan(
+            startLocalX: 170, cardWidth: 340, compactContainer: true,
+            translation: CGPoint(x: -22, y: 3), velocity: CGPoint(x: -260, y: 15)
+        ))
+        #expect(TasteDeckTouchZones.shouldBeginCardPan(
+            startLocalX: 170, cardWidth: 340, compactContainer: true,
+            translation: CGPoint(x: 0, y: -26), velocity: CGPoint(x: 0, y: -300)
+        ))
     }
 
     @Test("Decodes a full taste profile vector")
