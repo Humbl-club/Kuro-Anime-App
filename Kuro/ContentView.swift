@@ -324,11 +324,25 @@ struct KuroMainView: View {
         }
     }
 
-    private func commitPagerStep(_ step: Int) {
+    private func currentDampedDrag(currentIndex: Int) -> CGFloat {
+        KuroPagerDragState.dampedOffset(
+            raw: pagerDrag.offset,
+            selectionIndex: currentIndex,
+            pageCount: swipeOrder.count,
+            width: max(1, rootWidth)
+        )
+    }
+
+    private func commitPagerStep(_ step: Int, velocityX: CGFloat = 0) {
         guard let currentIndex = swipeOrder.firstIndex(of: selection) else { return }
         let nextIndex = currentIndex + step
+        let currentDrag = currentDampedDrag(currentIndex: currentIndex)
         guard swipeOrder.indices.contains(nextIndex) else {
             let hadLiveRubberBand = abs(pagerDrag.offset) > 1
+            pagerDrag.releaseUnitVelocity = KuroRootPanPolicy.normalizedReleaseVelocity(
+                velocityX: velocityX,
+                remainingDistance: -currentDrag
+            )
             pagerDrag.isDragging = false
             pagerDrag.offset = 0
             KuroAccessibility.impactHaptic(.rigid)
@@ -342,6 +356,13 @@ struct KuroMainView: View {
             }
             return
         }
+        let width = max(1, rootWidth)
+        let currentX = (-CGFloat(currentIndex) * width) + currentDrag
+        let destX = -CGFloat(nextIndex) * width
+        pagerDrag.releaseUnitVelocity = KuroRootPanPolicy.normalizedReleaseVelocity(
+            velocityX: velocityX,
+            remainingDistance: destX - currentX
+        )
         pagerDrag.isDragging = false
         pagerDrag.offset = 0
         pageChosen = true
@@ -485,15 +506,22 @@ struct KuroMainView: View {
                                     scheduleTapSuppressionReset(delayNs: delayNs)
                                 }
                             },
-                            onCommitDirection: { step in
-                                commitPagerStep(step)
+                            onCommitDirection: { step, velocityX in
+                                commitPagerStep(step, velocityX: velocityX)
                             },
                             onDragChanged: { dx in
                                 guard !reduceMotion else { return }
+                                pagerDrag.releaseUnitVelocity = 0
                                 pagerDrag.isDragging = true
                                 pagerDrag.offset = dx
                             },
-                            onDragCancelled: {
+                            onDragCancelled: { velocityX in
+                                let currentIndex = swipeOrder.firstIndex(of: selection) ?? 0
+                                let currentDrag = currentDampedDrag(currentIndex: currentIndex)
+                                pagerDrag.releaseUnitVelocity = KuroRootPanPolicy.normalizedReleaseVelocity(
+                                    velocityX: velocityX,
+                                    remainingDistance: -currentDrag
+                                )
                                 pagerDrag.isDragging = false
                                 pagerDrag.offset = 0
                             }
@@ -896,6 +924,18 @@ extension KuroMainView {
 private final class KuroPagerDragState {
     var offset: CGFloat = 0
     var isDragging: Bool = false
+    var releaseUnitVelocity: CGFloat = 0
+
+    static func dampedOffset(raw: CGFloat, selectionIndex: Int, pageCount: Int, width: CGFloat) -> CGFloat {
+        guard raw != 0 else { return 0 }
+        let atLeadingEdge = selectionIndex == 0 && raw > 0
+        let atTrailingEdge = selectionIndex >= max(0, pageCount - 1) && raw < 0
+        if atLeadingEdge || atTrailingEdge {
+            // Soft rubber-band resistance at the ends of the pager.
+            return raw * 0.24
+        }
+        return max(-width, min(width, raw))
+    }
 }
 
 /// Applies the live pager offset (`-selectionIndex * width + dampedDrag`) in its own view layer so
@@ -908,26 +948,22 @@ private struct KuroPagerOffsetModifier: ViewModifier {
     let reduceMotion: Bool
 
     private var dampedDragOffset: CGFloat {
-        let raw = dragState.offset
-        guard raw != 0 else { return 0 }
-        let atLeadingEdge = selectionIndex == 0 && raw > 0
-        let atTrailingEdge = selectionIndex >= max(0, pageCount - 1) && raw < 0
-        if atLeadingEdge || atTrailingEdge {
-            // Soft rubber-band resistance at the ends of the pager.
-            return raw * 0.24
-        }
-        return max(-width, min(width, raw))
+        KuroPagerDragState.dampedOffset(
+            raw: dragState.offset,
+            selectionIndex: selectionIndex,
+            pageCount: pageCount,
+            width: width
+        )
     }
 
     func body(content: Content) -> some View {
         let targetX = (-CGFloat(selectionIndex) * width) + dampedDragOffset
         let settleAnimation: Animation? = (reduceMotion || dragState.isDragging)
             ? nil
-            : .spring(response: 0.30, dampingFraction: 0.88)
+            : .interpolatingSpring(duration: 0.30, bounce: 0.0, initialVelocity: dragState.releaseUnitVelocity)
         content
             .offset(x: targetX)
-            .animation(settleAnimation, value: selectionIndex)
-            .animation(settleAnimation, value: dragState.offset)
+            .animation(settleAnimation, value: targetX)
     }
 }
 
@@ -1287,6 +1323,7 @@ struct KuroHeaderNew: View {
     @State private var previousSection: KuroMainView.Section? = nil
     @State private var isForwardTransition = true
     @State private var titleProgress: CGFloat = 1.0
+    @State private var titleAnimationTask: Task<Void, Never>? = nil
     @State private var previousSectionCleanupTask: Task<Void, Never>? = nil
     /// The header row's width inside its side padding (0 until the first layout).
     @State private var rowWidth: CGFloat = 0
@@ -1565,8 +1602,13 @@ struct KuroHeaderNew: View {
                 displayedSection = newValue
 
                 titleProgress = 0.0
-                withAnimation(playsMotion ? KuroMotion.settle : nil) {
-                    titleProgress = 1.0
+                titleAnimationTask?.cancel()
+                titleAnimationTask = Task { @MainActor in
+                    await Task.yield()
+                    guard !Task.isCancelled, displayedSection == newValue else { return }
+                    withAnimation(playsMotion ? KuroMotion.settle : nil) {
+                        titleProgress = 1.0
+                    }
                 }
 
                 // Clear the previous name after the slide; avoids layout work.
@@ -1580,6 +1622,8 @@ struct KuroHeaderNew: View {
                 }
             }
             .onDisappear {
+                titleAnimationTask?.cancel()
+                titleAnimationTask = nil
                 previousSectionCleanupTask?.cancel()
                 previousSectionCleanupTask = nil
             }

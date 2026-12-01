@@ -301,6 +301,9 @@ struct KuroInteractivePopEnabler: UIViewControllerRepresentable {
 final class KuroPopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
     private weak var navigationController: UINavigationController?
     private weak var rootEdgeDismissGesture: UIPanGestureRecognizer?
+    private weak var activeDismissView: UIView?
+    private weak var activeDimmingView: UIView?
+    private var initialDimmingAlpha: CGFloat = 1
     private static var key: UInt8 = 0
     nonisolated static let rootDismissEdgeWidth: CGFloat = 36
 
@@ -356,6 +359,13 @@ final class KuroPopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
         translationX >= 68 || (translationX >= 28 && velocityX >= 360)
     }
 
+    nonisolated static func rootEdgeDismissDuration(remainingDistance: CGFloat, velocityX: CGFloat) -> TimeInterval {
+        let distance = max(0, remainingDistance)
+        guard distance > 0 else { return 0.14 }
+        let speed = max(900, velocityX)
+        return min(0.26, max(0.14, TimeInterval(distance / speed)))
+    }
+
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let navigationController else { return false }
         if gestureRecognizer === rootEdgeDismissGesture,
@@ -402,40 +412,76 @@ final class KuroPopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
 
     @objc private func handleRootEdgeDismiss(_ pan: UIPanGestureRecognizer) {
         guard let navigationController, let navView = navigationController.view else { return }
-        let dx = max(0, pan.translation(in: navView).x)
-        let vx = pan.velocity(in: navView).x
+
+        if pan.state == .began {
+            let candidate = navigationController.presentationController?.presentedView
+            let targetView: UIView
+            if let candidate, !(candidate is UIWindow), candidate.superview != nil {
+                targetView = candidate
+            } else {
+                targetView = navView
+            }
+            activeDismissView = targetView
+            activeDimmingView = targetView.superview?.subviews.first { sibling in
+                sibling !== targetView
+                    && sibling.alpha > 0.01
+                    && abs(sibling.frame.width - (sibling.superview?.bounds.width ?? 0)) <= 2
+                    && abs(sibling.frame.height - (sibling.superview?.bounds.height ?? 0)) <= 2
+            }
+            initialDimmingAlpha = activeDimmingView?.alpha ?? 1
+        }
+
+        let targetView = activeDismissView ?? navView
+        let referenceView = targetView.superview ?? targetView.window ?? navView
+        let dx = max(0, pan.translation(in: referenceView).x)
+        let vx = pan.velocity(in: referenceView).x
+        let width = max(1, targetView.bounds.width)
+        let progress = min(1, dx / width)
 
         switch pan.state {
         case .began, .changed:
-            navView.transform = CGAffineTransform(translationX: dx, y: 0)
+            targetView.transform = CGAffineTransform(translationX: dx, y: 0)
+            activeDimmingView?.alpha = initialDimmingAlpha * (1 - progress)
         case .ended:
+            let dimming = activeDimmingView
+            let savedAlpha = initialDimmingAlpha
+            activeDismissView = nil
+            activeDimmingView = nil
             if Self.shouldCommitRootEdgeDismiss(translationX: dx, velocityX: vx) {
-                UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut]) {
-                    navView.transform = CGAffineTransform(translationX: navView.bounds.width, y: 0)
-                    navView.alpha = 0.85
+                let duration = Self.rootEdgeDismissDuration(remainingDistance: width - dx, velocityX: vx)
+                UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut]) {
+                    targetView.transform = CGAffineTransform(translationX: width, y: 0)
+                    dimming?.alpha = 0
                 } completion: { _ in
                     navigationController.dismiss(animated: false) {
-                        navView.transform = .identity
-                        navView.alpha = 1
+                        targetView.transform = .identity
+                        dimming?.alpha = savedAlpha
                     }
                     if navigationController.presentingViewController == nil {
-                        navView.transform = .identity
-                        navView.alpha = 1
+                        targetView.transform = .identity
+                        dimming?.alpha = savedAlpha
                     }
                 }
             } else {
+                let initialVel: CGFloat = dx > 1 ? min(3, max(0, -vx / dx)) : 0
                 UIView.animate(
-                    withDuration: 0.26,
+                    withDuration: 0.28,
                     delay: 0,
-                    usingSpringWithDamping: 0.86,
-                    initialSpringVelocity: 0
+                    usingSpringWithDamping: 0.90,
+                    initialSpringVelocity: initialVel
                 ) {
-                    navView.transform = .identity
+                    targetView.transform = .identity
+                    dimming?.alpha = savedAlpha
                 }
             }
         case .cancelled, .failed:
+            let dimming = activeDimmingView
+            let savedAlpha = initialDimmingAlpha
+            activeDismissView = nil
+            activeDimmingView = nil
             UIView.animate(withDuration: 0.20) {
-                navView.transform = .identity
+                targetView.transform = .identity
+                dimming?.alpha = savedAlpha
             }
         default:
             break

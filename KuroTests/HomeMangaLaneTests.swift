@@ -467,6 +467,19 @@ struct HomeLayoutPolicyTests {
         #expect(KuroRootPanPolicy.sideEdgeStep(isLeftEdge: true) == -1)
         #expect(KuroRootPanPolicy.sideEdgeStep(isLeftEdge: false) == 1)
     }
+
+    @Test("KuroRootPanPolicy defers inner screen-edge swipes and normalizes release velocity")
+    func rootPanScreenEdgeDeferralAndReleaseVelocity() {
+        #expect(KuroRootPanPolicy.shouldDeferToScreenEdge(localX: 8, boundsWidth: 390, translationX: 12, velocityX: 180))
+        #expect(KuroRootPanPolicy.shouldDeferToScreenEdge(localX: 382, boundsWidth: 390, translationX: -12, velocityX: -180))
+        #expect(!KuroRootPanPolicy.shouldDeferToScreenEdge(localX: 24, boundsWidth: 390, translationX: 12, velocityX: 180))
+        #expect(!KuroRootPanPolicy.shouldDeferToScreenEdge(localX: 8, boundsWidth: 390, translationX: -12, velocityX: -180))
+
+        #expect(KuroRootPanPolicy.normalizedReleaseVelocity(velocityX: 400, remainingDistance: 200) == 2.0)
+        #expect(KuroRootPanPolicy.normalizedReleaseVelocity(velocityX: 3000, remainingDistance: 100) == 6.0)
+        #expect(KuroRootPanPolicy.normalizedReleaseVelocity(velocityX: -200, remainingDistance: 100) == 0)
+        #expect(KuroRootPanPolicy.normalizedReleaseVelocity(velocityX: 200, remainingDistance: 0.5) == 0)
+    }
 }
 
 // MARK: - Fixture renders (evidence; PNGs only with TEST_RUNNER_KURO_WRITE_SNAPSHOTS=1)
