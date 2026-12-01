@@ -1,6 +1,9 @@
 import KuroCore
 import KuroLibrary
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // MARK: - Taste page (prototype-fidelity pass, plan Task 8)
 // The prototype's Taste page (`ref-taste-{busy,new}-{anime,manga}-390.png`, PROTOTYPE_SPEC.md §4
@@ -50,6 +53,7 @@ struct TastePicksView: View {
     @State private var plans = TastePlanController()
     @State private var browseMode: TasteBrowseMode = .deck
     @State private var inlineDeck = TasteInlineDeckController()
+    @State private var showLeanings = false
     @State private var feedScrollPosition = ScrollPosition(edge: .top)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -76,7 +80,27 @@ struct TastePicksView: View {
                         newAccount: startedAsNewAccount ?? false,
                         switchArt: switchArt,
                         width: width,
-                        headerAccessory: showsDeckStage ? AnyView(TasteModeSwitch(mode: $browseMode, german: german)) : nil,
+                        headerAccessory: showsDeckStage ? AnyView(
+                            HStack(spacing: 6) {
+                                Button {
+                                    KuroAccessibility.selectionHaptic()
+                                    showLeanings = true
+                                } label: {
+                                    Image(systemName: "sparkles")
+                                        .font(.kuroCustom(11, weight: .medium, relativeTo: .caption2, maxSize: 18))
+                                        .foregroundStyle(Color.kuroInk)
+                                        .frame(width: 30, height: 30)
+                                        .background(Color.kuroPaper, in: Circle())
+                                        .overlay(Circle().strokeBorder(Color.kuroLine, lineWidth: 1))
+                                        .frame(minWidth: 36, minHeight: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(KuroPressStyle(pressedScale: 0.94))
+                                .accessibilityLabel(TasteDeckCopy.leaningsButton(german: german))
+
+                                TasteModeSwitch(mode: $browseMode, german: german)
+                            }
+                        ) : nil,
                         topStage: nil,
                         retry: { Task { await load() } },
                         onFeedback: { card, feedback in recordFeedback(feedback, card: card) }
@@ -126,6 +150,14 @@ struct TastePicksView: View {
                 Task { await inlineDeck.refresh(for: medium, taste: taste, force: true) }
             }
         }
+        .sheet(isPresented: $showLeanings) {
+            if let taste {
+                TasteLeaningsSheet(latestSignalAt: inlineDeck.lastSignalAt)
+                    .environment(taste)
+                    .kuroLeavesJourney()
+            }
+        }
+        .kuroNavigationLayer("taste.leanings", isPresented: $showLeanings)
     }
 
     @ViewBuilder
@@ -164,6 +196,9 @@ struct TastePicksView: View {
                 onOpen: { card in
                     let kind: MediaKind = card.mediaType.uppercased() == "MANGA" ? .manga : .anime
                     routes.openMedia(MediaRoute(kind: kind, id: card.mediaId))
+                },
+                onOpenLeanings: {
+                    showLeanings = true
                 }
             )
             .padding(.horizontal, metrics.paperGutter)
@@ -2390,6 +2425,29 @@ enum TasteBrowseMode: String, CaseIterable {
     case feed
 }
 
+nonisolated enum TasteDeckCopy {
+    static func skipLabel(german: Bool) -> String {
+        german ? "Überspringen" : "Skip"
+    }
+
+    static func skipBadge(german: Bool) -> String {
+        german ? "ÜBERSPRINGEN" : "SKIP"
+    }
+
+    static func leaningsButton(german: Bool) -> String {
+        german ? "Geschmack" : "Leanings"
+    }
+
+    static func swipeHint(medium: MediaKind, german: Bool) -> String {
+        switch (medium, german) {
+        case (.anime, false): return "← Skip · ↑ Watching · → Plan"
+        case (.manga, false): return "← Skip · ↑ Reading · → Plan"
+        case (.anime, true): return "← Überspringen · ↑ Schaue · → Planen"
+        case (.manga, true): return "← Überspringen · ↑ Lese · → Planen"
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class TasteInlineDeckController {
@@ -2406,6 +2464,7 @@ final class TasteInlineDeckController {
     var isExhausted = false
     var lastUndo: UndoRecord? = nil
     var judgedCount: Int = 0
+    var lastSignalAt: Date? = nil
 
     @ObservationIgnored private var accountId: String?
     @ObservationIgnored private var emptyRetryCountByMedium: [MediaKind: Int] = [:]
@@ -2421,6 +2480,7 @@ final class TasteInlineDeckController {
         isExhausted = false
         lastUndo = nil
         judgedCount = 0
+        lastSignalAt = nil
         emptyRetryCountByMedium = [:]
     }
 
@@ -2471,6 +2531,7 @@ final class TasteInlineDeckController {
     func skip(_ card: TasteDeckCard, taste: TasteStore) {
         seenKeys.insert(card.stableKey)
         judgedCount += 1
+        lastSignalAt = Date()
         lastUndo = UndoRecord(card: card, previousEntry: nil, createdEntry: false)
         taste.submitSignal(mediaType: card.mediaType, mediaId: card.mediaId, action: .skip)
         Task { [weak self] in
@@ -2495,6 +2556,7 @@ final class TasteInlineDeckController {
         let previous = library.entry(for: key)
         seenKeys.insert(card.stableKey)
         judgedCount += 1
+        lastSignalAt = Date()
         lastUndo = UndoRecord(card: card, previousEntry: previous, createdEntry: previous == nil)
         let signalAction: TasteDeckAction = status == .planning ? .love : .known
         taste.submitSignal(mediaType: card.mediaType, mediaId: card.mediaId, action: signalAction)
@@ -2535,6 +2597,7 @@ final class TasteInlineDeckController {
         lastUndo = nil
         seenKeys.remove(record.card.stableKey)
         judgedCount = max(0, judgedCount - 1)
+        lastSignalAt = Date()
         if !pool.contains(where: { $0.stableKey == record.card.stableKey }) {
             pool.insert(record.card, at: 0)
         } else if let idx = pool.firstIndex(where: { $0.stableKey == record.card.stableKey }) {
@@ -2615,11 +2678,325 @@ nonisolated enum TasteDeckTouchZones {
         return startLocalX > outerEdgeGuardWidth && startLocalX < cardWidth - outerEdgeGuardWidth
     }
 
+    static func shouldBeginCardPan(
+        startLocalX: CGFloat,
+        cardWidth: CGFloat,
+        compactContainer: Bool,
+        translation: CGPoint,
+        velocity: CGPoint
+    ) -> Bool {
+        guard cardShouldClaimDrag(startLocalX: startLocalX, cardWidth: cardWidth, compactContainer: compactContainer) else {
+            return false
+        }
+        // Downward drags belong to Taste's vertical ScrollView.
+        let movingDown = velocity.y > 0 || (velocity.y == 0 && translation.y > 0)
+        if movingDown && abs(velocity.y) > abs(velocity.x) * 1.15 && abs(translation.y) > abs(translation.x) * 1.1 {
+            return false
+        }
+        return true
+    }
+
     static func editorialSynopsis(_ raw: String) -> String {
         guard let first = raw.first, first.isLowercase else { return raw }
         return String(first).uppercased() + raw.dropFirst()
     }
 }
+
+@MainActor
+@Observable
+private final class TasteDeckDragState {
+    var offset: CGSize = .zero
+    var isDragging: Bool = false
+}
+
+private struct TasteDeckActionBadge: View {
+    let label: String
+    let opacity: Double
+
+    var body: some View {
+        Text(label)
+            .font(.kuroCustom(12, weight: .bold, relativeTo: .caption1, maxSize: 20))
+            .tracking(1.4)
+            .foregroundStyle(Color.kuroCanvasHome)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Color.kuroInk, in: Capsule(style: .continuous))
+            .scaleEffect(0.92 + 0.08 * opacity)
+            .opacity(opacity)
+            .padding(14)
+            .allowsHitTesting(false)
+    }
+}
+
+private struct TasteDeckTopCardDragModifier: ViewModifier {
+    let dragState: TasteDeckDragState
+    let medium: MediaKind
+    let german: Bool
+    let reduceMotion: Bool
+    let isUndoingTop: Bool
+    let undoFlyInOffset: CGSize
+    let undoFlyInOpacity: Double
+
+    private var liveBadge: (label: String, opacity: Double)? {
+        let offset = dragState.offset
+        if offset.width < -20 && abs(offset.width) >= abs(offset.height) * 0.8 {
+            let progress = min(1.0, Double((-offset.width - 20) / 65.0))
+            return (TasteDeckCopy.skipBadge(german: german), progress)
+        }
+        if offset.width > 20 && abs(offset.width) >= abs(offset.height) * 0.8 {
+            let progress = min(1.0, Double((offset.width - 20) / 65.0))
+            return (german ? "PLANEN" : "PLAN", progress)
+        }
+        if offset.height < -24 && abs(offset.height) > abs(offset.width) {
+            let progress = min(1.0, Double((-offset.height - 24) / 65.0))
+            let label = medium == .manga
+                ? (german ? "LESE" : "READING")
+                : (german ? "SCHAUE" : "WATCHING")
+            return (label, progress)
+        }
+        return nil
+    }
+
+    func body(content: Content) -> some View {
+        let activeOffset: CGSize = isUndoingTop ? undoFlyInOffset : dragState.offset
+        let activeTilt: Double = !reduceMotion ? Double(activeOffset.width / 20) : 0
+        let activeOpacity: Double = isUndoingTop ? undoFlyInOpacity : 1.0
+        let badge = isUndoingTop ? nil : liveBadge
+
+        content
+            .offset(activeOffset)
+            .rotationEffect(.degrees(activeTilt))
+            .opacity(activeOpacity)
+            .overlay(alignment: .topTrailing) {
+                if let badge, badge.opacity > 0.02 {
+                    TasteDeckActionBadge(label: badge.label, opacity: badge.opacity)
+                }
+            }
+    }
+}
+
+private struct TasteDeckUnderCardDragModifier: ViewModifier {
+    let index: Int
+    let dragState: TasteDeckDragState
+
+    func body(content: Content) -> some View {
+        let dragProgress = min(1.0, hypot(dragState.offset.width, dragState.offset.height) / 140.0)
+        let cardScale: CGFloat = index == 1 ? (0.955 + 0.045 * dragProgress) : (0.915 + 0.04 * dragProgress)
+        let cardYOffset: CGFloat = index == 1 ? (10.0 * (1.0 - dragProgress)) : (19.0 - 9.0 * dragProgress)
+        let cardOpacity: Double = index == 1 ? (0.88 + 0.12 * dragProgress) : (0.68 + 0.20 * dragProgress)
+        content
+            .scaleEffect(cardScale)
+            .offset(y: cardYOffset)
+            .opacity(cardOpacity)
+    }
+}
+
+#if canImport(UIKit)
+private struct TasteCardPanOverlay: UIViewRepresentable {
+    let cardId: String
+    let isEnabled: Bool
+    let compactContainer: Bool
+    let onDragStarted: () -> Void
+    let onDragChanged: (CGSize) -> Void
+    let onDragEnded: (_ dx: CGFloat, _ dy: CGFloat, _ predictedDx: CGFloat, _ predictedDy: CGFloat) -> Void
+    let onDragCancelled: () -> Void
+
+    final class AnchorView: UIView {
+        weak var coordinator: Coordinator?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            coordinator?.attachIfNeeded(for: self)
+        }
+
+        override func didMoveToSuperview() {
+            super.didMoveToSuperview()
+            coordinator?.attachIfNeeded(for: self)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        view.coordinator = context.coordinator
+        context.coordinator.boundsView = view
+        return view
+    }
+
+    func updateUIView(_ uiView: AnchorView, context: Context) {
+        context.coordinator.parent = self
+        uiView.coordinator = context.coordinator
+        context.coordinator.boundsView = uiView
+        context.coordinator.attachIfNeeded(for: uiView)
+        context.coordinator.panRecognizer?.isEnabled = isEnabled
+    }
+
+    static func dismantleUIView(_ uiView: AnchorView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: TasteCardPanOverlay
+        weak var boundsView: UIView?
+        weak var attachedView: UIView?
+        var panRecognizer: UIPanGestureRecognizer?
+        private var dragStartTranslation: CGPoint = .zero
+        private var isTracking = false
+
+        init(parent: TasteCardPanOverlay) {
+            self.parent = parent
+        }
+
+        func attachIfNeeded(for boundsView: UIView) {
+            self.boundsView = boundsView
+            guard boundsView.window != nil,
+                  let target = nearestTouchHost(from: boundsView) ?? boundsView.superview else {
+                return
+            }
+            if attachedView === target, panRecognizer != nil {
+                return
+            }
+            detach()
+
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+            pan.cancelsTouchesInView = true
+            pan.delaysTouchesBegan = false
+            pan.delaysTouchesEnded = false
+            pan.maximumNumberOfTouches = 1
+            pan.delegate = self
+            pan.isEnabled = parent.isEnabled
+            target.addGestureRecognizer(pan)
+            panRecognizer = pan
+            attachedView = target
+        }
+
+        func detach() {
+            if let attachedView, let panRecognizer {
+                attachedView.removeGestureRecognizer(panRecognizer)
+            }
+            panRecognizer = nil
+            attachedView = nil
+            isTracking = false
+            dragStartTranslation = .zero
+        }
+
+        private func nearestTouchHost(from leaf: UIView) -> UIView? {
+            var cursor = leaf.superview
+            var candidate: UIView?
+            while let view = cursor {
+                if view is UIWindow { break }
+                if view.isUserInteractionEnabled {
+                    candidate = view
+                    if String(describing: type(of: view)).contains("UIHosting") {
+                        return view
+                    }
+                }
+                cursor = view.superview
+            }
+            return candidate
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard parent.isEnabled,
+                  let pan = gestureRecognizer as? UIPanGestureRecognizer,
+                  let boundsView,
+                  let window = boundsView.window,
+                  boundsView.bounds.width > 1 else {
+                return false
+            }
+            let globalFrame = boundsView.convert(boundsView.bounds, to: nil)
+            guard globalFrame.intersects(window.bounds) else {
+                return false
+            }
+            let translation = pan.translation(in: boundsView)
+            let velocity = pan.velocity(in: boundsView)
+            let location = pan.location(in: boundsView)
+            let startPoint = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+            guard boundsView.bounds.contains(startPoint) else {
+                return false
+            }
+            return TasteDeckTouchZones.shouldBeginCardPan(
+                startLocalX: startPoint.x,
+                cardWidth: boundsView.bounds.width,
+                compactContainer: parent.compactContainer,
+                translation: translation,
+                velocity: velocity
+            )
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            false
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            otherGestureRecognizer is UIPanGestureRecognizer && otherGestureRecognizer !== gestureRecognizer
+        }
+
+        @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
+            guard let boundsView else { return }
+            let translation = pan.translation(in: boundsView)
+            let velocity = pan.velocity(in: boundsView)
+
+            switch pan.state {
+            case .began:
+                dragStartTranslation = translation
+                isTracking = true
+                parent.onDragStarted()
+                parent.onDragChanged(.zero)
+            case .changed:
+                guard isTracking else { return }
+                let delta = CGSize(
+                    width: translation.x - dragStartTranslation.x,
+                    height: translation.y - dragStartTranslation.y
+                )
+                parent.onDragChanged(delta)
+            case .ended:
+                guard isTracking else { return }
+                let dx = translation.x - dragStartTranslation.x
+                let dy = translation.y - dragStartTranslation.y
+                let predictedDx = dx + velocity.x * 0.18
+                let predictedDy = dy + velocity.y * 0.18
+                isTracking = false
+                dragStartTranslation = .zero
+                parent.onDragEnded(dx, dy, predictedDx, predictedDy)
+            case .cancelled, .failed:
+                let wasTracking = isTracking
+                isTracking = false
+                dragStartTranslation = .zero
+                if wasTracking {
+                    parent.onDragCancelled()
+                }
+            default:
+                break
+            }
+        }
+    }
+}
+#else
+private struct TasteCardPanOverlay: View {
+    let cardId: String
+    let isEnabled: Bool
+    let compactContainer: Bool
+    let onDragStarted: () -> Void
+    let onDragChanged: (CGSize) -> Void
+    let onDragEnded: (_ dx: CGFloat, _ dy: CGFloat, _ predictedDx: CGFloat, _ predictedDy: CGFloat) -> Void
+    let onDragCancelled: () -> Void
+    var body: some View { Color.clear }
+}
+#endif
 
 private struct TasteSwipeDeckStage: View {
     private enum DeckExitDirection: Equatable {
@@ -2675,13 +3052,13 @@ private struct TasteSwipeDeckStage: View {
     let onUndo: () -> Void
     let onRefresh: () -> Void
     let onOpen: (TasteDeckCard) -> Void
+    let onOpenLeanings: () -> Void
 
     @Environment(LibraryStore.self) private var library
     @Environment(LibraryActions.self) private var libraryActions
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var dragOffset: CGSize = .zero
-    @State private var ignoringCurrentCardDrag = false
+    @State private var dragState = TasteDeckDragState()
     @State private var departingCards: [DepartingDeckCard] = []
     @State private var lastExitDirection: DeckExitDirection = .right
     @State private var undoFlyInCardId: String? = nil
@@ -2709,6 +3086,23 @@ private struct TasteSwipeDeckStage: View {
                         .foregroundStyle(Color.kuroInkSecondary)
                 }
                 Spacer(minLength: 8)
+                Button {
+                    KuroAccessibility.selectionHaptic()
+                    onOpenLeanings()
+                } label: {
+                    Label(TasteDeckCopy.leaningsButton(german: german), systemImage: "sparkles")
+                        .font(.kuroCustom(11, weight: .medium, relativeTo: .caption1, maxSize: 18))
+                        .foregroundStyle(Color.kuroInk)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 34)
+                        .background(Color.kuroPaper, in: Capsule(style: .continuous))
+                        .overlay(Capsule(style: .continuous).strokeBorder(Color.kuroLine, lineWidth: 0.75))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(KuroPressStyle(pressedScale: 0.95))
+                .accessibilityIdentifier("taste.leanings")
+
                 if controller.lastUndo != nil && !topToastShowsUndo {
                     Button {
                         KuroAccessibility.selectionHaptic()
@@ -2763,6 +3157,16 @@ private struct TasteSwipeDeckStage: View {
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if controller.judgedCount == 0 {
+                            Text(TasteDeckCopy.swipeHint(medium: medium, german: german))
+                                .font(.kuroCustom(10.5, weight: .medium, relativeTo: .caption2, maxSize: 16))
+                                .foregroundStyle(Color.kuroMuted)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .transition(.opacity)
+                                .accessibilityIdentifier("taste.swipeHint")
+                        }
                         actionRow(for: top)
                     } else if controller.isLoading {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -2829,7 +3233,8 @@ private struct TasteSwipeDeckStage: View {
         .onChange(of: medium) { _, _ in
             departingCards.removeAll()
             undoFlyInCardId = nil
-            dragOffset = .zero
+            dragState.offset = .zero
+            dragState.isDragging = false
         }
         .task(id: cards.prefix(4).map(\.stableKey)) {
             let urls = cards.prefix(4).compactMap(\.imageURL)
@@ -2847,8 +3252,9 @@ private struct TasteSwipeDeckStage: View {
         action: () -> Void
     ) {
         undoFlyInCardId = nil
-        let startOffset = fromDrag ? dragOffset : .zero
-        let startRotation = fromDrag && !reduceMotion ? Double(dragOffset.width / 20) : 0
+        let capturedOffset = dragState.offset
+        let startOffset = fromDrag ? capturedOffset : .zero
+        let startRotation = fromDrag && !reduceMotion ? Double(capturedOffset.width / 20) : 0
         let departing = DepartingDeckCard(
             card: card,
             direction: direction,
@@ -2859,7 +3265,8 @@ private struct TasteSwipeDeckStage: View {
         )
         lastExitDirection = direction
         departingCards.append(departing)
-        dragOffset = .zero
+        dragState.offset = .zero
+        dragState.isDragging = false
 
         // Promote card #2 -> #1 smoothly with a spring while immediately unlocking rapid input.
         if reduceMotion {
@@ -2916,117 +3323,99 @@ private struct TasteSwipeDeckStage: View {
 
     private func deckStack(_ visible: [TasteDeckCard], size: CGSize) -> some View {
         let usableHeight = max(240, size.height - 10)
-        let dragProgress = min(1.0, hypot(dragOffset.width, dragOffset.height) / 140.0)
+        let topCard = visible.first
+        let compactContainer = horizontalSizeClass != .regular
         return ZStack {
             ForEach(Array(visible.enumerated().reversed()), id: \.element.id) { index, card in
                 let isTop = index == 0
                 let isUndoingTop = isTop && undoFlyInCardId == card.id
-                let cardScale: CGFloat = {
-                    if isTop { return 1.0 }
-                    if index == 1 { return 0.955 + 0.045 * dragProgress }
-                    return 0.915 + 0.04 * dragProgress
-                }()
-                let cardYOffset: CGFloat = {
-                    if isTop { return 0 }
-                    if index == 1 { return 10.0 * (1.0 - dragProgress) }
-                    return 19.0 - 9.0 * dragProgress
-                }()
-                let cardOpacity: Double = {
-                    if isUndoingTop { return undoFlyInOpacity }
-                    if isTop { return 1.0 }
-                    if index == 1 { return 0.88 + 0.12 * dragProgress }
-                    return 0.68 + 0.20 * dragProgress
-                }()
-                let activeOffset: CGSize = isUndoingTop ? undoFlyInOffset : (isTop ? dragOffset : .zero)
-                let activeTilt: Double = (isTop && !reduceMotion) ? Double(activeOffset.width / 20) : 0
 
-                deckCardView(card, isTop: isTop, height: usableHeight)
-                    .scaleEffect(cardScale)
-                    .offset(y: cardYOffset)
-                    .offset(activeOffset)
-                    .rotationEffect(.degrees(activeTilt))
-                    .opacity(cardOpacity)
-                    .allowsHitTesting(isTop)
-                    .gesture(isTop ? cardDragGesture(for: card, cardWidth: size.width) : nil)
+                if isTop {
+                    deckCardView(card, isTop: true, height: usableHeight)
+                        .modifier(TasteDeckTopCardDragModifier(
+                            dragState: dragState,
+                            medium: medium,
+                            german: german,
+                            reduceMotion: reduceMotion,
+                            isUndoingTop: isUndoingTop,
+                            undoFlyInOffset: undoFlyInOffset,
+                            undoFlyInOpacity: undoFlyInOpacity
+                        ))
+                        .allowsHitTesting(true)
+                } else {
+                    deckCardView(card, isTop: false, height: usableHeight)
+                        .modifier(TasteDeckUnderCardDragModifier(index: index, dragState: dragState))
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .background {
+            if let top = topCard {
+                TasteCardPanOverlay(
+                    cardId: top.id,
+                    isEnabled: true,
+                    compactContainer: compactContainer,
+                    onDragStarted: {
+                        if undoFlyInCardId != nil { undoFlyInCardId = nil }
+                        dragState.isDragging = true
+                    },
+                    onDragChanged: { delta in
+                        dragState.offset = delta
+                    },
+                    onDragEnded: { dx, dy, predictedDx, predictedDy in
+                        dragState.isDragging = false
+                        handleTopCardDragEnd(top, dx: dx, dy: dy, predictedDx: predictedDx, predictedDy: predictedDy)
+                    },
+                    onDragCancelled: {
+                        dragState.isDragging = false
+                        snapBackTopCard()
+                    }
+                )
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: size.height, alignment: .top)
     }
 
-    private func cardDragGesture(for card: TasteDeckCard, cardWidth: CGFloat) -> some Gesture {
-        let compactContainer = horizontalSizeClass != .regular
-        return DragGesture(minimumDistance: 10)
-            .onChanged { value in
-                if dragOffset == .zero && !ignoringCurrentCardDrag {
-                    if !TasteDeckTouchZones.cardShouldClaimDrag(
-                        startLocalX: value.startLocation.x,
-                        cardWidth: cardWidth,
-                        compactContainer: compactContainer
-                    ) {
-                        ignoringCurrentCardDrag = true
-                        return
-                    }
-                }
-                guard !ignoringCurrentCardDrag else { return }
-                if undoFlyInCardId != nil { undoFlyInCardId = nil }
-                dragOffset = value.translation
+    private func snapBackTopCard() {
+        if reduceMotion {
+            dragState.offset = .zero
+        } else {
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+                dragState.offset = .zero
             }
-            .onEnded { value in
-                if ignoringCurrentCardDrag {
-                    ignoringCurrentCardDrag = false
-                    dragOffset = .zero
-                    return
-                }
-                let dx = value.translation.width
-                let dy = value.translation.height
-                let predictedDx = value.predictedEndTranslation.width
-                let predictedDy = value.predictedEndTranslation.height
-                if dx < -85 || predictedDx < -180 {
-                    KuroAccessibility.selectionHaptic()
-                    commitCard(card, direction: .left, badge: "SKIP", fromDrag: true) {
-                        onSkip(card)
-                    }
-                } else if dx > 85 || predictedDx > 180 {
-                    KuroAccessibility.successHaptic()
-                    commitCard(card, direction: .right, badge: german ? "PLANEN" : "PLAN", fromDrag: true) {
-                        onTrack(card, .planning)
-                    }
-                } else if (dy < -85 || predictedDy < -180) && abs(dy) > abs(dx) {
-                    KuroAccessibility.successHaptic()
-                    let label = medium == .manga
-                        ? (german ? "LESE" : "READING")
-                        : (german ? "SCHAUE" : "WATCHING")
-                    commitCard(card, direction: .up, badge: label, fromDrag: true) {
-                        onTrack(card, .current)
-                    }
-                } else if reduceMotion {
-                    dragOffset = .zero
-                } else {
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
-                        dragOffset = .zero
-                    }
-                }
-            }
+        }
     }
 
-    private func dragBadgeInfo(isTop: Bool) -> (label: String, opacity: Double)? {
-        guard isTop else { return nil }
-        if dragOffset.width < -20 && abs(dragOffset.width) >= abs(dragOffset.height) * 0.8 {
-            let progress = min(1.0, Double((-dragOffset.width - 20) / 65.0))
-            return ("SKIP", progress)
-        }
-        if dragOffset.width > 20 && abs(dragOffset.width) >= abs(dragOffset.height) * 0.8 {
-            let progress = min(1.0, Double((dragOffset.width - 20) / 65.0))
-            return (german ? "PLANEN" : "PLAN", progress)
-        }
-        if dragOffset.height < -24 && abs(dragOffset.height) > abs(dragOffset.width) {
-            let progress = min(1.0, Double((-dragOffset.height - 24) / 65.0))
+    private func handleTopCardDragEnd(
+        _ card: TasteDeckCard,
+        dx: CGFloat,
+        dy: CGFloat,
+        predictedDx: CGFloat,
+        predictedDy: CGFloat
+    ) {
+        if dx < -85 || predictedDx < -180 {
+            KuroAccessibility.selectionHaptic()
+            commitCard(card, direction: .left, badge: TasteDeckCopy.skipBadge(german: german), fromDrag: true) {
+                onSkip(card)
+            }
+        } else if dx > 85 || predictedDx > 180 {
+            KuroAccessibility.successHaptic()
+            commitCard(card, direction: .right, badge: german ? "PLANEN" : "PLAN", fromDrag: true) {
+                onTrack(card, .planning)
+            }
+        } else if (dy < -85 || predictedDy < -180) && abs(dy) > abs(dx) {
+            KuroAccessibility.successHaptic()
             let label = medium == .manga
                 ? (german ? "LESE" : "READING")
                 : (german ? "SCHAUE" : "WATCHING")
-            return (label, progress)
+            commitCard(card, direction: .up, badge: label, fromDrag: true) {
+                onTrack(card, .current)
+            }
+        } else {
+            snapBackTopCard()
         }
-        return nil
     }
 
     private func deckCardView(
@@ -3038,9 +3427,8 @@ private struct TasteSwipeDeckStage: View {
     ) -> some View {
         let synopsis = TextNormalization.sanitizeMediaDescription(card.synopsis)
             .map(TasteDeckTouchZones.editorialSynopsis)
-        let liveBadge = dragBadgeInfo(isTop: isTop)
-        let resolvedBadgeLabel = forcedBadge ?? liveBadge?.label
-        let resolvedBadgeOpacity = forcedBadge != nil ? badgeOpacity : (liveBadge?.opacity ?? 0)
+        let resolvedBadgeLabel = forcedBadge
+        let resolvedBadgeOpacity = forcedBadge != nil ? badgeOpacity : 0
         let chips = card.metaChips
         let metaParts = [card.captionLine, chips.joined(separator: " · ")].filter { !$0.isEmpty }
         let cornerRadius: CGFloat = 20
@@ -3188,17 +3576,7 @@ private struct TasteSwipeDeckStage: View {
         .shadow(color: Color.black.opacity(isTop ? 0.20 : 0.06), radius: isTop ? 16 : 6, y: isTop ? 8 : 3)
         .overlay(alignment: .topTrailing) {
             if let resolvedBadgeLabel, resolvedBadgeOpacity > 0.02 {
-                Text(resolvedBadgeLabel)
-                    .font(.kuroCustom(12, weight: .bold, relativeTo: .caption1, maxSize: 20))
-                    .tracking(1.4)
-                    .foregroundStyle(Color.kuroCanvasHome)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.kuroInk, in: Capsule(style: .continuous))
-                    .scaleEffect(0.92 + 0.08 * resolvedBadgeOpacity)
-                    .opacity(resolvedBadgeOpacity)
-                    .padding(14)
-                    .allowsHitTesting(false)
+                TasteDeckActionBadge(label: resolvedBadgeLabel, opacity: resolvedBadgeOpacity)
             }
         }
     }
@@ -3206,12 +3584,12 @@ private struct TasteSwipeDeckStage: View {
     private func actionRow(for card: TasteDeckCard) -> some View {
         HStack(spacing: 8) {
             deckButton(
-                title: german ? "Skip" : "Skip",
+                title: TasteDeckCopy.skipLabel(german: german),
                 icon: "xmark",
                 prominent: false
             ) {
                 KuroAccessibility.selectionHaptic()
-                commitCard(card, direction: .left, badge: "SKIP", fromDrag: false) {
+                commitCard(card, direction: .left, badge: TasteDeckCopy.skipBadge(german: german), fromDrag: false) {
                     onSkip(card)
                 }
             }

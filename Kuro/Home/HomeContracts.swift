@@ -216,8 +216,29 @@ struct HomeClubItem: Decodable, Equatable, Identifiable, Sendable {
     let text: String?
     let displayName: String?
     let createdAt: String?
+    let clubId: String?
 
     var id: String { commentId }
+
+    init(
+        commentId: String,
+        mediaId: Int,
+        mediaType: String,
+        spoilerScope: String?,
+        text: String?,
+        displayName: String?,
+        createdAt: String?,
+        clubId: String? = nil
+    ) {
+        self.commentId = commentId
+        self.mediaId = mediaId
+        self.mediaType = mediaType
+        self.spoilerScope = spoilerScope
+        self.text = text
+        self.displayName = displayName
+        self.createdAt = createdAt
+        self.clubId = clubId
+    }
 
     enum CodingKeys: String, CodingKey {
         case commentId = "comment_id"
@@ -227,6 +248,7 @@ struct HomeClubItem: Decodable, Equatable, Identifiable, Sendable {
         case text
         case displayName = "display_name"
         case createdAt = "created_at"
+        case clubId = "club_id"
     }
 }
 

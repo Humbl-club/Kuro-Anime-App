@@ -169,9 +169,12 @@ nonisolated struct ProfileStats: Equatable, Sendable {
         }
 
         let currentYear = calendar.component(.year, from: now)
-        let inYear = entries.filter {
-            calendar.component(.year, from: $0.createdAt) == currentYear
-                || calendar.component(.year, from: $0.updatedAt) == currentYear
+        let inYear = entries.filter { entry in
+            if let finishedYear = entry.finishedOn?.year {
+                return finishedYear == currentYear
+            }
+            return calendar.component(.year, from: entry.createdAt) == currentYear
+                || calendar.component(.year, from: entry.updatedAt) == currentYear
         }
         var year: Year?
         if !inYear.isEmpty {

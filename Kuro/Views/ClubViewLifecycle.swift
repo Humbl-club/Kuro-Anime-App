@@ -1097,8 +1097,8 @@ nonisolated enum ClubJoinRules {
 /// The invite's share text, shared by Settings and the invite tool (strings unchanged from Settings).
 nonisolated enum ClubInviteCopy {
     static func shareText(clubName: String, code: String, german: Bool) -> String {
-        german ? "Tritt meinem Club „\(clubName)“ in Kuro bei: kuro://join/\(code). Oder gib den Code \(code) in der App ein."
-               : "Join my club \u{201C}\(clubName)\u{201D} in Kuro: kuro://join/\(code). Or enter the code \(code) in the app."
+        german ? "Tritt meinem Club „\(clubName)“ in Kuro bei: https://kuro.app/join/\(code). Oder gib den Code \(code) in der App ein."
+               : "Join my club \u{201C}\(clubName)\u{201D} in Kuro: https://kuro.app/join/\(code). Or enter the code \(code) in the app."
     }
 
     static func shareSubject(clubName: String, german: Bool) -> String {

@@ -74,7 +74,11 @@ struct ProfileStatsSection: View {
                     if !stats.genres.isEmpty { genreBlock(stats.genres) }
                 }
                 if let year = stats.year {
-                    ProfileYearCard(year: year, onOpen: { key in routes.openMedia(MediaRoute(key)) })
+                    ProfileYearCard(
+                        year: year,
+                        onOpen: { key in routes.openMedia(MediaRoute(key)) },
+                        onShare: { shareYearCard(year: year, stats: stats) }
+                    )
                 }
             }
         }
@@ -254,6 +258,22 @@ struct ProfileStatsSection: View {
     static func facts(_ manga: Manga) -> ProfileTitleFacts {
         ProfileTitleFacts(title: manga.displayTitle, total: manga.chapterCount, duration: nil,
                           genres: manga.genreList ?? [], artwork: URL(string: manga.coverImageLarge ?? ""))
+    }
+
+    private func shareYearCard(year: ProfileStats.Year, stats: ProfileStats) {
+        let artwork = KuroShareCardRenderer.cachedArtwork(urls: [year.mostTime?.artwork], maxPixelSizes: [1200, nil])
+        let card = KuroYearShareCard(
+            year: year,
+            timeHours: stats.time.map { $0.minutes / 60 },
+            episodesTotal: stats.episodes?.units,
+            chaptersTotal: stats.chapters?.units,
+            genres: stats.genres.map(\.name),
+            heroArtwork: artwork,
+            german: german
+        )
+        if let image = KuroShareCardRenderer.renderImage(card) {
+            KuroShareCardRenderer.present(items: [image])
+        }
     }
 }
 

@@ -132,7 +132,7 @@ final class NavshellUITests: XCTestCase {
         shot("07-deep-link-closed")
     }
 
-    func testSeeAllAndProfileConciergeJourneys() throws {
+    func testSeeAllAndProfileClubsShellBarJourneys() throws {
         // Discover "See all" opens as a journey's first page: ✕ only, ✕ returns to Discover.
         let seeAll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'See all'")).firstMatch
         for _ in 0..<4 where !(seeAll.exists && seeAll.isHittable) { app.swipeUp() }
@@ -144,16 +144,17 @@ final class NavshellUITests: XCTestCase {
         button("Close").tap()
         XCTAssertTrue(button("Close").waitForNonExistence(timeout: 5))
 
-        // Profile → Concierge pushes (Back + ✕, laid out under the compact bar).
+        // Profile → Your clubs pushes under the same shell-bar chrome (Back + ✕).
         app.swipeDown(); app.swipeDown()
         openProfile()
         XCTAssertTrue(button("Close").waitForExistence(timeout: 10))
-        let concierge = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Concierge'")).firstMatch
-        for _ in 0..<6 where !(concierge.exists && concierge.isHittable) { app.swipeUp() }
-        concierge.tap()
+        let clubs = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Your clubs'")).firstMatch
+        for _ in 0..<6 where !(clubs.exists && clubs.isHittable) { app.swipeUp() }
+        XCTAssertTrue(clubs.waitForExistence(timeout: 5))
+        clubs.tap()
         XCTAssertTrue(button("Back").waitForExistence(timeout: 5))
         sleep(2)
-        shot("09-profile-concierge-pushed")
+        shot("09-profile-clubs-pushed")
         button("Back").tap()
         XCTAssertTrue(button("Back").waitForNonExistence(timeout: 5))
         button("Close").tap()

@@ -143,4 +143,43 @@ struct OrganiseRenderTests {
         #expect(OrganiseCopy.string(.notInLibrary, german: false) == "No longer in your library")
         #expect(OrganiseCopy.string(.tryAgain, german: false) == "Try again")
     }
+
+    @Test("Visual list shelf strip (empty and populated) renders without ambiguity at largest type size", arguments: [false, true])
+    func listsShelfStripRenders(german: Bool) async throws {
+        let empty = FolioListsShelfStrip(lists: [], media: [:], gutter: 20, forcedGerman: german,
+                                         onOpenList: { _ in }, onSeeAll: {}, onCreateList: {})
+        let emptyRes = try await Self.render(empty)
+        #expect(emptyRes.height > 0 && !emptyRes.ambiguous)
+
+        let populated = FolioListsShelfStrip(
+            lists: [
+                CustomList(id: UUID(), name: "Favorites", items: [MediaKey(kind: .anime, id: 1)]),
+                CustomList(id: UUID(), name: "Rainy Nights", items: [MediaKey(kind: .manga, id: 2)]),
+            ],
+            media: [:],
+            gutter: 20,
+            forcedGerman: german,
+            onOpenList: { _ in },
+            onSeeAll: {},
+            onCreateList: {}
+        )
+        let popRes = try await Self.render(populated)
+        #expect(popRes.height > 0 && !popRes.ambiguous)
+    }
+
+    @Test("Add titles sheet and share sheet render cleanly at largest type size", arguments: [false, true])
+    func addTitlesAndShareSheetsRender(german: Bool) async throws {
+        let (rig, listId, _) = try await rigWithLists()
+        defer { rig.f.tearDown() }
+        let addSheet = CustomListAddTitlesSheet(listId: listId, forcedGerman: german) { _, _, _ in }
+            .environment(rig.store)
+            .environment(rig.library)
+        let addRes = try await Self.render(addSheet)
+        #expect(addRes.height > 0 && !addRes.ambiguous)
+
+        let list = try #require(rig.store.lists.first { $0.id == listId })
+        let shareSheet = CustomListShareSheet(list: list, media: rig.store.media, ranked: true, forcedGerman: german)
+        let shareRes = try await Self.render(shareSheet)
+        #expect(shareRes.height > 0 && !shareRes.ambiguous)
+    }
 }

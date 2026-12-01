@@ -295,6 +295,24 @@ struct AnimeDetailPage: View {
                             .kuroReadableWidth()
                     }
                     VStack(alignment: .leading, spacing: 0) {
+                        DetailActionStrip(
+                            entry: entry,
+                            kind: .anime,
+                            nextUnit: nextUnit,
+                            isAdvancing: savingNext,
+                            hasProviders: watchLinks?.primary != nil,
+                            showsClub: !clubs.myClubs.isEmpty && guest?.isGuest != true,
+                            german: german,
+                            pillPaper: .kuroPaper,
+                            onStatus: { routes.presentTrackingEditor(TrackingEditorRequest(media: anime)) },
+                            onAdvance: { next in advance(to: next, origin: origin) },
+                            onVerdict: { showVerdict = true },
+                            onProviders: openProviders,
+                            onAddToClub: { routes.presentAddToClub(anime.libraryKey) },
+                            onShare: share
+                        )
+                        .padding(.bottom, 16)
+
                         if let trailerURL = content.trailerURL {
                             DetailTrailerPill(german: german) {
                                 outboundLinks.recordOutboundLink(mediaType: "ANIME", mediaId: anime.id, linkKind: "trailer", provider: "YouTube")
@@ -702,8 +720,17 @@ struct AnimeDetailPage: View {
     }
 
     private func share() {
-        guard let url = URL(string: "kuro://anime/\(anime.id)") else { return }
-        DetailShare.present(url: url, subject: anime.displayTitle)
+        let metadata = facts.filter { !$0.isScore }.prefix(3).map(\.text).joined(separator: " · ")
+        KuroShareCardRenderer.presentMediaCard(
+            kind: .anime,
+            mediaId: anime.id,
+            title: pageTitle,
+            metadataLine: metadata.isEmpty ? nil : metadata,
+            excerpt: hook ?? (anime.hasMeaningfulSynopsis ? anime.displayDescription : nil),
+            entry: entry,
+            artworkURLs: [coverURL, heroURL],
+            german: german
+        )
     }
 
     private func bookmarkSourceChapter(mediaId: Int, nextChapter: Int, origin: AccountActionScope.Ticket?) {
@@ -1657,18 +1684,15 @@ struct DetailThemesStrip: View {
 
 // MARK: - Share
 
-/// Presents the system share sheet for the page's deep link (the live dock's Share).
+/// Presents the system share sheet for the page's Universal Link and rendered share card.
 @MainActor
 enum DetailShare {
-    static func present(url: URL, subject: String) {
-        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-                .first(where: { $0.activationState == .foregroundActive }),
-              let root = scene.keyWindow?.rootViewController else { return }
-        var top = root
-        while let presented = top.presentedViewController { top = presented }
-        controller.popoverPresentationController?.sourceView = top.view
-        top.present(controller, animated: true)
+    static func present(url: URL, subject: String, image: UIImage? = nil) {
+        if let image {
+            KuroShareCardRenderer.present(items: [image, url])
+        } else {
+            KuroShareCardRenderer.present(items: [url])
+        }
     }
 }
 

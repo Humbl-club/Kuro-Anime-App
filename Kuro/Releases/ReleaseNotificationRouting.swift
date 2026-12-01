@@ -20,14 +20,24 @@ nonisolated enum ReleaseNotificationLink {
         URL(string: "kuro://\(key.kind.rawValue)/\(key.id)")
     }
 
+    static func clubURL(for clubId: String) -> URL? {
+        guard isValidClubId(clubId) else { return nil }
+        return URL(string: "kuro://club/\(clubId)")
+    }
+
     static func userInfo(for key: MediaKey) -> [String: String] {
         url(for: key).map { [userInfoKey: $0.absoluteString] } ?? [:]
     }
 
-    /// The title link a notification may open, or nil.
+    /// The title or club link a notification may open, or nil.
     static func validatedURL(userInfo: [AnyHashable: Any], identifier: String) -> URL? {
-        if let text = userInfo[userInfoKey] as? String, let url = URL(string: text), let key = mediaKey(url) {
-            return Self.url(for: key)
+        if let text = userInfo[userInfoKey] as? String, let url = URL(string: text) {
+            if let key = mediaKey(url) {
+                return Self.url(for: key)
+            }
+            if let club = clubId(url) {
+                return clubURL(for: club)
+            }
         }
         // Older airing reminders: "airing-<animeId>-start" / "airing-<animeId>-1h".
         let parts = identifier.split(separator: "-")
@@ -44,6 +54,19 @@ nonisolated enum ReleaseNotificationLink {
         let path = url.pathComponents.filter { $0 != "/" }
         guard path.count == 1, let id = Int(path[0]), id > 0, url.query == nil, url.fragment == nil else { return nil }
         return MediaKey(kind: kind, id: id)
+    }
+
+    /// `kuro://club/<uuid-or-id>` only.
+    static func clubId(_ url: URL) -> String? {
+        guard url.scheme?.lowercased() == "kuro", url.host?.lowercased() == "club",
+              url.query == nil, url.fragment == nil else { return nil }
+        let path = url.pathComponents.filter { $0 != "/" }
+        guard path.count == 1, isValidClubId(path[0]) else { return nil }
+        return path[0]
+    }
+
+    private static func isValidClubId(_ raw: String) -> Bool {
+        raw.range(of: "^[0-9A-Za-z-]{6,64}$", options: .regularExpression) != nil
     }
 }
 
@@ -89,6 +112,16 @@ final class KuroAppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = KuroNotificationDelegate.shared
         return true
+    }
+
+    func application(_ application: UIApplication,
+                     didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        AppComposition.shared.pushTokens.didRegisterDeviceToken(deviceToken)
+    }
+
+    func application(_ application: UIApplication,
+                     didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        AppComposition.shared.pushTokens.didFailToRegister(error)
     }
 }
 #endif

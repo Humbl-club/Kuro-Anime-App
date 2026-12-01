@@ -496,6 +496,38 @@ struct HomeLayoutPolicyTests {
         #expect(leadingEdgeBounce.progress == 0)
         #expect(abs(leadingEdgeBounce.rubberBandOffset - 3.2) < 0.001)
     }
+
+    @Test("KuroHeaderScrubMath.resolveContinuous tracks 0..100% scroll offset continuously across boundaries")
+    func headerContinuousScrubMathPolicy() {
+        let settled = KuroHeaderScrubMath.resolveContinuous(contentOffsetX: 390, pageCount: 5, pagerWidth: 390)
+        #expect(settled.currentIndex == 1)
+        #expect(settled.neighborIndex == nil)
+        #expect(settled.progress == 0)
+
+        let midForward = KuroHeaderScrubMath.resolveContinuous(contentOffsetX: 585, pageCount: 5, pagerWidth: 390)
+        #expect(midForward.currentIndex == 1)
+        #expect(midForward.neighborIndex == 2)
+        #expect(abs(midForward.progress - 0.5) < 0.001)
+        #expect(abs(KuroHeaderScrubMath.indicatorWidth(for: 1, selectionIndex: midForward.currentIndex, scrub: midForward) - 7.5) < 0.001)
+        #expect(abs(KuroHeaderScrubMath.indicatorWidth(for: 2, selectionIndex: midForward.currentIndex, scrub: midForward) - 7.5) < 0.001)
+
+        // Swiping backward toward page 0 produces continuous left=0 -> neighbor=1 at 75% progress.
+        let quarterBackFromOne = KuroHeaderScrubMath.resolveContinuous(contentOffsetX: 292.5, pageCount: 5, pagerWidth: 390)
+        #expect(quarterBackFromOne.currentIndex == 0)
+        #expect(quarterBackFromOne.neighborIndex == 1)
+        #expect(abs(quarterBackFromOne.progress - 0.75) < 0.001)
+        #expect(abs(KuroHeaderScrubMath.indicatorWidth(for: 1, selectionIndex: quarterBackFromOne.currentIndex, scrub: quarterBackFromOne) - 9.75) < 0.001)
+
+        let leadingBounce = KuroHeaderScrubMath.resolveContinuous(contentOffsetX: -50, pageCount: 5, pagerWidth: 390)
+        #expect(leadingBounce.currentIndex == 0)
+        #expect(leadingBounce.neighborIndex == nil)
+        #expect(abs(leadingBounce.rubberBandOffset - 4.0) < 0.001)
+
+        let trailingBounce = KuroHeaderScrubMath.resolveContinuous(contentOffsetX: 1610, pageCount: 5, pagerWidth: 390)
+        #expect(trailingBounce.currentIndex == 4)
+        #expect(trailingBounce.neighborIndex == nil)
+        #expect(abs(trailingBounce.rubberBandOffset + 4.0) < 0.001)
+    }
 }
 
 // MARK: - Fixture renders (evidence; PNGs only with TEST_RUNNER_KURO_WRITE_SNAPSHOTS=1)

@@ -165,6 +165,8 @@ enum OrganiseCopy {
         case allLists, noLists, noListsHint, seedOffer, createTheseLists, notNow, listName, empty, loadFailed, offline
         case errTagLimit, errTagTooLong, errListFull, errListLimit, errNameTaken, errNameInvalid
         case errNotTracked, errNotFound, errStale, errUnavailable, errFailed, errOffline
+        case addTitles, seeAll, ranked, grid, share, rankedNumbers, starterIdeas, addToList, addToPlan
+        case searchLibrary, exportCard, topFiveEditorial, posterGrid, curatedShelvesHint
     }
 
     static func pair(_ key: Key) -> (en: String, de: String) {
@@ -211,6 +213,20 @@ enum OrganiseCopy {
         case .errUnavailable: return ("Lists are not available yet.", "Listen sind noch nicht verfügbar.")
         case .errFailed: return ("That did not work. Try again.", "Das hat nicht geklappt. Versuche es erneut.")
         case .errOffline: return ("You are offline.", "Du bist offline.")
+        case .addTitles: return ("Add titles", "Titel hinzufügen")
+        case .seeAll: return ("See all", "Alle")
+        case .ranked: return ("Ranked", "Rangliste")
+        case .grid: return ("Grid", "Raster")
+        case .share: return ("Share", "Teilen")
+        case .rankedNumbers: return ("Rank numbers", "Rangnummern")
+        case .starterIdeas: return ("Starter ideas", "Ideen zum Start")
+        case .addToList: return ("Add to list…", "Zur Liste…")
+        case .addToPlan: return ("Plan", "Merken")
+        case .searchLibrary: return ("Search your library", "Bibliothek durchsuchen")
+        case .exportCard: return ("Export card", "Karte teilen")
+        case .topFiveEditorial: return ("Top 5 Editorial", "Top 5 Übersicht")
+        case .posterGrid: return ("Poster Grid", "Poster-Raster")
+        case .curatedShelvesHint: return ("Curate your own anime and manga shelves.", "Stelle deine eigenen Anime- und Manga-Regale zusammen.")
         }
     }
 
@@ -223,6 +239,23 @@ enum OrganiseCopy {
 
     /// "Your lists · 3"
     static func yourListsCount(_ count: Int) -> String { "\(text(.yourLists)) · \(count)" }
+
+    /// "3 titles added to Favorites" / "3 Titel zu „Favoriten“ hinzugefügt"
+    static func addedToList(_ count: Int, name: String, german: Bool) -> String {
+        if german {
+            return count == 1 ? "1 Titel zu „\(name)“ hinzugefügt." : "\(count) Titel zu „\(name)“ hinzugefügt."
+        }
+        return count == 1 ? "Added 1 title to \(name)." : "Added \(count) titles to \(name)."
+    }
+
+    static func mediumMix(hasAnime: Bool, hasManga: Bool, german: Bool) -> String {
+        switch (hasAnime, hasManga) {
+        case (true, true): return "Anime · Manga"
+        case (true, false): return "Anime"
+        case (false, true): return "Manga"
+        case (false, false): return german ? "Leer" : "Empty"
+        }
+    }
 
     /// "Tagged “comfy”" / "Markiert „comfy“"
     static func tagged(_ tag: String) -> String {

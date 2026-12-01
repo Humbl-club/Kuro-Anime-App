@@ -14,6 +14,7 @@ import SwiftUI
 struct ProfileYearCard: View {
     let year: ProfileStats.Year
     let onOpen: (MediaKey) -> Void
+    var onShare: (() -> Void)? = nil
 
     @Environment(ArtworkMaterialStore.self) private var materials
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -73,6 +74,32 @@ struct ProfileYearCard: View {
                     }
                     .accessibilityLabel(ProfileStatsCopy.mostTime(most.title, german: german))
                     .accessibilityHint(KuroLocale.text("Opens the title", "Öffnet den Titel"))
+                }
+
+                if let onShare {
+                    Button {
+                        KuroAccessibility.impactHaptic(.light)
+                        onShare()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 11, weight: .medium))
+                                .accessibilityHidden(true)
+                            Text(german ? "Jahr teilen" : "Share year")
+                        }
+                        .font(.kuroCustom(11, weight: .medium, relativeTo: .caption2, maxSize: 22))
+                        .foregroundStyle(lightSurface ? Color.kuroInk : Color.white)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(HomeContactStyle())
+                    .padding(.horizontal, 14)
+                    .overlay(alignment: .top) {
+                        Rectangle()
+                            .fill(lightSurface ? Color.kuroHairline : Color.white.opacity(Double(0x0D) / 255))
+                            .frame(height: lightSurface ? 0.5 : 1)
+                    }
+                    .accessibilityLabel(german ? "Jahresrückblick teilen" : "Share year card")
                 }
             }
             .background {

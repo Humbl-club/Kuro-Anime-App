@@ -12,6 +12,10 @@ import Testing
 struct ImportRestyleTests {
     private static let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 
+    private static var hasHostCheckout: Bool {
+        FileManager.default.fileExists(atPath: repo.appendingPathComponent("Kuro/Views/ConciergeView+AniListImport.swift").path)
+    }
+
     private static func source(_ path: String) throws -> String {
         try String(contentsOf: repo.appendingPathComponent(path), encoding: .utf8)
     }
@@ -42,7 +46,8 @@ struct ImportRestyleTests {
             ##"EDIT FORM"##,
             ##"IMPORT ERNEUT VERSUCHEN"##,
             ##"RETRY IMPORT"##,
-            ##"RESUME SOURCE READING"##,
+            ##"Weiterlesen"##,
+            ##"Resume reading"##,
             ##"VORSCHAU ERNEUT VERSUCHEN"##,
             ##"TRY PREVIEW AGAIN"##,
             ##"Benutzername"##,
@@ -65,7 +70,8 @@ struct ImportRestyleTests {
             ##"Dropped"##,
             ##"Wiederholung"##,
             ##"Repeating"##,
-            ##"READ COMPLETE LIST FOR REVIEW"##,
+            ##"Liste zur Prüfung laden"##,
+            ##"Read list for review"##,
             ##"VORSCHAU"##,
             ##"PREVIEW"##,
             ##"Kuro liest öffentliche AniList-Listen. Private Einträge bleiben privat und werden nicht übernommen."##,
@@ -123,8 +129,6 @@ struct ImportRestyleTests {
             ##"Choose a source. Titles already in your lists change only after you confirm."##,
             ##"Import wird rückgängig gemacht …"##,
             ##"Undoing the import …"##,
-            ##"Deine Liste wird importiert …"##,
-            ##"Importing your list …"##,
             ##"Weiter"##,
             ##"Continue"##,
             ##"Zu deinen Listen"##,
@@ -144,8 +148,8 @@ struct ImportRestyleTests {
             ##"Import from AniList"##,
             ##"MAL-Datei"##,
             ##"MAL file"##,
-            ##"XML von diesem Gerät"##,
-            ##"XML from this device"##,
+            ##"XML oder .xml.gz von diesem Gerät"##,
+            ##"XML or .xml.gz from this device"##,
             ##"MAL-Datei importieren"##,
             ##"Import a MAL file"##,
             ##"Verbunden: \(identity)"##,
@@ -299,10 +303,8 @@ struct ImportRestyleTests {
             ##"Incoming: "##,
             ##"Übernehmen: "##,
             ##"Update "##,
-            ##"Diese Quelle liefert nicht: \(item.incoming.unavailableFields.joined(separator: "##,
-            ##")). Fehlende Werte löschen nie etwas in Kuro."##,
-            ##"This source doesn't provide: \(item.incoming.unavailableFields.joined(separator: "##,
-            ##")). Missing values never clear anything in Kuro."##,
+            ##"Diese Quelle liefert nicht: \(missing). Fehlende Werte löschen nie etwas in Kuro."##,
+            ##"This source doesn't provide: \(missing). Missing values never clear anything in Kuro."##,
             ##"Einem Katalogtitel zuordnen"##,
             ##"Match to a catalogue title"##,
             ##"Auf diesem Gerät gesichert · "##,
@@ -402,7 +404,9 @@ struct ImportRestyleTests {
         ]),
     ]
 
-    @Test("Every shipped string of the import screens is still a literal in its file", arguments: inventory.map(\.file))
+    @Test("Every shipped string of the import screens is still a literal in its file",
+          .enabled(if: Self.hasHostCheckout, "Requires host repository checkout (Simulator/macOS)"),
+          arguments: inventory.map(\.file))
     func stringsKept(file: String) throws {
         let text = try Self.source(file)
         let literals = try #require(Self.inventory.first { $0.file == file }).literals
@@ -412,15 +416,18 @@ struct ImportRestyleTests {
         }
     }
 
-    @Test("The import button keeps its upper-case literal; the new eyebrow is the only new visible copy")
+    @Test("The import button uses sentence case and keeps the eyebrow",
+          .enabled(if: Self.hasHostCheckout, "Requires host repository checkout (Simulator/macOS)"))
     func primaryLiteral() throws {
         let text = try Self.source("Kuro/Views/ConciergeView+AniListImport.swift")
-        #expect(text.contains("\"READ COMPLETE LIST FOR REVIEW\""))
+        #expect(text.contains("\"Read list for review\""))
+        #expect(!text.contains("\"READ COMPLETE LIST FOR REVIEW\""))
         #expect(ImportRestyleCopy.aniListEyebrow(german: false) == "Import · AniList")
         #expect(ImportRestyleCopy.aniListEyebrow(german: true) == "Import · AniList")
     }
 
-    @Test("No black pills or serif titles remain on the import screens")
+    @Test("No black pills or serif titles remain on the import screens",
+          .enabled(if: Self.hasHostCheckout, "Requires host repository checkout (Simulator/macOS)"))
     func noPillsOrSerif() throws {
         for file in Self.inventory.map(\.file) {
             let text = try Self.source(file)

@@ -254,6 +254,24 @@ struct MangaDetailPage: View {
                             .kuroReadableWidth()
                     }
                     VStack(alignment: .leading, spacing: 0) {
+                        DetailActionStrip(
+                            entry: entry,
+                            kind: .manga,
+                            nextUnit: nextChapter,
+                            isAdvancing: savingNext,
+                            hasProviders: publisher != nil,
+                            showsClub: !clubs.myClubs.isEmpty && guest?.isGuest != true,
+                            german: german,
+                            pillPaper: MangaInk.paper,
+                            onStatus: { routes.presentTrackingEditor(TrackingEditorRequest(media: manga)) },
+                            onAdvance: { next in advance(to: next, origin: origin) },
+                            onVerdict: { showVerdict = true },
+                            onProviders: openProviders,
+                            onAddToClub: { routes.presentAddToClub(manga.libraryKey) },
+                            onShare: share
+                        )
+                        .padding(.bottom, 16)
+
                         // The next chapter or volume (details-songs §7.3): Home's glance card above the story.
                         if let next = upcoming.first {
                             DetailMangaNextGlance(item: next,
@@ -655,8 +673,17 @@ struct MangaDetailPage: View {
     }
 
     private func share() {
-        guard let url = URL(string: "kuro://manga/\(manga.id)") else { return }
-        DetailShare.present(url: url, subject: manga.displayTitle)
+        let metadata = facts.filter { !$0.isScore }.prefix(3).map(\.text).joined(separator: " · ")
+        KuroShareCardRenderer.presentMediaCard(
+            kind: .manga,
+            mediaId: manga.id,
+            title: pageTitle,
+            metadataLine: metadata.isEmpty ? nil : metadata,
+            excerpt: hook ?? (manga.hasMeaningfulSynopsis ? manga.displayDescription : nil),
+            entry: entry,
+            artworkURLs: [coverURL],
+            german: german
+        )
     }
 
     private func bookmarkAdaptationChapter(nextChapter: Int, origin: AccountActionScope.Ticket?) {

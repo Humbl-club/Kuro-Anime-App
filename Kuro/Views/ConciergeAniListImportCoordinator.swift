@@ -129,8 +129,12 @@ final class ConciergeAniListImportCoordinator {
 
             guard response.success else {
                 fail(
-                    response.error ?? localizedFallbackMessage(isGermanLocale: isGermanLocale),
-                    retryAfterSeconds: response.retry_after_s
+                    localizedAniListResponseError(
+                        code: response.code,
+                        fallback: response.error,
+                        isGermanLocale: isGermanLocale
+                    ),
+                    retryAfterSeconds: response.retryAfter ?? response.retry_after_s
                 )
                 return
             }
@@ -170,8 +174,12 @@ final class ConciergeAniListImportCoordinator {
 
             guard response.success else {
                 fail(
-                    response.error ?? localizedFallbackMessage(isGermanLocale: isGermanLocale),
-                    retryAfterSeconds: response.retry_after_s
+                    localizedAniListResponseError(
+                        code: response.code,
+                        fallback: response.error,
+                        isGermanLocale: isGermanLocale
+                    ),
+                    retryAfterSeconds: response.retryAfter ?? response.retry_after_s
                 )
                 return nil
             }
@@ -195,6 +203,29 @@ final class ConciergeAniListImportCoordinator {
         errorMessage = message
         self.retryAfterSeconds = retryAfterSeconds
         phase = .error
+    }
+
+    private func localizedAniListResponseError(
+        code: String?,
+        fallback: String?,
+        isGermanLocale: Bool
+    ) -> String {
+        switch code {
+        case "not_found":
+            return isGermanLocale
+                ? "AniList-Konto nicht gefunden. Schreibweise prüfen und erneut versuchen."
+                : "AniList user not found. Check the username and try again."
+        case "private_user":
+            return isGermanLocale
+                ? "Dieses AniList-Profil oder diese Liste ist privat."
+                : "This AniList profile or list is private."
+        case "rate_limited":
+            return isGermanLocale
+                ? "AniList-Anfragelimit erreicht. Bitte gleich erneut versuchen."
+                : "AniList rate limit reached. Try again in a moment."
+        default:
+            return fallback ?? localizedFallbackMessage(isGermanLocale: isGermanLocale)
+        }
     }
 
     private func localizedFallbackMessage(isGermanLocale: Bool) -> String {

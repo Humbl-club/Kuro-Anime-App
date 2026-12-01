@@ -27,6 +27,7 @@ extension ImportsService {
         guard replacing || !importBusy else { throw ImportFailure.activeJob }
         let origin = WorkflowOrigin(account: account, token: UUID())
         workflowAccount = account; workflowToken = origin.token; importBusy = true; importError = nil
+        importProgress = nil
         return origin
     }
 
@@ -39,13 +40,14 @@ extension ImportsService {
     func endWorkflow(_ origin: WorkflowOrigin, error: Error? = nil) {
         guard workflowToken == origin.token, accountSession.isCurrent(origin.account) else { return }
         importBusy = false
+        importProgress = nil
         if let error, !(error is CancellationError) { importError = Self.workflowFailure(error) }
     }
 
     func resetWorkflowPresentation() {
         activeImport = nil; importBusy = false; importError = nil; pendingImports = []; malAccountIdentity = nil
         workflowToken = nil; workflowAccount = nil
-        importUndoReverted = 0; importUndoSkipped = 0
+        importUndoReverted = 0; importUndoSkipped = 0; importProgress = nil
     }
 
     func workflowRPC<Result: Decodable & Sendable, Params: Encodable & Sendable>(
@@ -83,7 +85,23 @@ extension ImportsService {
             }
         }
         if let failure = error as? FunctionsError {
-            if case .httpError(let code, _) = failure {
+            if case .httpError(let code, let data) = failure {
+                struct EdgeErrorPayload: Decodable {
+                    let code: String?
+                    let error: String?
+                }
+                let decoded = try? JSONDecoder().decode(EdgeErrorPayload.self, from: data)
+                switch decoded?.code {
+                case "not_found":
+                    return .invalidInput("AniList user not found. Check the username and try again.")
+                case "private_user":
+                    return .denied
+                case "rate_limited":
+                    return .transient("AniList rate limit reached. Try again in a moment.")
+                default:
+                    break
+                }
+                if code == 404 { return .invalidInput("AniList user not found. Check the username and try again.") }
                 if [401, 403].contains(code) { return .denied }
                 if code == 400 { return .invalidInput("The provider rejected this source selection or cursor.") }
                 if code == 429 { return .transient("The provider is rate limited. Resume this same import later.") }

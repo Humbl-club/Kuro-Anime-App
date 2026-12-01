@@ -25,6 +25,11 @@ final class ProfileImportCoordinator {
     @ObservationIgnored private var malRetryPending = false
     @ObservationIgnored private var preparedActionId: String?
     @ObservationIgnored private var structuredRetrySelection: ConciergeAniListImportResponse?
+    enum ActiveImportProvider: Equatable, Sendable {
+        case anilist
+        case myanimelist
+    }
+
     private var closed = false
     private var preparedWorkflow: ImportOutcome?
     private(set) var workflowJob: ImportOutcome? {
@@ -32,6 +37,11 @@ final class ProfileImportCoordinator {
         set { preparedWorkflow = newValue }
     }
     private(set) var isProcessingAniListImport = false
+    private var rawActiveImportProvider: ActiveImportProvider?
+    private(set) var activeImportProvider: ActiveImportProvider? {
+        get { isCurrentAccount && isProcessingAniListImport ? rawActiveImportProvider : nil }
+        set { rawActiveImportProvider = newValue }
+    }
     private var retryOffered = false
     private var result: ProfileImportResult?
     private var notice: KuroToastState?
@@ -122,8 +132,9 @@ final class ProfileImportCoordinator {
     /// A retry continues recorded input and action identity, never a second source gesture.
     private func resumePreparedSource() async {
         guard mayPublish, flags.seriesFoundationV1Enabled else { return }
+        activeImportProvider = malRetryPending ? .myanimelist : .anilist
         isProcessingAniListImport = true
-        defer { isProcessingAniListImport = false }
+        defer { isProcessingAniListImport = false; activeImportProvider = nil }
         do {
             guard let actionId = preparedActionId else {
                 profileRetryOffered = false
@@ -186,8 +197,10 @@ final class ProfileImportCoordinator {
             return
         }
         dismissImportResult()
-        profileRetryOffered = false; isProcessingAniListImport = true
-        defer { isProcessingAniListImport = false }
+        profileRetryOffered = false
+        activeImportProvider = .myanimelist
+        isProcessingAniListImport = true
+        defer { isProcessingAniListImport = false; activeImportProvider = nil }
         do {
             let job = try await imports.prepareMALAccountImport(onActionId: { [weak self] actionId in
                 guard let self, self.mayPublish else { return }
@@ -223,7 +236,7 @@ final class ProfileImportCoordinator {
         structuredRetrySelection = nil
         malRetryPending = false; preparedActionId = nil
         workflowJob = nil
-        profileRetryOffered = false; isProcessingAniListImport = false
+        profileRetryOffered = false; isProcessingAniListImport = false; activeImportProvider = nil
     }
     private func showToast(_ kind: KuroToastState.Kind, title: String, subtitle: String?) {
         guard mayPublish else { return }
@@ -245,7 +258,8 @@ final class ProfileImportCoordinator {
             return
         }
         isProcessingAniListImport = true
-        defer { isProcessingAniListImport = false }
+        activeImportProvider = .myanimelist
+        defer { isProcessingAniListImport = false; activeImportProvider = nil }
         do {
             let url = try result.get()
             dismissImportResult()
@@ -291,8 +305,9 @@ final class ProfileImportCoordinator {
         dismissImportResult()
         structuredRetrySelection = response; preparedActionId = nil
         profileRetryOffered = false
-        isProcessingAniListImport=true
-        defer { isProcessingAniListImport=false }
+        activeImportProvider = .anilist
+        isProcessingAniListImport = true
+        defer { isProcessingAniListImport = false; activeImportProvider = nil }
         do {
             guard let username = response.username, !username.isEmpty else { throw ImportFailure.invalidInput("Choose an AniList username again.") }
             let job = try await imports.prepareAniListImport(username: username,
@@ -340,9 +355,10 @@ final class ProfileImportCoordinator {
         // Completing the AniList sheet is a new import, not a replay of a lost response.
         applyAttempt.abandon()
         profileRetryOffered = false
+        activeImportProvider = .anilist
         isProcessingAniListImport = true
         dismissImportResult()
-        defer { isProcessingAniListImport = false }
+        defer { isProcessingAniListImport = false; activeImportProvider = nil }
 
         do {
             // Repeated lines collapse; existing entries come from the Library, not the parse response.
@@ -509,7 +525,8 @@ final class ProfileImportCoordinator {
             return
         }
         isProcessingAniListImport = true
-        defer { isProcessingAniListImport = false }
+        activeImportProvider = .myanimelist
+        defer { isProcessingAniListImport = false; activeImportProvider = nil }
         do {
             let applyResponse = try await imports.conciergeApply(items: replay.items, idempotencyKey: replay.key)
             guard mayPublish else { return }
@@ -614,16 +631,16 @@ final class ProfileImportCoordinator {
     private func makeNeedsReviewImportResult(importText: String, truncated: Bool) -> ProfileImportResult {
         let detail = truncated
             ? (isGermanLocale
-                ? "AniList hat nur die ersten 200 Titel geliefert. Offne Concierge, um den Import zu prufen."
-                : "AniList only supplied the first 200 items. Open Concierge to review this import.")
+                ? "AniList hat nur die ersten 200 Titel geliefert. Öffne die Importprüfung, um den Import zu prüfen."
+                : "AniList only supplied the first 200 items. Open the import review to confirm.")
             : (isGermanLocale
-                ? "Mindestens ein Titel braucht Bestatigung, bevor Kuro ihn ubernehmen kann."
+                ? "Mindestens ein Titel braucht Bestätigung, bevor Kuro ihn übernehmen kann."
                 : "At least one title needs confirmation before Kuro can apply it.")
 
         return .needsReview(
-            title: isGermanLocale ? "Prufung in Concierge erforderlich" : "Review needed in Concierge",
+            title: isGermanLocale ? "Prüfung erforderlich" : "Review needed",
             summary: isGermanLocale
-                ? "Dieser AniList-Import braucht noch eine kurze Prufung."
+                ? "Dieser AniList-Import braucht noch eine kurze Prüfung."
                 : "This AniList import still needs a quick review.",
             detail: detail,
             importText: importText

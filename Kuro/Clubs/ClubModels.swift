@@ -14,10 +14,33 @@ struct ClubInfo: Decodable, Sendable {
     let name: String
     let description: String?
     let sharing_level: String
+    let crest: String?
     let max_members: Int
     let is_archived: Bool
     let invite_code: String?
     let created_at: String
+
+    init(
+        id: String,
+        name: String,
+        description: String?,
+        sharing_level: String,
+        crest: String? = nil,
+        max_members: Int,
+        is_archived: Bool,
+        invite_code: String?,
+        created_at: String
+    ) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.sharing_level = sharing_level
+        self.crest = crest
+        self.max_members = max_members
+        self.is_archived = is_archived
+        self.invite_code = invite_code
+        self.created_at = created_at
+    }
 }
 
 struct ClubMember: Decodable, Sendable {
@@ -165,6 +188,7 @@ struct ClubListRow: Decodable, Sendable, Identifiable {
     let id: String
     let name: String
     let sharing_level: String
+    let crest: String?
     let is_archived: Bool
     let created_at: String
     let member_count: Int?
@@ -175,6 +199,38 @@ struct ClubListRow: Decodable, Sendable, Identifiable {
     let cover_images: [String]?
     let member_names: [String]?
     let loading_state: ClubLoadingState?
+
+    init(
+        id: String,
+        name: String,
+        sharing_level: String,
+        crest: String? = nil,
+        is_archived: Bool,
+        created_at: String,
+        member_count: Int?,
+        rail_count: Int?,
+        poll_count: Int?,
+        last_activity_at: String?,
+        activity_preview: String?,
+        cover_images: [String]?,
+        member_names: [String]?,
+        loading_state: ClubLoadingState?
+    ) {
+        self.id = id
+        self.name = name
+        self.sharing_level = sharing_level
+        self.crest = crest
+        self.is_archived = is_archived
+        self.created_at = created_at
+        self.member_count = member_count
+        self.rail_count = rail_count
+        self.poll_count = poll_count
+        self.last_activity_at = last_activity_at
+        self.activity_preview = activity_preview
+        self.cover_images = cover_images
+        self.member_names = member_names
+        self.loading_state = loading_state
+    }
 }
 
 /// The state of the current account's my-clubs read (`ClubsStore.myClubsPhase`). Account-scoped:

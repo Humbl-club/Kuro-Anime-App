@@ -173,3 +173,64 @@ nonisolated enum ProfileReminderNotice: Equatable, Sendable {
         }
     }
 }
+
+/// Remote push notification opt-in row for Club activity (rails, polls, and notes).
+struct ProfileClubPushRow: View {
+    let pushTokens: PushTokenManager
+    let german: Bool
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Toggle(isOn: Binding(
+                get: { pushTokens.isClubPushOptedIn },
+                set: { next in
+                    KuroAccessibility.impactHaptic(.light)
+                    Task { await pushTokens.setClubPushEnabled(next) }
+                }
+            )) {
+                HStack(spacing: 12) {
+                    Image(systemName: pushTokens.isClubPushOptedIn ? "bubble.left.and.exclamationmark.bubble.right" : "bubble.left.and.bubble.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.kuroControlInk)
+                        .frame(width: 30, height: 30)
+                        .background(Color.white, in: Circle())
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(german ? "Club-Benachrichtigungen" : "Club notifications")
+                            .font(.kuroCustom(15, weight: .medium, relativeTo: .headline, maxSize: 30))
+                            .tracking(-0.2)
+                            .foregroundStyle(Color.kuroInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(german
+                             ? "Neue Listen, Umfragen und Notizen in deinen Clubs"
+                             : "New rails, polls, and notes in your clubs")
+                            .font(.kuroMeta())
+                            .foregroundStyle(Color.kuroInkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .tint(Color.kuroInk)
+            .disabled(pushTokens.isUpdating)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.vertical, 8)
+            .accessibilityIdentifier("profile.clubPushNotifications")
+
+            if pushTokens.permissionDenied, let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                Button {
+                    openURL(url)
+                } label: {
+                    Text(ProfileStatsCopy.openSettings(german: german))
+                        .font(.kuroMeta(weight: .medium))
+                        .foregroundStyle(Color.kuroInk)
+                        .underline(true, color: Color.kuroInk)
+                        .frame(minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(HomeContactStyle())
+            }
+        }
+    }
+}

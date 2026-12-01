@@ -302,10 +302,10 @@ struct DCclubsTests {
 
     // MARK: Invite
 
-    @Test("Invite share text is the one Settings sends")
+    @Test("Invite share text carries the Universal Link and Invite code normalizer keeps working")
     func inviteText() {
         #expect(ClubInviteCopy.shareText(clubName: "Friday", code: "Qw3rTy12", german: false)
-                == "Join my club \u{201C}Friday\u{201D} in Kuro: kuro://join/Qw3rTy12. Or enter the code Qw3rTy12 in the app.")
+                == "Join my club \u{201C}Friday\u{201D} in Kuro: https://kuro.app/join/Qw3rTy12. Or enter the code Qw3rTy12 in the app.")
         #expect(ClubInviteCode.normalize(ClubInviteCopy.shareText(clubName: "Friday", code: "Qw3rTy12", german: true)) == "Qw3rTy12")
     }
 
@@ -321,5 +321,10 @@ struct DCclubsTests {
         #expect(ClubCrestStore.crest(for: "club-alpha", defaults: defaults) == .moon)
         #expect(ClubCrestStore.crest(for: "club-beta", defaults: defaults) == .knot)
         #expect(ClubCrestStore.crest(for: nil, defaults: defaults) == .knot)
+
+        // Server emblem overrides local cache and caches itself; nil server preserves local fallback.
+        #expect(ClubCrestStore.resolvedCrest(server: "torii", clubId: "club-alpha", defaults: defaults) == .torii)
+        #expect(ClubCrestStore.crest(for: "club-alpha", defaults: defaults) == .torii)
+        #expect(ClubCrestStore.resolvedCrest(server: nil, clubId: "club-alpha", defaults: defaults) == .torii)
     }
 }

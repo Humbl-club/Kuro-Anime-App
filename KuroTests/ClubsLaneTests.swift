@@ -240,6 +240,8 @@ struct ClubsLaneRuleTests {
         #expect(ClubInviteCode.normalize(" abc 12 xyz ") == "abc12xyz")
         #expect(ClubInviteCode.normalize("AbC12xYz99") == "AbC12xYz")
         #expect(ClubInviteCode.normalize("kuro://join/AbC12xYz") == "AbC12xYz")
+        #expect(ClubInviteCode.normalize("https://kuro.app/join/AbC12xYz") == "AbC12xYz")
+        #expect(ClubInviteCode.normalize("Join my club \u{201C}Friday\u{201D} in Kuro: https://kuro.app/join/Qw3rTy12. Or enter the code Qw3rTy12 in the app.") == "Qw3rTy12")
         #expect(ClubInviteCode.normalize("Join my club \u{201C}Friday\u{201D} in Kuro: kuro://join/Qw3rTy12. Or enter the code Qw3rTy12 in the app.") == "Qw3rTy12")
         #expect(ClubInviteCode.normalize("Use this invite code to join: Zz9Yy8Xx") == "Zz9Yy8Xx")
         #expect(ClubInviteCode.normalize("ÄbC12xYz") == "bC12xYz", "non-ASCII letters are not code characters")

@@ -16,11 +16,31 @@ import Testing
 
 @Suite("Artwork material (art-hue-v1 port)", .timeLimit(.minutes(1)))
 struct ArtworkMaterialTests {
+    private static let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+
+    static var hasHostAssets: Bool {
+        FileManager.default.fileExists(atPath: repo.appendingPathComponent("tools/design-directions/assets/anime0.jpg").path)
+    }
+
+    /// A 32×48 solid saturated colour image for store tests when running inside a physical iOS sandbox without host repo assets.
+    static func solidColorImage(r: CGFloat, g: CGFloat, b: CGFloat) -> CGImage? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: 32, height: 48, bitsPerComponent: 8, bytesPerRow: 32 * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.setFillColor(CGColor(srgbRed: r, green: g, blue: b, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 32, height: 48))
+        return context.makeImage()
+    }
+
+    /// Uses the real prototype JPEG when host repo assets exist (Simulator/macOS), falling back to a synthetic hued CGImage on physical hardware.
+    static func huedSampleImage(_ assetName: String) throws -> CGImage {
+        if hasHostAssets { return try prototypeAsset(assetName) }
+        return try #require(solidColorImage(r: 0.72, g: 0.34, b: 0.24))
+    }
+
     /// `tools/design-directions/assets/<name>`, read straight from the repo checkout.
     static func prototypeAsset(_ name: String) throws -> CGImage {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("tools/design-directions/assets/\(name)")
+        let url = repo.appendingPathComponent("tools/design-directions/assets/\(name)")
         let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil), "missing \(url.path)")
         return try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
     }
@@ -32,7 +52,8 @@ struct ArtworkMaterialTests {
         return pairs.allSatisfy { abs(Int(($0.0 * 255).rounded()) - Int(($0.1 * 255).rounded())) <= tolerance }
     }
 
-    @Test("derive matches the Python reference for anime0.jpg (#493a31, ≥ 7:1)")
+    @Test("derive matches the Python reference for anime0.jpg (#493a31, ≥ 7:1)",
+          .enabled(if: Self.hasHostAssets, "Requires host repository checkout (Simulator/macOS)"))
     func deriveMatchesPythonReference() throws {
         let material = ArtworkMaterial.derive(from: try Self.prototypeAsset("anime0.jpg"), banner: false)
         #expect(Self.close(material.base, "#493a31"), "base \(material.base.hex)")
@@ -45,6 +66,7 @@ struct ArtworkMaterialTests {
     }
 
     @Test("derive matches the Python reference for more posters (incl. the red bin 23/0 border)",
+          .enabled(if: Self.hasHostAssets, "Requires host repository checkout (Simulator/macOS)"),
           arguments: [("anime1.jpg", "#313a49"), ("anime2.jpg", "#493134"), ("anime3.jpg", "#314049"),
                       ("manga0.jpg", "#493431")])
     func deriveMatchesMorePosters(name: String, base: String) throws {
@@ -87,6 +109,7 @@ struct ArtworkMaterialTests {
     }
 
     @Test("The shipped 360 px decode derives the same base as the full-size artwork",
+          .enabled(if: Self.hasHostAssets, "Requires host repository checkout (Simulator/macOS)"),
           arguments: [("anime0.jpg", "#493a31"), ("anime1.jpg", "#313a49"), ("anime2.jpg", "#493134"),
                       ("anime3.jpg", "#314049"), ("manga0.jpg", "#493431")])
     func thumbnailDecodeMatchesReference(name: String, base: String) throws {
@@ -101,15 +124,13 @@ struct ArtworkMaterialTests {
         #expect(ArtworkMaterial.deriveIfHued(from: grey, banner: false) == nil)
         // The port keeps Python's hue .4 fallback; the store never publishes it (see the store tests).
         #expect(ArtworkMaterial.derive(from: grey, banner: false).method == "art-hue-v1")
-        let colour = try Self.prototypeAsset("anime0.jpg")
+        let colour = try Self.huedSampleImage("anime0.jpg")
         #expect(ArtworkMaterial.deriveIfHued(from: colour, banner: false) == ArtworkMaterial.derive(from: colour, banner: false))
     }
 
     /// `tools/design-directions/assets/<name>` decoded as a thumbnail, like the image pipeline does.
     static func prototypeThumbnail(_ name: String, maxPixelSize: Int) throws -> CGImage {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("tools/design-directions/assets/\(name)")
+        let url = repo.appendingPathComponent("tools/design-directions/assets/\(name)")
         let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil), "missing \(url.path)")
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -132,7 +153,7 @@ struct ArtworkMaterialTests {
 
     @Test("A material survives a JSON round trip unchanged (disk cache)")
     func codableRoundTrip() throws {
-        let material = ArtworkMaterial.derive(from: try Self.prototypeAsset("anime2.jpg"), banner: false)
+        let material = ArtworkMaterial.derive(from: try Self.huedSampleImage("anime2.jpg"), banner: false)
         let decoded = try JSONDecoder().decode(ArtworkMaterial.self, from: JSONEncoder().encode(material))
         #expect(decoded == material)
     }
@@ -153,7 +174,7 @@ struct ArtworkMaterialStoreTests {
     func seedThenDerived() async throws {
         let directory = Self.tempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let image = try ArtworkMaterialTests.prototypeAsset("anime0.jpg")
+        let image = try ArtworkMaterialTests.huedSampleImage("anime0.jpg")
         let box = MaterialImageBox(image)
         let store = ArtworkMaterialStore(cacheDirectory: directory) { _ in box.image }
         let url = try #require(URL(string: "https://example.invalid/cover/anime0.jpg"))
@@ -184,7 +205,7 @@ struct ArtworkMaterialStoreTests {
     func diskCacheHit() async throws {
         let directory = Self.tempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let image = try ArtworkMaterialTests.prototypeAsset("manga0.jpg")
+        let image = try ArtworkMaterialTests.huedSampleImage("manga0.jpg")
         let box = MaterialImageBox(image)
         let url = try #require(URL(string: "https://example.invalid/cover/manga0.jpg"))
         let first = ArtworkMaterialStore(cacheDirectory: directory) { _ in box.image }
@@ -204,7 +225,7 @@ struct ArtworkMaterialStoreTests {
     func clearAllAndPrune() async throws {
         let directory = Self.tempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let image = try ArtworkMaterialTests.prototypeAsset("anime0.jpg")
+        let image = try ArtworkMaterialTests.huedSampleImage("anime0.jpg")
         let box = MaterialImageBox(image)
         let url = try #require(URL(string: "https://example.invalid/cover/anime0.jpg"))
         let store = ArtworkMaterialStore(cacheDirectory: directory) { _ in box.image }
@@ -235,7 +256,7 @@ struct ArtworkMaterialStoreTests {
     @Test("A failed URL is tried again after the retry interval (e.g. offline at launch, then back online)")
     func failedLoadRetriesAfterInterval() async throws {
         let clock = MaterialClock()
-        let image = try ArtworkMaterialTests.prototypeAsset("anime2.jpg")
+        let image = try ArtworkMaterialTests.huedSampleImage("anime2.jpg")
         let source = MaterialSwitchableLoader(image)
         let store = ArtworkMaterialStore(cacheDirectory: nil, failureRetryInterval: 60, now: { clock.now }) { _ in
             source.load()
@@ -280,7 +301,7 @@ struct ArtworkMaterialStoreTests {
 
     @Test("Over the memory limit the oldest material is evicted, not every material at once")
     func evictsOldestFirst() async throws {
-        let image = try ArtworkMaterialTests.prototypeAsset("anime1.jpg")
+        let image = try ArtworkMaterialTests.huedSampleImage("anime1.jpg")
         let box = MaterialImageBox(image)
         let calls = MaterialLoadCounter()
         let store = ArtworkMaterialStore(cacheDirectory: nil, memoryLimit: 2) { _ in calls.increment(); return box.image }

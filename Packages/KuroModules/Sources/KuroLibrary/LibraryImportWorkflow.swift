@@ -24,7 +24,7 @@ public struct ImportSelection: Codable, Equatable, Sendable {
 public enum ImportField: String, Codable, CaseIterable, Sendable {
     case status, progress, score, notes, privacy
     case volumes = "volumes_progress", repeats = "repeat_count", dates
-    case memberships = "custom_lists", sourceOptions = "source_options"
+    case memberships = "custom_lists", sourceOptions = "source_options", tags = "tags"
 }
 
 public struct ImportValues: Codable, Equatable, Sendable {
@@ -44,6 +44,7 @@ public struct ImportValues: Codable, Equatable, Sendable {
     public var customLists: [String]?
     public var hiddenFromStatusLists: Bool?
     public var sourceListOptions: String?
+    public var tags: [String]?
     public var unavailableFields: [String]
     public init(draft: LibraryImportDraft) {
         status = draft.status
@@ -56,10 +57,12 @@ public struct ImportValues: Codable, Equatable, Sendable {
         isPrivate = absent.contains("private") ? nil : draft.isPrivate
         customLists = absent.contains("custom_lists") ? nil : draft.customLists
         hiddenFromStatusLists = absent.contains("hidden_from_status_lists") ? nil : draft.hiddenFromStatusLists
-        sourceListOptions = draft.sourceListOptions; unavailableFields = absent.sorted()
+        sourceListOptions = draft.sourceListOptions
+        tags = (absent.contains("tags") || draft.tags.isEmpty) ? nil : draft.tags
+        unavailableFields = absent.sorted()
     }
     enum CodingKeys: String, CodingKey {
-        case status, progress, notes
+        case status, progress, notes, tags
         case progressLabel = "progress_label", unitId = "unit_id", volumesProgress = "volumes_progress"
         case scoreRaw = "score_raw", scoreScale = "score_scale", normalizedRating = "normalized_rating"
         case repeatCount = "repeat_count", startedRaw = "started_raw", finishedRaw = "finished_raw"
@@ -72,19 +75,30 @@ public struct ImportSourceItem: Codable, Equatable, Sendable {
     public var medium: String
     public var externalId: String
     public var title: String?
+    public var titleRomaji: String?
+    public var titleNative: String?
+    public var releaseYear: Int?
+    public var mediaFormat: String?
     public var values: ImportValues
     public var resolvedMediaId: Int?
     public init(draft: LibraryImportDraft, title: String? = nil) {
         medium = draft.medium; externalId = draft.externalId; self.title = title ?? draft.sourceTitle
+        titleRomaji = draft.titleRomaji; titleNative = draft.titleNative
+        releaseYear = draft.releaseYear; mediaFormat = draft.mediaFormat
         values = ImportValues(draft: draft)
     }
-    public init(medium: String, externalId: String, title: String?, values: ImportValues, resolvedMediaId: Int? = nil) {
+    public init(medium: String, externalId: String, title: String?, values: ImportValues, resolvedMediaId: Int? = nil,
+                titleRomaji: String? = nil, titleNative: String? = nil, releaseYear: Int? = nil, mediaFormat: String? = nil) {
         self.medium = medium; self.externalId = externalId; self.title = title
+        self.titleRomaji = titleRomaji; self.titleNative = titleNative
+        self.releaseYear = releaseYear; self.mediaFormat = mediaFormat
         self.values = values; self.resolvedMediaId = resolvedMediaId
     }
     enum CodingKeys: String, CodingKey {
         case medium, title, values
         case externalId = "external_id", resolvedMediaId = "resolved_media_id"
+        case titleRomaji = "title_romaji", titleNative = "title_native"
+        case releaseYear = "release_year", mediaFormat = "media_format"
     }
 }
 
@@ -269,5 +283,73 @@ public struct ImportSourcePage: Codable, Equatable, Sendable {
     public var exhaustedMedia: [String: Bool]
     public init(items: [ImportSourceItem], nextCursor: String?, exhaustedMedia: [String: Bool]) {
         self.items = items; self.nextCursor = nextCursor; self.exhaustedMedia = exhaustedMedia
+    }
+}
+
+public enum ImportBulkPreset: String, CaseIterable, Sendable {
+    case sourceAhead
+    case allChanged
+    case keepAll
+
+    /// Computes field approvals per review item ID (`medium|external_id`) without touching new/unmatched items.
+    public static func approvedFields(for preset: ImportBulkPreset, items: [ImportReviewItem]) -> [String: Set<ImportField>] {
+        guard preset != .keepAll else { return [:] }
+        var map: [String: Set<ImportField>] = [:]
+        for item in items where item.disposition == .changes && item.current != nil && !item.changedFields.isEmpty {
+            switch preset {
+            case .keepAll:
+                break
+            case .allChanged:
+                map[item.id] = Set(item.changedFields)
+            case .sourceAhead:
+                guard let current = item.current else { continue }
+                var approved: Set<ImportField> = []
+                let progressAdvanced = item.changedFields.contains(.progress)
+                    && (item.incoming.progress ?? 0) > (current.progress ?? 0)
+                if progressAdvanced {
+                    approved.insert(.progress)
+                }
+                if item.changedFields.contains(.volumes),
+                   let incVolumes = item.incoming.volumesProgress,
+                   incVolumes > (current.volumesProgress ?? 0) {
+                    approved.insert(.volumes)
+                }
+                if item.changedFields.contains(.status) {
+                    let curStatus = current.status?.uppercased() ?? ""
+                    let incStatus = item.incoming.status?.uppercased() ?? ""
+                    if (incStatus == "COMPLETED" && curStatus != "COMPLETED")
+                        || (progressAdvanced && curStatus == "PLANNING") {
+                        approved.insert(.status)
+                    }
+                }
+                if item.changedFields.contains(.score),
+                   current.normalizedRating == nil, current.scoreRaw == nil,
+                   (item.incoming.normalizedRating != nil || item.incoming.scoreRaw != nil) {
+                    approved.insert(.score)
+                }
+                if item.changedFields.contains(.notes),
+                   (current.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   !(item.incoming.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    approved.insert(.notes)
+                }
+                if item.changedFields.contains(.dates),
+                   (current.startedRaw == nil && item.incoming.startedRaw != nil)
+                    || (current.finishedRaw == nil && item.incoming.finishedRaw != nil) {
+                    approved.insert(.dates)
+                }
+                if item.changedFields.contains(.memberships),
+                   !(item.incoming.customLists ?? []).isEmpty {
+                    approved.insert(.memberships)
+                }
+                if item.changedFields.contains(.tags),
+                   !(item.incoming.tags ?? []).isEmpty {
+                    approved.insert(.tags)
+                }
+                if !approved.isEmpty {
+                    map[item.id] = approved
+                }
+            }
+        }
+        return map
     }
 }

@@ -61,10 +61,11 @@ for dir in "${selected_dirs[@]}"; do
   fi
   suite_count=$((suite_count + 1))
   echo "--- deno test $dir"
-  out="$(NO_COLOR=1 deno test --no-prompt "$dir" 2>&1)"
+  out="$(env -u FORCE_COLOR NO_COLOR=1 deno test --no-prompt "$dir" 2>&1)"
   code=$?
-  printf '%s\n' "$out" | tail -4
-  summary="$(printf '%s\n' "$out" | grep -E '^(ok|FAILED) \| [0-9]+ passed' | tail -1)"
+  clean_out="$(printf '%s\n' "$out" | sed -E $'s/\x1b\\[[0-9;]*[[:alpha:]]//g')"
+  printf '%s\n' "$clean_out" | tail -4
+  summary="$(printf '%s\n' "$clean_out" | grep -E '^(ok|FAILED) \| [0-9]+ passed' | tail -1)"
   passed="$(printf '%s\n' "$summary" | sed -E 's/^[A-Z a-z]+ \| ([0-9]+) passed.*/\1/')"
   failed="$(printf '%s\n' "$summary" | sed -E 's/.*\| ([0-9]+) failed.*/\1/')"
   [[ "$passed" =~ ^[0-9]+$ ]] || passed=0

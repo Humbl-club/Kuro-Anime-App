@@ -198,6 +198,19 @@ enum ClubCrestStore {
         guard !trimmed.isEmpty else { return }
         defaults.set(crest.rawValue, forKey: storageKey(trimmed))
     }
+
+    /// Resolves the club crest preferring the DB-synced `server` emblem and caching it locally
+    /// when valid; falls back to locally stored selection when `server` is nil (older servers).
+    static func resolvedCrest(server: String?, clubId: String?, defaults: UserDefaults = .standard) -> ClubCrest {
+        if let raw = server?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           let parsed = ClubCrest(rawValue: raw) {
+            if let clubId {
+                setCrest(parsed, for: clubId, defaults: defaults)
+            }
+            return parsed
+        }
+        return crest(for: clubId, defaults: defaults)
+    }
 }
 
 /// The club seal: 36 pt ring (30 on small phones) framing `ClubKnot` (default) or another chosen `ClubCrest`.

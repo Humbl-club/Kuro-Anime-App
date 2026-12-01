@@ -214,12 +214,16 @@ struct FolioPlanningTrayView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "arrow.triangle.2.circlepath")
-                                    .font(.kuroCustom(10, weight: .medium, relativeTo: .caption2, maxSize: 16))
+                                    .font(.kuroCustom(10, weight: .semibold, relativeTo: .caption2, maxSize: 16))
                                 Text(german ? "Mischen" : "Shuffle")
-                                    .font(.kuroCustom(11, weight: .medium, relativeTo: .caption1, maxSize: 20))
+                                    .font(.kuroCustom(11.5, weight: .semibold, relativeTo: .caption1, maxSize: 20))
                             }
                             .foregroundStyle(Color.kuroInk)
-                            .frame(minHeight: 36)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 32)
+                            .background(Capsule(style: .continuous).fill(Color.kuroCanvasPage))
+                            .overlay(Capsule(style: .continuous).strokeBorder(Color.kuroKeyRim, lineWidth: 0.75))
+                            .frame(minHeight: 44)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(KuroPressStyle())
@@ -231,6 +235,9 @@ struct FolioPlanningTrayView: View {
                         }
                     }
                 }
+                .padding(13)
+                .background(Color.kuroCanvasQuiet, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.kuroHairline, lineWidth: 0.5))
                 .padding(.horizontal, gutter)
                 .padding(.top, 4)
             }
@@ -240,33 +247,57 @@ struct FolioPlanningTrayView: View {
     private func tonightCard(_ item: FolioItem) -> some View {
         let starting = startingKeys.contains(item.key)
         return VStack(alignment: .leading, spacing: 6) {
-            ZStack(alignment: .topTrailing) {
+            ZStack(alignment: .bottomTrailing) {
                 Button {
                     onOpen(item)
                 } label: {
-                    FolioArtwork(
-                        url: item.media.imageURL,
-                        width: 96,
-                        height: 138,
-                        cornerRadius: 7,
-                        maxPixelSize: 320
-                    )
+                    Color.clear
+                        .aspectRatio(KuroCardMetrics.imageAspectRatio, contentMode: .fit)
+                        .overlay {
+                            KuroCachedAsyncImage(url: URL(string: item.media.imageURL ?? ""), maxPixelSize: 360) { phase in
+                                switch phase {
+                                case .success(let image):
+                                    image.resizable().aspectRatio(contentMode: .fill)
+                                default:
+                                    Rectangle().fill(Color.kuroMissingArt)
+                                }
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(Color.kuroHairline, lineWidth: 0.5)
+                        )
+                        .shadow(color: Color.black.opacity(0.08), radius: 6, x: 0, y: 2)
                 }
                 .buttonStyle(HomeArtworkPressStyle())
                 .accessibilityLabel(item.media.title)
                 .accessibilityHint(KuroLocale.text("Opens details", "Öffnet Details"))
 
-                KuroAdvanceKey(
-                    style: medium == .manga ? .dark : .light,
-                    phase: starting ? .pending : .advance,
-                    accessibilityText: german
-                        ? "\(item.media.title) jetzt starten"
-                        : "Start \(item.media.title) now"
-                ) {
+                Button {
+                    KuroAccessibility.impactHaptic(.light)
                     onStart(item)
+                } label: {
+                    Group {
+                        if starting {
+                            KuroBusyMark(width: 20, tint: .white, track: Color.white.opacity(0.28))
+                        } else {
+                            Text(german ? "+ Start" : "+ Start")
+                                .font(.kuroCustom(10, weight: .semibold, relativeTo: .caption2, maxSize: 16))
+                                .foregroundStyle(Color.white)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.kuroControlInk.opacity(0.9), in: Capsule(style: .continuous))
+                    .frame(minWidth: 44, minHeight: 44, alignment: .bottomTrailing)
+                    .contentShape(Rectangle())
                 }
-                .scaleEffect(0.86)
-                .padding(2)
+                .buttonStyle(KuroPressStyle())
+                .disabled(starting)
+                .padding(5)
+                .accessibilityLabel(german ? "\(item.media.title) jetzt starten" : "Start \(item.media.title) now")
             }
 
             Button {
@@ -274,18 +305,20 @@ struct FolioPlanningTrayView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.media.title)
-                        .font(.kuroCustom(11.5, weight: .medium, relativeTo: .caption1, maxSize: 22))
+                        .font(.kuroCustom(12, weight: .semibold, relativeTo: .caption1, maxSize: 22))
                         .foregroundStyle(Color.kuroInk)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let meta = tonightMeta(item) {
                         Text(meta)
-                            .font(.kuroCustom(10, relativeTo: .caption2, maxSize: 18))
-                            .foregroundStyle(Color.kuroMuted)
+                            .font(.kuroCustom(10.5, relativeTo: .caption2, maxSize: 18))
+                            .foregroundStyle(Color.kuroInkQuiet)
+                            .monospacedDigit()
                             .lineLimit(1)
                     }
                 }
-                .frame(width: 96, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

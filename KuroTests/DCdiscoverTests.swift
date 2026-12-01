@@ -191,6 +191,16 @@ struct DCDiscoverCopyTests {
         #expect(upcoming?.badge == "CH. 254")
         #expect(upcoming?.line?.hasPrefix("Ch. 254 · ") == true)
 
+        let upcomingDe = DiscoverIssueCopy.mangaChapterPresentation(
+            slot: upcomingSlot,
+            now: now,
+            german: true,
+            locale: Locale(identifier: "de_DE"),
+            timeZone: berlin
+        )
+        #expect(upcomingDe?.badge == "KAP. 254")
+        #expect(upcomingDe?.line?.hasPrefix("Kap. 254 · ") == true)
+
         let freshSlot = DiscoverMangaSlot(
             mangaId: 2,
             latestChapter: 1198,

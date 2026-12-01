@@ -33,9 +33,9 @@ struct ConciergeAniListImportSheet: View {
     @State private var includeCurrent: Bool = true
     @State private var includeCompleted: Bool = true
     @State private var includePlanning: Bool = true
-    @State private var includePaused: Bool = false
-    @State private var includeDropped: Bool = false
-    @State private var includeRepeating: Bool = false
+    @State private var includePaused: Bool = true
+    @State private var includeDropped: Bool = true
+    @State private var includeRepeating: Bool = true
     @FocusState private var usernameFocused: Bool
     /// The Stop confirmation is showing (N7).
     @State private var confirmStop = false
@@ -208,7 +208,9 @@ struct ConciergeAniListImportSheet: View {
                 } else {
                     errorCard
                     actionButtons(
-                        primaryTitle: usesStructuredPath ? "RESUME SOURCE READING" : (isGermanLocale ? "VORSCHAU ERNEUT VERSUCHEN" : "TRY PREVIEW AGAIN"),
+                        primaryTitle: usesStructuredPath
+                            ? (isGermanLocale ? "Weiterlesen" : "Resume reading")
+                            : (isGermanLocale ? "VORSCHAU ERNEUT VERSUCHEN" : "TRY PREVIEW AGAIN"),
                         primaryAction: { Task { await startPreview() } },
                         secondaryTitle: isGermanLocale ? "FORMULAR ÄNDERN" : "EDIT FORM",
                         secondaryAction: {
@@ -253,9 +255,12 @@ struct ConciergeAniListImportSheet: View {
                     ], hint: isGermanLocale ? "Schaltet den Filter um" : "Toggles this filter")
                 }
 
-                // The shipped upper-case literal is kept (D16; sentence case is an owner choice).
-                KuroInkButton(usesStructuredPath ? "READ COMPLETE LIST FOR REVIEW" : (isGermanLocale ? "VORSCHAU" : "PREVIEW"),
-                              role: .primary, isLoading: coordinator.isPreviewing) {
+                KuroInkButton(
+                    usesStructuredPath
+                        ? (isGermanLocale ? "Liste zur Prüfung laden" : "Read list for review")
+                        : (isGermanLocale ? "VORSCHAU" : "PREVIEW"),
+                    role: .primary, isLoading: coordinator.isPreviewing
+                ) {
                     Task { await startPreview() }
                 }
                 .disabled(!canPreview || coordinator.isPreviewing || coordinator.isImporting)
@@ -427,13 +432,20 @@ struct ConciergeAniListImportSheet: View {
 
     private var previewLoadingCard: some View {
         ImportGlanceCard {
-            HStack(spacing: 10) {
-                KuroBusyMark(width: 24)
-                Text(isGermanLocale ? "Vorschau wird geladen..." : "Loading preview...")
-                    .font(.kuroCustom(12, relativeTo: .caption1, maxSize: 24))
-                    .foregroundStyle(Color.kuroMuted)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    KuroBusyMark(width: 24)
+                    Text(imports.importProgress.map { ImportCopy.progressLabel($0, german: isGermanLocale) }
+                         ?? (isGermanLocale ? "Vorschau wird geladen..." : "Loading preview..."))
+                        .font(.kuroCustom(12, relativeTo: .caption1, maxSize: 24))
+                        .foregroundStyle(Color.kuroMuted)
+                }
+                .accessibilityElement(children: .combine)
+
+                if imports.importProgress != nil {
+                    KuroScrubLine()
+                }
             }
-            .accessibilityElement(children: .combine)
 
             KuroSkeleton(kind: .row)
             KuroSkeleton(kind: .row)

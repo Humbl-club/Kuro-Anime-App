@@ -266,7 +266,8 @@
         "KuroTests/Collection*.swift",
         "KuroTests/Release*.swift",
         "KuroTests/*Widget*.swift",
-        "Kuro/Widgets/**"
+        "Kuro/Widgets/**",
+        "Kuro/Intents/**"
       ],
       "sources": [
         "Kuro/Home/HomeStore.swift",

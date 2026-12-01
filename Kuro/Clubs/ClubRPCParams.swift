@@ -115,3 +115,41 @@ struct RPCToggleReactionParams: Encodable, Sendable {
         try c.encode(p_emoji, forKey: .p_emoji)
     }
 }
+
+struct RPCUpdateClubSettingsParams: Encodable, Sendable {
+    let p_club_id: String
+    let p_name: String?
+    let p_description: String?
+    let p_sharing_level: String?
+    let p_crest: String?
+    let p_is_archived: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case p_club_id, p_name, p_description, p_sharing_level, p_crest, p_is_archived
+    }
+
+    nonisolated func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(p_club_id, forKey: .p_club_id)
+        try c.encodeIfPresent(p_name, forKey: .p_name)
+        try c.encodeIfPresent(p_description, forKey: .p_description)
+        try c.encodeIfPresent(p_sharing_level, forKey: .p_sharing_level)
+        try c.encodeIfPresent(p_crest, forKey: .p_crest)
+        try c.encodeIfPresent(p_is_archived, forKey: .p_is_archived)
+    }
+}
+
+struct RPCUpdateClubMemberRoleParams: Encodable, Sendable {
+    let p_club_id: String
+    let p_target_user_id: String
+    let p_role: String
+
+    enum CodingKeys: String, CodingKey { case p_club_id, p_target_user_id, p_role }
+
+    nonisolated func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(p_club_id, forKey: .p_club_id)
+        try c.encode(p_target_user_id, forKey: .p_target_user_id)
+        try c.encode(p_role, forKey: .p_role)
+    }
+}

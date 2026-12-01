@@ -8,6 +8,31 @@ import Foundation
 enum KuroLegalLinks {
     /// Production legal site hostname (Vercel project kuro-legal).
     static let legalSiteBase = "https://kuro-legal.vercel.app"
+    /// Public share / Universal Links hostname.
+    static let universalLinkBase = "https://kuro.app"
+
+    static func animeURL(id: Int) -> URL? {
+        guard id > 0 else { return nil }
+        return URL(string: "\(universalLinkBase)/anime/\(id)")
+    }
+
+    static func mangaURL(id: Int) -> URL? {
+        guard id > 0 else { return nil }
+        return URL(string: "\(universalLinkBase)/manga/\(id)")
+    }
+
+    static func clubURL(id: String) -> URL? {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }
+        return URL(string: "\(universalLinkBase)/club/\(encoded)")
+    }
+
+    static func clubInviteURL(code: String) -> URL? {
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.range(of: "^[A-Za-z0-9]{6,12}$", options: .regularExpression) != nil else { return nil }
+        return URL(string: "\(universalLinkBase)/join/\(trimmed)")
+    }
 
     static let privacy = URL(string: legalSiteBase + "/privacy")
 

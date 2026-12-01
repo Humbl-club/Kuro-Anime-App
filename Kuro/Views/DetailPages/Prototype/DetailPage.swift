@@ -504,6 +504,162 @@ enum DetailMarkTone: Equatable, Sendable {
     var addInk: Color { self == .onArt ? Color.white : Color.kuroInk }
 }
 
+// MARK: - Quick-Action Strip (Wave 4 UX)
+
+/// Pure copy table for the compact quick-action strip directly below the detail hero.
+nonisolated enum DetailActionStripCopy {
+    static func statusLabel(entry: LibraryEntry?, kind: MediaKind, german: Bool) -> String {
+        if let status = entry?.status {
+            return DetailStatusCopy.label(status: status, kind: kind, german: german)
+        }
+        return german ? "Zur Liste" : "Add to list"
+    }
+
+    static func advanceLabel(next: Int, kind: MediaKind, german: Bool) -> String {
+        switch kind {
+        case .anime: return german ? "+1 Flg. \(next)" : "+1 Ep. \(next)"
+        case .manga: return german ? "+1 Kap. \(next)" : "+1 Ch. \(next)"
+        }
+    }
+
+    static func verdictLabel(_ verdict: Verdict?, german: Bool) -> String {
+        if let verdict {
+            return german ? verdict.displayNameDE : verdict.displayName
+        }
+        return german ? "Urteil" : "Verdict"
+    }
+
+    static func providersLabel(kind: MediaKind, german: Bool) -> String {
+        switch kind {
+        case .anime: return german ? "Ansehen" : "Watch"
+        case .manga: return german ? "Lesen" : "Read"
+        }
+    }
+
+    static func clubLabel(german: Bool) -> String { "Club" }
+    static func shareLabel(german: Bool) -> String { german ? "Teilen" : "Share" }
+}
+
+/// Visible horizontal action strip below the hero so core actions (`Status`, `+1`, `Verdict`,
+/// `Watch/Read`, `Club`, `Share`) are 1-tap discoverable without replacing `DetailStatusMark`.
+struct DetailActionStrip: View {
+    let entry: LibraryEntry?
+    let kind: MediaKind
+    let nextUnit: Int?
+    let isAdvancing: Bool
+    let hasProviders: Bool
+    let showsClub: Bool
+    let german: Bool
+    var pillPaper: Color = .kuroPaper
+    let onStatus: () -> Void
+    var onAdvance: ((Int) -> Void)? = nil
+    let onVerdict: () -> Void
+    let onProviders: () -> Void
+    let onAddToClub: () -> Void
+    let onShare: () -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                pillButton(
+                    title: DetailActionStripCopy.statusLabel(entry: entry, kind: kind, german: german),
+                    icon: entry == nil ? "plus" : "checkmark",
+                    prominent: true,
+                    identifier: "detail.action.status",
+                    action: onStatus
+                )
+
+                if entry != nil, let next = nextUnit, let onAdvance {
+                    pillButton(
+                        title: DetailActionStripCopy.advanceLabel(next: next, kind: kind, german: german),
+                        icon: "plus.circle",
+                        prominent: false,
+                        identifier: "detail.action.advance",
+                        action: { onAdvance(next) }
+                    )
+                    .disabled(isAdvancing)
+                    .opacity(isAdvancing ? 0.5 : 1.0)
+                }
+
+                pillButton(
+                    title: DetailActionStripCopy.verdictLabel(entry?.verdict, german: german),
+                    icon: entry?.verdict == nil ? "star" : "star.fill",
+                    prominent: false,
+                    identifier: "detail.action.verdict",
+                    action: onVerdict
+                )
+
+                if hasProviders {
+                    pillButton(
+                        title: DetailActionStripCopy.providersLabel(kind: kind, german: german),
+                        icon: kind == .manga ? "book" : "play.rectangle",
+                        prominent: false,
+                        identifier: "detail.action.providers",
+                        action: onProviders
+                    )
+                }
+
+                if showsClub {
+                    pillButton(
+                        title: DetailActionStripCopy.clubLabel(german: german),
+                        icon: "person.2",
+                        prominent: false,
+                        identifier: "detail.action.club",
+                        action: onAddToClub
+                    )
+                }
+
+                pillButton(
+                    title: DetailActionStripCopy.shareLabel(german: german),
+                    icon: "square.and.arrow.up",
+                    prominent: false,
+                    identifier: "detail.action.share",
+                    action: onShare
+                )
+            }
+            .padding(.vertical, 2)
+        }
+        .kuroSwipeExclusionZone()
+    }
+
+    private func pillButton(
+        title: String,
+        icon: String,
+        prominent: Bool,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            KuroAccessibility.selectionHaptic()
+            action()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.detailSF(11, .semibold, relativeTo: .caption1))
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.detailSF(12, prominent ? .semibold : .medium, relativeTo: .footnote))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(prominent ? Color.white : Color.kuroInk)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 36)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(prominent ? Color.kuroInk : pillPaper)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(prominent ? Color.kuroInk : Color.kuroHairline, lineWidth: 1)
+            )
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(KuroPressStyle(pressedScale: 0.96))
+        .accessibilityIdentifier(identifier)
+    }
+}
+
 // MARK: - Close
 
 /// The prototype's round close (44 pt, `base` fill, a soft white rim, white ×).

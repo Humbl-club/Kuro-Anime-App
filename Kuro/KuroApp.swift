@@ -5,6 +5,7 @@
 //  Created by Max Dev on 29.09.25.
 //
 
+@preconcurrency import CoreSpotlight
 import KuroLibrary
 import SwiftUI
 
@@ -45,6 +46,8 @@ struct KuroApp: App {
     @State private var songPreview = AppComposition.shared.songPreview
     @State private var widgets = AppComposition.shared.widgets
     @State private var notificationLinks = AppComposition.shared.notificationLinks
+    @State private var pushTokens = AppComposition.shared.pushTokens
+    @State private var spotlight = AppComposition.shared.spotlight
     @State private var networkMonitor = AppComposition.shared.networkMonitor
     @State private var pendingDeepLink: DeepLink? = nil
     @Environment(\.scenePhase) private var scenePhase
@@ -97,6 +100,8 @@ struct KuroApp: App {
                 .environment(outboundLinks)
                 .environment(artworkMaterials)
                 .environment(songPreview)
+                .environment(pushTokens)
+                .environment(spotlight)
                 .environment(networkMonitor)
                 // The current design system is light-first (black-on-white editorial).
                 // Until we have a full dark palette, keep system appearance stable.
@@ -113,6 +118,22 @@ struct KuroApp: App {
                             pendingDeepLink = link
                         }
                     }
+                }
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { userActivity in
+                    guard identity.configError == nil,
+                          let url = userActivity.webpageURL,
+                          let link = DeepLink.from(url: url) else { return }
+                    // Universal links never route into authCallback (strictly kuro:// only).
+                    guard case .authCallback = link else {
+                        pendingDeepLink = link
+                        return
+                    }
+                }
+                .onContinueUserActivity(CSSearchableItemActionType) { userActivity in
+                    guard identity.configError == nil,
+                          let identifier = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+                          let link = KuroSpotlightIndexer.deepLink(fromSpotlightIdentifier: identifier) else { return }
+                    pendingDeepLink = link
                 }
                 .onChange(of: networkMonitor.isConnected) { _, connected in
                     if connected,identity.isAuthenticated {
@@ -131,6 +152,8 @@ struct KuroApp: App {
                         // Home Screen widget: apply queued +1 taps, refresh the snapshot; release
                         // notifications: re-read permission (no prompt) and re-plan.
                         widgets.appDidBecomeActive()
+                        pushTokens.refreshOptInState()
+                        spotlight.syncFromCurrentGraph(library: library, collection: collection, home: home, catalog: catalog)
                         Task { await releases.refreshReleaseNotifications() }
                     } else if newPhase == .background {
                         widgets.appWillResignActive()

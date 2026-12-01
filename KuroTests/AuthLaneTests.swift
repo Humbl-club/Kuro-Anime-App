@@ -92,6 +92,41 @@ struct AuthCallbackParsingTests {
         #expect(DeepLink.from(url: try #require(URL(string: "kuro://auth/callback#access_token=only"))) == nil)
         #expect(DeepLink.from(url: try #require(URL(string: "kuro://auth/other?code=x"))) == nil)
     }
+
+    @Test("Universal Links on kuro.app and www.kuro.app resolve content routes while rejecting auth callbacks and untrusted schemes")
+    func universalLinks() throws {
+        #expect(DeepLink.from(url: try #require(URL(string: "https://kuro.app/anime/42"))) == .anime(id: 42))
+        #expect(DeepLink.from(url: try #require(URL(string: "https://www.kuro.app/manga/7"))) == .manga(id: 7))
+        #expect(DeepLink.from(url: try #require(URL(string: "https://kuro.app/club/9f2c1a44-1234-4abc-8def-0123456789ab")))
+                == .club(id: "9f2c1a44-1234-4abc-8def-0123456789ab"))
+        #expect(DeepLink.from(url: try #require(URL(string: "https://kuro.app/join/AbC12xYz"))) == .joinClub(code: "AbC12xYz"))
+        #expect(DeepLink.from(url: try #require(URL(string: "https://kuro.app/collection"))) == .collection)
+        #expect(DeepLink.from(url: try #require(URL(string: "https://www.kuro.app/discover"))) == .discover)
+
+        #expect(DeepLink.from(url: try #require(URL(string: "http://kuro.app/anime/42"))) == nil)
+        #expect(DeepLink.from(url: try #require(URL(string: "https://evil.example/anime/42"))) == nil)
+        #expect(DeepLink.from(url: try #require(URL(string: "https://kuro.app/auth/callback?code=4c1d8f0e"))) == nil)
+        #expect(DeepLink.from(url: try #require(URL(string: "https://kuro.app/auth/callback#access_token=x&refresh_token=y"))) == nil)
+    }
+
+    @Test("IdentityStore.currentUserInitial prefers displayName over email and DisplayNameRules trims control chars")
+    @MainActor
+    func displayNameInitialAndRules() {
+        let store = IdentityStore()
+        store.currentUserEmail = "akira@example.com"
+        #expect(store.currentUserInitial == "A")
+
+        store.currentDisplayName = "  sora "
+        #expect(store.currentUserInitial == "S")
+
+        store.currentDisplayName = "   "
+        #expect(store.currentUserInitial == "A")
+
+        #expect(DisplayNameRules.clean("  Mina\n\t ") == "Mina")
+        #expect(DisplayNameRules.clean("   ") == nil)
+        #expect(DisplayNameRules.isValidDraft(String(repeating: "a", count: 40)))
+        #expect(!DisplayNameRules.isValidDraft(String(repeating: "a", count: 41)))
+    }
 }
 
 // MARK: - Pending flow store

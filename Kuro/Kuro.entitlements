@@ -9,6 +9,7 @@
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:kuro.app</string>
+		<string>applinks:www.kuro.app</string>
 	</array>
 	<key>com.apple.security.application-groups</key>
 	<array>

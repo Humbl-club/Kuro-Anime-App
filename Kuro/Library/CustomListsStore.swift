@@ -148,14 +148,37 @@ private struct CatalogRow: Decodable {
     let cover_image_large: String?
     let episodes: Int?
     let chapters: Int?
+    let season_year: Int?
+    let start_date_year: Int?
 
     func media(kind: MediaKind) -> Media {
-        Media(id: id, kind: kind,
-              title: title_english ?? title_romaji ?? title_native ?? "Untitled \(kind.rawValue) #\(id)",
-              imageURL: cover_image_large, year: "", displayDescription: "",
-              episodes: kind == .anime ? episodes : nil, chapters: kind == .manga ? chapters : nil,
-              rating: nil, genres: nil, statusRaw: nil, formatRaw: nil, popularityValue: nil,
-              trendingValue: nil, createdAtValue: nil)
+        let yearInt = kind == .anime ? (season_year ?? start_date_year) : start_date_year
+        return Media(id: id, kind: kind,
+                     title: title_english ?? title_romaji ?? title_native ?? "Untitled \(kind.rawValue) #\(id)",
+                     imageURL: cover_image_large,
+                     year: yearInt.map(String.init) ?? "",
+                     displayDescription: "",
+                     episodes: kind == .anime ? episodes : nil,
+                     chapters: kind == .manga ? chapters : nil,
+                     rating: nil, genres: nil, statusRaw: nil, formatRaw: nil, popularityValue: nil,
+                     trendingValue: nil, createdAtValue: nil)
+    }
+}
+
+enum CustomListPreferences {
+    private static func key(listId: UUID, accountId: String?) -> String {
+        let user = accountId?.lowercased() ?? "anon"
+        return "kuro.customList.ranked.\(user).\(listId.uuidString.lowercased())"
+    }
+
+    static func isRanked(listId: UUID, accountId: String?) -> Bool {
+        let k = key(listId: listId, accountId: accountId)
+        guard UserDefaults.standard.object(forKey: k) != nil else { return true }
+        return UserDefaults.standard.bool(forKey: k)
+    }
+
+    static func setRanked(_ ranked: Bool, listId: UUID, accountId: String?) {
+        UserDefaults.standard.set(ranked, forKey: key(listId: listId, accountId: accountId))
     }
 }
 
@@ -184,6 +207,8 @@ final class CustomListsStore: AccountScopedState {
 
     /// Read at call time (flags hydrate after launch and carry per-account overrides).
     var isEnabled: Bool { flags.libraryOrganiseV1Enabled }
+
+    var currentAccountId: String? { accountSession.current?.userId }
 
     func isTracked(_ key: MediaKey) -> Bool { library?.isTracked(key) ?? false }
 
@@ -452,6 +477,94 @@ final class CustomListsStore: AccountScopedState {
         }
     }
 
+    // MARK: Bulk membership sync (sequential deltas under per-account lock)
+
+    /// Appends tracked titles that are not yet in `listId` via `apply_title_organisation_delta_v1`.
+    func addItems(_ keys: [MediaKey], to listId: UUID) async -> (added: Int, failed: Int) {
+        guard isEnabled, let client, let account = accountSession.current else { return (0, keys.count) }
+        var present = Set((slots[listId] ?? []).map(\.key))
+        var targets: [MediaKey] = []
+        for key in keys where present.insert(key).inserted {
+            targets.append(key)
+        }
+        guard !targets.isEmpty else { return (0, 0) }
+        var added = 0
+        var failed = 0
+        for key in targets {
+            guard accountSession.isCurrent(account), !Task.isCancelled else {
+                failed += targets.count - (added + failed)
+                break
+            }
+            let params = RPCOrganisationDeltaParams(
+                p_medium: key.kind.rawValue, p_media_id: key.id,
+                p_add_tags: [], p_remove_tags: [],
+                p_add_list_ids: [listId], p_remove_list_ids: [])
+            do {
+                let result: OrganisationDeltaResult = try await accountSession.withCredentialLease(for: account) {
+                    try await client.rpc("apply_title_organisation_delta_v1", params: params).execute().value
+                }
+                guard accountSession.isCurrent(account) else {
+                    failed += targets.count - (added + failed)
+                    break
+                }
+                apply(TitleOrganisation(tags: result.tags, items: result.items, changedLists: result.lists), for: key)
+                added += 1
+            } catch {
+                failed += 1
+            }
+        }
+        return (added, failed)
+    }
+
+    /// Synchronizes membership of `listId` to match `desired` across added and removed titles.
+    func syncListMembership(listId: UUID, desired: Set<MediaKey>) async -> (added: Int, removed: Int, failed: Int) {
+        guard isEnabled, let client, let account = accountSession.current else { return (0, 0, desired.count) }
+        let currentKeys = Set((slots[listId] ?? []).map(\.key))
+        let toAdd = Array(desired.subtracting(currentKeys))
+        let toRemove = Array(currentKeys.subtracting(desired))
+        var added = 0
+        var removed = 0
+        var failed = 0
+
+        for key in toAdd {
+            guard accountSession.isCurrent(account), !Task.isCancelled else { break }
+            let params = RPCOrganisationDeltaParams(
+                p_medium: key.kind.rawValue, p_media_id: key.id,
+                p_add_tags: [], p_remove_tags: [],
+                p_add_list_ids: [listId], p_remove_list_ids: [])
+            do {
+                let result: OrganisationDeltaResult = try await accountSession.withCredentialLease(for: account) {
+                    try await client.rpc("apply_title_organisation_delta_v1", params: params).execute().value
+                }
+                guard accountSession.isCurrent(account) else { break }
+                apply(TitleOrganisation(tags: result.tags, items: result.items, changedLists: result.lists), for: key)
+                added += 1
+            } catch {
+                failed += 1
+            }
+        }
+
+        for key in toRemove {
+            guard accountSession.isCurrent(account), !Task.isCancelled else { break }
+            let params = RPCOrganisationDeltaParams(
+                p_medium: key.kind.rawValue, p_media_id: key.id,
+                p_add_tags: [], p_remove_tags: [],
+                p_add_list_ids: [], p_remove_list_ids: [listId])
+            do {
+                let result: OrganisationDeltaResult = try await accountSession.withCredentialLease(for: account) {
+                    try await client.rpc("apply_title_organisation_delta_v1", params: params).execute().value
+                }
+                guard accountSession.isCurrent(account) else { break }
+                apply(TitleOrganisation(tags: result.tags, items: result.items, changedLists: result.lists), for: key)
+                removed += 1
+            } catch {
+                failed += 1
+            }
+        }
+
+        return (added, removed, failed)
+    }
+
     // MARK: Export and import
 
     /// W2's ordered list objects; nil unless loaded (so an export reports "could not load", not "no lists").
@@ -463,11 +576,14 @@ final class CustomListsStore: AccountScopedState {
         }
     }
 
-    /// Custom-list names the import carried and no Kuro list has yet, grouped case-insensitively (first
-    /// spelling wins), keys in library order.
+    /// Custom-list names the import carried, grouped case-insensitively (first spelling wins), keys in library order.
+    /// Existing matching lists receive only newly imported keys that are not already in the list.
     func importedListNames() -> [(name: String, keys: [MediaKey])] {
         guard let library else { return [] }
-        let existing = Set(names.values.map(LibraryTagRules.key))
+        var existingByKey: [String: UUID] = [:]
+        for (listId, name) in names {
+            existingByKey[LibraryTagRules.key(name)] = listId
+        }
         let entries = library.allEntries.sorted {
             $0.key.kind == $1.key.kind ? $0.key.id < $1.key.id : $0.key.kind.rawValue < $1.key.kind.rawValue
         }
@@ -477,12 +593,25 @@ final class CustomListsStore: AccountScopedState {
         for entry in entries {
             for raw in entry.sourceMetadata?.customLists ?? [] {
                 guard let clean = LibraryTagRules.normalised(raw) else { continue }
-                let id = clean.lowercased()
+                let id = LibraryTagRules.key(clean)
                 if spelling[id] == nil { spelling[id] = clean; order.append(id) }
                 if keys[id]?.contains(entry.key) != true { keys[id, default: []].append(entry.key) }
             }
         }
-        return order.filter { !existing.contains($0) }.compactMap { id in spelling[id].map { ($0, keys[id] ?? []) } }
+        var result: [(name: String, keys: [MediaKey])] = []
+        for id in order {
+            let sourceKeys = keys[id] ?? []
+            if let existingId = existingByKey[id], let existingName = names[existingId] {
+                let present = Set((slots[existingId] ?? []).map(\.key))
+                let missing = sourceKeys.filter { !present.contains($0) }
+                if !missing.isEmpty {
+                    result.append((existingName, missing))
+                }
+            } else if let name = spelling[id] {
+                result.append((name, sourceKeys))
+            }
+        }
+        return result
     }
 
     /// ONE seed request for every imported name, then a reload.
@@ -511,22 +640,44 @@ final class CustomListsStore: AccountScopedState {
 
     // MARK: Hydration (public catalogue read, no lease)
 
+    func cacheMedia(_ items: [Media]) {
+        for item in items {
+            let key = item.libraryKey
+            if let existing = media[key] {
+                if existing.year.isEmpty && !item.year.isEmpty { media[key] = item }
+            } else {
+                media[key] = item
+            }
+        }
+    }
+
     func hydrate(_ keys: [MediaKey]) async {
         guard let client, let account = accountSession.current else { return }
-        let missing = keys.filter { media[$0] == nil }
+        var seen: Set<MediaKey> = []
+        let missing = keys.filter { media[$0] == nil && seen.insert($0).inserted }
+        guard !missing.isEmpty else { return }
         for kind in [MediaKind.anime, .manga] {
-            let ids = Array(missing.filter { $0.kind == kind }.map(\.id).prefix(30))
-            if ids.isEmpty { continue }
-            do {
-                let rows: [CatalogRow] = try await client.from(kind == .anime ? "anime" : "manga")
-                    .select(kind == .anime
-                        ? "id,title_english,title_romaji,title_native,cover_image_large,episodes"
-                        : "id,title_english,title_romaji,title_native,cover_image_large,chapters")
-                    .in("id", values: ids).limit(30).execute().value
+            let allIds = missing.filter { $0.kind == kind }.map(\.id)
+            if allIds.isEmpty { continue }
+            var start = 0
+            var batches = 0
+            while start < allIds.count, batches < 4 {
                 guard accountSession.isCurrent(account), !Task.isCancelled else { return }
-                for row in rows { media[MediaKey(kind: kind, id: row.id)] = row.media(kind: kind) }
-            } catch {
-                return
+                let end = min(start + 30, allIds.count)
+                let batchIds = Array(allIds[start..<end])
+                do {
+                    let rows: [CatalogRow] = try await client.from(kind == .anime ? "anime" : "manga")
+                        .select(kind == .anime
+                            ? "id,title_english,title_romaji,title_native,cover_image_large,episodes,season_year,start_date_year"
+                            : "id,title_english,title_romaji,title_native,cover_image_large,chapters,start_date_year")
+                        .in("id", values: batchIds).limit(30).execute().value
+                    guard accountSession.isCurrent(account), !Task.isCancelled else { return }
+                    for row in rows { media[MediaKey(kind: kind, id: row.id)] = row.media(kind: kind) }
+                } catch {
+                    return
+                }
+                start = end
+                batches += 1
             }
         }
     }
