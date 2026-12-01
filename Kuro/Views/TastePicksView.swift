@@ -2870,10 +2870,10 @@ private struct TasteSwipeDeckStage: View {
             }
         }
 
-        // Launch the departing card after one frame commit so SwiftUI always interpolates from startOffset.
+        // Launch the departing card on the next main-actor turn so SwiftUI commits startOffset cleanly.
         let departingId = departing.id
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(16))
+            await Task.yield()
             let exitAnimation: Animation = reduceMotion
                 ? .easeOut(duration: 0.16)
                 : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.28)

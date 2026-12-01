@@ -505,5 +505,8 @@ struct JourneyPolicyTests {
         #expect(KuroPopGestureDelegate.shouldCommitRootEdgeDismiss(translationX: 68, velocityX: 100))
         #expect(KuroPopGestureDelegate.shouldCommitRootEdgeDismiss(translationX: 30, velocityX: 400))
         #expect(!KuroPopGestureDelegate.shouldCommitRootEdgeDismiss(translationX: 20, velocityX: 150))
+        #expect(KuroPopGestureDelegate.rootEdgeDismissDuration(remainingDistance: 350, velocityX: 2800) == 0.14)
+        #expect(KuroPopGestureDelegate.rootEdgeDismissDuration(remainingDistance: 320, velocityX: 100) == 0.26)
+        #expect(abs(KuroPopGestureDelegate.rootEdgeDismissDuration(remainingDistance: 200, velocityX: 1000) - 0.20) < 0.001)
     }
 }

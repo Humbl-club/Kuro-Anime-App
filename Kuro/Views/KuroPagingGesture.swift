@@ -32,6 +32,9 @@ nonisolated enum KuroRootPanPolicy {
     /// Side-gutter width where horizontal swipes always switch sections cleanly, even over
     /// swipeable cards or horizontal carousels.
     static let sideEdgeGutterWidth: CGFloat = 32
+    /// Inner edge band reserved for `UIScreenEdgePanGestureRecognizer` so `panRecognizer`
+    /// defers immediately without racing the screen-edge recognizers.
+    static let systemEdgeZoneWidth: CGFloat = 16
 
     static func shouldBeginHorizontalPan(translation: CGPoint, velocity: CGPoint) -> Bool {
         let vx = abs(velocity.x)
@@ -59,6 +62,29 @@ nonisolated enum KuroRootPanPolicy {
         return false
     }
 
+    static func shouldDeferToScreenEdge(
+        localX: CGFloat,
+        boundsWidth: CGFloat,
+        translationX: CGFloat,
+        velocityX: CGFloat,
+        edgeWidth: CGFloat = systemEdgeZoneWidth
+    ) -> Bool {
+        isSideEdgeSwipe(
+            localX: localX,
+            boundsWidth: boundsWidth,
+            translationX: translationX,
+            velocityX: velocityX,
+            edgeWidth: edgeWidth
+        )
+    }
+
+    static func normalizedReleaseVelocity(velocityX: CGFloat, remainingDistance: CGFloat) -> CGFloat {
+        guard abs(remainingDistance) >= 1 else { return 0 }
+        let raw = velocityX / remainingDistance
+        guard raw > 0 else { return 0 }
+        return min(6.0, raw)
+    }
+
     static func sideEdgeStep(isLeftEdge: Bool) -> Int {
         isLeftEdge ? -1 : 1
     }
@@ -84,9 +110,9 @@ struct KuroRootPagerPanOverlay: UIViewControllerRepresentable {
     var swipeThreshold: CGFloat = 40
     var onSuppressTaps: () -> Void
     var onSwipeEnded: (_ fastFlick: Bool) -> Void
-    var onCommitDirection: (_ step: Int) -> Void
+    var onCommitDirection: (_ step: Int, _ velocityX: CGFloat) -> Void
     var onDragChanged: (_ translationX: CGFloat) -> Void = { _ in }
-    var onDragCancelled: () -> Void = {}
+    var onDragCancelled: (_ velocityX: CGFloat) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -163,6 +189,8 @@ struct KuroRootPagerPanOverlay: UIViewControllerRepresentable {
         private var didSuppressThisGesture = false
         private var isTrackingHorizontalDrag = false
         private var activeGestureIsSideEdge = false
+        private weak var activeRecognizer: UIGestureRecognizer?
+        private var dragStartOffsetX: CGFloat = 0
 
         init(parent: KuroRootPagerPanOverlay) {
             self.parent = parent
@@ -234,6 +262,8 @@ struct KuroRootPagerPanOverlay: UIViewControllerRepresentable {
             leftEdgeRecognizer = nil
             rightEdgeRecognizer = nil
             attachedView = nil
+            activeRecognizer = nil
+            dragStartOffsetX = 0
         }
 
         private func hasHorizontalScrollAncestor(startingAt hitView: UIView?, boundBy rootView: UIView) -> Bool {
@@ -251,6 +281,7 @@ struct KuroRootPagerPanOverlay: UIViewControllerRepresentable {
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard parent.isEnabled,
+                  activeRecognizer == nil || activeRecognizer === gestureRecognizer,
                   let pan = gestureRecognizer as? UIPanGestureRecognizer,
                   let hostView = attachedView,
                   hostController?.presentedViewController == nil else {
@@ -273,6 +304,16 @@ struct KuroRootPagerPanOverlay: UIViewControllerRepresentable {
             }
 
             let localPoint = pan.location(in: hostView)
+            if gestureRecognizer === panRecognizer,
+               KuroRootPanPolicy.shouldDeferToScreenEdge(
+                   localX: localPoint.x,
+                   boundsWidth: hostView.bounds.width,
+                   translationX: translation.x,
+                   velocityX: velocity.x
+               ) {
+                return false
+            }
+
             let sideEdge = isEdgeRecognizer(gestureRecognizer) || KuroRootPanPolicy.isSideEdgeSwipe(
                 localX: localPoint.x,
                 boundsWidth: hostView.bounds.width,
@@ -317,7 +358,8 @@ struct KuroRootPagerPanOverlay: UIViewControllerRepresentable {
         }
 
         @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
-            guard let hostView = attachedView else { return }
+            guard let hostView = attachedView,
+                  activeRecognizer == nil || activeRecognizer === pan else { return }
             let translation = pan.translation(in: hostView)
             let velocity = pan.velocity(in: hostView)
             let isEdge = isEdgeRecognizer(pan) || activeGestureIsSideEdge
@@ -332,8 +374,10 @@ struct KuroRootPagerPanOverlay: UIViewControllerRepresentable {
                     guard dx > minDx, dx > dy * ratio else { return }
                     guard isEdge || !KuroGestureCoordinator.shared.isHorizontalRailDragging else { return }
                     isTrackingHorizontalDrag = true
+                    activeRecognizer = pan
+                    dragStartOffsetX = translation.x
                 }
-                parent.onDragChanged(translation.x)
+                parent.onDragChanged(translation.x - dragStartOffsetX)
                 let predictedDx = abs(KuroRootPanPolicy.effectiveHorizontalTranslation(dx: translation.x, vx: velocity.x))
                 if !didSuppressThisGesture && (predictedDx > (isEdge ? 6 : 18) || abs(velocity.x) > 180 || dx > (isEdge ? 8 : 20)) {
                     didSuppressThisGesture = true
@@ -349,9 +393,11 @@ struct KuroRootPagerPanOverlay: UIViewControllerRepresentable {
                     didSuppressThisGesture = false
                     isTrackingHorizontalDrag = false
                     activeGestureIsSideEdge = false
+                    activeRecognizer = nil
+                    dragStartOffsetX = 0
                 }
                 guard pan.state == .ended else {
-                    if wasTracking { parent.onDragCancelled() }
+                    if wasTracking { parent.onDragCancelled(velocity.x) }
                     if didSuppressThisGesture { parent.onSwipeEnded(false) }
                     return
                 }
@@ -368,10 +414,10 @@ struct KuroRootPagerPanOverlay: UIViewControllerRepresentable {
                         if pan === rightEdgeRecognizer { return KuroRootPanPolicy.sideEdgeStep(isLeftEdge: false) }
                         return effectiveDx < 0 ? 1 : -1
                     }()
-                    parent.onCommitDirection(step)
+                    parent.onCommitDirection(step, velocity.x)
                     parent.onSwipeEnded(fastFlick)
                 } else {
-                    if wasTracking { parent.onDragCancelled() }
+                    if wasTracking { parent.onDragCancelled(velocity.x) }
                     if didSuppressThisGesture { parent.onSwipeEnded(false) }
                 }
             default:
@@ -382,7 +428,13 @@ struct KuroRootPagerPanOverlay: UIViewControllerRepresentable {
 }
 #else
 nonisolated enum KuroRootPanPolicy {
+    static let sideEdgeGutterWidth: CGFloat = 32
+    static let systemEdgeZoneWidth: CGFloat = 16
     static func shouldBeginHorizontalPan(translation: CGPoint, velocity: CGPoint) -> Bool { false }
+    static func isSideEdgeSwipe(localX: CGFloat, boundsWidth: CGFloat, translationX: CGFloat, velocityX: CGFloat, edgeWidth: CGFloat = sideEdgeGutterWidth) -> Bool { false }
+    static func shouldDeferToScreenEdge(localX: CGFloat, boundsWidth: CGFloat, translationX: CGFloat, velocityX: CGFloat, edgeWidth: CGFloat = systemEdgeZoneWidth) -> Bool { false }
+    static func normalizedReleaseVelocity(velocityX: CGFloat, remainingDistance: CGFloat) -> CGFloat { 0 }
+    static func sideEdgeStep(isLeftEdge: Bool) -> Int { isLeftEdge ? -1 : 1 }
     static func effectiveHorizontalTranslation(dx: CGFloat, vx: CGFloat) -> CGFloat { dx }
 }
 
@@ -391,9 +443,9 @@ struct KuroRootPagerPanOverlay: View {
     var swipeThreshold: CGFloat = 40
     var onSuppressTaps: () -> Void
     var onSwipeEnded: (_ fastFlick: Bool) -> Void
-    var onCommitDirection: (_ step: Int) -> Void
+    var onCommitDirection: (_ step: Int, _ velocityX: CGFloat) -> Void
     var onDragChanged: (_ translationX: CGFloat) -> Void = { _ in }
-    var onDragCancelled: () -> Void = {}
+    var onDragCancelled: (_ velocityX: CGFloat) -> Void = { _ in }
     var body: some View { Color.clear }
 }
 #endif
