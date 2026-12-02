@@ -80,6 +80,168 @@ struct FolioStatusStrip: View {
     }
 }
 
+/// Clean single-row Collection masthead: medium switch on the left, search + view cycler + `•••` options
+/// menu on the right. Collapses cleanly at accessibility sizes without shrinking hit targets below 44 pt.
+struct FolioMastheadRow: View {
+    @Binding var medium: MediaKind
+    @Binding var density: FolioDensity
+    @Binding var sort: FolioSort
+    let tags: [String]
+    let selectedTag: String?
+    let isSearching: Bool
+    let isSelecting: Bool
+    let canSelect: Bool
+    var gutter: CGFloat = KuroDesignSpacing.padding
+    var groupSeasons: Binding<Bool>? = nil
+    let onToggleSearch: () -> Void
+    let onToggleSelect: () -> Void
+    let onSelectTag: (String?) -> Void
+    var onImport: (() -> Void)? = nil
+
+    var body: some View {
+        let german = KuroLocale.isGerman
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: KuroDesignSpacing.sm) {
+                KuroMediumSwitch(selection: $medium, size: .compact)
+                Spacer(minLength: KuroDesignSpacing.xs)
+                trailingTools(german: german)
+            }
+            VStack(alignment: .leading, spacing: KuroDesignSpacing.xs) {
+                KuroMediumSwitch(selection: $medium, size: .compact)
+                HStack {
+                    trailingTools(german: german)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.horizontal, gutter)
+        .padding(.top, KuroDesignSpacing.sm)
+    }
+
+    private func trailingTools(german: Bool) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                KuroAccessibility.impactHaptic(.light)
+                onToggleSearch()
+            } label: {
+                Image(systemName: isSearching ? "xmark" : "magnifyingglass")
+                    .font(.kuroCustom(14, weight: .semibold, relativeTo: .body, maxSize: 22))
+                    .foregroundStyle(isSearching ? Color.kuroWhite : Color.kuroInk)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(isSearching ? Color.kuroControlInk : Color.kuroControlFill))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(KuroPressStyle())
+            .accessibilityLabel(isSearching
+                                ? (german ? "Suche schließen" : "Close search")
+                                : (german ? "In der Liste suchen" : "Search this list"))
+
+            Button {
+                KuroAccessibility.impactHaptic(.light)
+                withAnimation(KuroMotion.resolve(KuroMotion.contextChange)) {
+                    density = density.next
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: density.systemImage)
+                        .font(.kuroCustom(12, weight: .semibold, relativeTo: .caption1, maxSize: 18))
+                        .accessibilityHidden(true)
+                    Text(density.title(german: german))
+                        .font(.kuroCustom(12, weight: .semibold, relativeTo: .caption1, maxSize: 20))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(Color.kuroInk)
+                .padding(.horizontal, 11)
+                .frame(height: 34)
+                .background(Capsule(style: .continuous).fill(Color.kuroControlFill))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(KuroPressStyle())
+            .accessibilityLabel(german ? "Ansicht: \(density.title(german: true))" : "View: \(density.title(german: false))")
+            .accessibilityHint(german ? "Wechselt zwischen Regal, Szenen und Liste" : "Cycles between Shelf, Scenes and Index")
+
+            optionsMenu(german: german)
+        }
+    }
+
+    private func optionsMenu(german: Bool) -> some View {
+        Menu {
+            Picker(selection: $sort) {
+                ForEach(FolioSort.allCases) { option in
+                    Text(option.title(german: german)).tag(option)
+                }
+            } label: {
+                Label(german ? "Sortieren" : "Sort by", systemImage: "arrow.up.arrow.down")
+            }
+
+            if let groupSeasons {
+                Button {
+                    KuroAccessibility.impactHaptic(.light)
+                    withAnimation(KuroMotion.resolve(KuroMotion.contextChange)) {
+                        groupSeasons.wrappedValue.toggle()
+                    }
+                } label: {
+                    Label(FolioGroupCopy.switchTitle(german: german),
+                          systemImage: groupSeasons.wrappedValue ? "checkmark.circle.fill" : "square.stack")
+                }
+            }
+
+            if canSelect || isSelecting {
+                Button {
+                    KuroAccessibility.impactHaptic(.light)
+                    onToggleSelect()
+                } label: {
+                    Label(isSelecting
+                          ? (german ? "Auswahl beenden" : "Done selecting")
+                          : (german ? "Titel auswählen…" : "Select titles…"),
+                          systemImage: isSelecting ? "checkmark.circle" : "checkmark.circle.badge.plus")
+                }
+            }
+
+            if !tags.isEmpty {
+                Menu {
+                    if selectedTag != nil {
+                        Button(OrganiseCopy.string(.allLists, german: german)) { onSelectTag(nil) }
+                        Divider()
+                    }
+                    ForEach(tags, id: \.self) { tag in
+                        let isSelected = selectedTag.map { LibraryTagRules.key($0) == LibraryTagRules.key(tag) } ?? false
+                        Button {
+                            onSelectTag(isSelected ? nil : tag)
+                        } label: {
+                            Label(tag, systemImage: isSelected ? "checkmark" : "tag")
+                        }
+                    }
+                } label: {
+                    Label(selectedTag.map { "#\($0)" } ?? OrganiseCopy.string(.tags, german: german), systemImage: "tag")
+                }
+            }
+
+            if let onImport, !isSelecting {
+                Divider()
+                Button {
+                    KuroAccessibility.impactHaptic(.light)
+                    onImport()
+                } label: {
+                    Label(german ? "Liste importieren…" : "Import list…", systemImage: "square.and.arrow.down")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.kuroCustom(14, weight: .semibold, relativeTo: .body, maxSize: 22))
+                .foregroundStyle(Color.kuroInk)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(Color.kuroControlFill))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(KuroPressStyle())
+        .accessibilityLabel(german ? "Weitere Optionen" : "More options")
+    }
+}
+
 /// Density words, the sort menu, search and select in one quiet row (two rows when it does not fit).
 struct FolioControlsRow: View {
     @Binding var density: FolioDensity
@@ -92,6 +254,7 @@ struct FolioControlsRow: View {
     var gutter: CGFloat = KuroDesignSpacing.padding
     /// W6: the "Group seasons" word switch; nil hides it (flag off, or no reviewed group in this medium).
     var groupSeasons: Binding<Bool>? = nil
+    var onImport: (() -> Void)? = nil
 
     var body: some View {
         let german = KuroLocale.isGerman
@@ -101,6 +264,7 @@ struct FolioControlsRow: View {
                 groupSwitch(german: german)
                 Spacer(minLength: KuroDesignSpacing.sm)
                 sortMenu(german: german)
+                importButton(german: german)
                 searchButton(german: german)
                 selectButton(german: german)
             }
@@ -113,6 +277,7 @@ struct FolioControlsRow: View {
                 HStack(spacing: KuroDesignSpacing.md) {
                     sortMenu(german: german)
                     Spacer(minLength: 0)
+                    importButton(german: german)
                     searchButton(german: german)
                     selectButton(german: german)
                 }
@@ -203,6 +368,24 @@ struct FolioControlsRow: View {
             .contentShape(Rectangle())
         }
         .accessibilityLabel(german ? "Sortieren: \(sort.title(german: true))" : "Sort: \(sort.title(german: false))")
+    }
+
+    @ViewBuilder
+    private func importButton(german: Bool) -> some View {
+        if let onImport, !isSelecting {
+            Button {
+                KuroAccessibility.impactHaptic(.light)
+                onImport()
+            } label: {
+                Image(systemName: "square.and.arrow.down")
+                    .font(.kuroCustom(15, weight: .regular, relativeTo: .body, maxSize: 24))
+                    .foregroundStyle(Color.kuroInk)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(KuroPressStyle())
+            .accessibilityLabel(german ? "Liste importieren" : "Import list")
+        }
     }
 
     private func searchButton(german: Bool) -> some View {
@@ -329,47 +512,29 @@ struct FolioVerdictWords: View {
     }
 }
 
-/// The batch bar: count, a status menu that includes Dropped, and Remove (red: destructive).
+/// The batch bar: count, Add to list…, a status menu that includes Dropped, and Remove (red: destructive).
 struct FolioBatchBar: View {
     let count: Int
     let medium: MediaKind
     let onChangeStatus: (FolioStatus) -> Void
     let onRemove: () -> Void
+    var onAddToList: (() -> Void)? = nil
 
     var body: some View {
         let german = KuroLocale.isGerman
-        HStack(spacing: KuroDesignSpacing.md) {
-            Text(FolioCopy.selectedCount(count, german: german))
-                .font(.kuroMeta(weight: .medium))
-                .foregroundStyle(Color.kuroInk)
-                .monospacedDigit()
-            Spacer(minLength: 0)
-            Menu {
-                ForEach(FolioStatus.allCases) { status in
-                    Button(status.title(medium: medium, german: german)) { onChangeStatus(status) }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: KuroDesignSpacing.sm) {
+                countText(german: german)
+                Spacer(minLength: 4)
+                actionButtons(german: german)
+            }
+            VStack(alignment: .leading, spacing: KuroDesignSpacing.xs) {
+                countText(german: german)
+                HStack(spacing: KuroDesignSpacing.xs) {
+                    actionButtons(german: german)
+                    Spacer(minLength: 0)
                 }
-            } label: {
-                Text(german ? "Status ändern" : "Change status")
-                    .font(.kuroMeta(weight: .semibold))
-                    .foregroundStyle(Color.kuroInk)
-                    .padding(.horizontal, KuroDesignSpacing.md)
-                    .frame(minHeight: 44)
-                    .overlay(Capsule().strokeBorder(Color.kuroKeyRim, lineWidth: 1))
-                    .contentShape(Capsule())
             }
-            Button {
-                KuroAccessibility.impactHaptic(.medium)
-                onRemove()
-            } label: {
-                Text(german ? "Entfernen" : "Remove")
-                    .font(.kuroMeta(weight: .semibold))
-                    .foregroundStyle(Color.kuroDestructiveInk)
-                    .padding(.horizontal, KuroDesignSpacing.md)
-                    .frame(minHeight: 44)
-                    .overlay(Capsule().strokeBorder(Color.kuroDestructiveInk.opacity(0.4), lineWidth: 1))
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(KuroPressStyle())
         }
         .padding(.horizontal, KuroDesignSpacing.padding)
         .padding(.vertical, KuroDesignSpacing.sm)
@@ -378,6 +543,63 @@ struct FolioBatchBar: View {
                 .overlay(alignment: .top) { Rectangle().fill(Color.kuroHairline).frame(height: 0.5) }
                 .ignoresSafeArea(edges: .bottom)
         )
+    }
+
+    private func countText(german: Bool) -> some View {
+        Text(FolioCopy.selectedCount(count, german: german))
+            .font(.kuroMeta(weight: .semibold))
+            .foregroundStyle(Color.kuroInk)
+            .monospacedDigit()
+            .lineLimit(1)
+    }
+
+    @ViewBuilder
+    private func actionButtons(german: Bool) -> some View {
+        if let onAddToList {
+            Button {
+                KuroAccessibility.impactHaptic(.light)
+                onAddToList()
+            } label: {
+                Text(OrganiseCopy.string(.addToList, german: german))
+                    .font(.kuroMeta(weight: .semibold))
+                    .foregroundStyle(Color.kuroWhite)
+                    .lineLimit(1)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .background(Capsule(style: .continuous).fill(Color.kuroControlInk))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(KuroPressStyle())
+            .accessibilityIdentifier("folio.batch.addToList")
+        }
+        Menu {
+            ForEach(FolioStatus.allCases) { status in
+                Button(status.title(medium: medium, german: german)) { onChangeStatus(status) }
+            }
+        } label: {
+            Text(german ? "Status" : "Status")
+                .font(.kuroMeta(weight: .semibold))
+                .foregroundStyle(Color.kuroInk)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .overlay(Capsule(style: .continuous).strokeBorder(Color.kuroKeyRim, lineWidth: 1))
+                .contentShape(Capsule())
+        }
+        Button {
+            KuroAccessibility.impactHaptic(.medium)
+            onRemove()
+        } label: {
+            Text(german ? "Entfernen" : "Remove")
+                .font(.kuroMeta(weight: .semibold))
+                .foregroundStyle(Color.kuroDestructiveInk)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .overlay(Capsule(style: .continuous).strokeBorder(Color.kuroDestructiveInk.opacity(0.4), lineWidth: 1))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(KuroPressStyle())
     }
 }
 

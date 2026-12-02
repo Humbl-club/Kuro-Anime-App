@@ -121,6 +121,7 @@ struct ClubDetailView: View {
                 journalContent(bundle)
             } else {
                 ClubDetailInitialState(
+                    clubId: clubId,
                     phase: loadPhase,
                     loadingBundle: loadingBundle,
                     isConnected: networkMonitor.isConnected,
@@ -222,6 +223,9 @@ struct ClubDetailView: View {
                     onDismiss: {
                         actionScope.launch(origin: origin, session: clubs.accountSession) { ticket in await loadBundle(force: true, origin: ticket) }
                     },
+                    onUpdated: {
+                        actionScope.launch(origin: origin, session: clubs.accountSession) { ticket in await loadBundle(force: true, origin: ticket) }
+                    },
                     onLeaving: { leaving in
                         guard actionScope.isCurrent(origin, session: clubs.accountSession) else { return }
                         lifecycle.leavingChanged(leaving)
@@ -252,7 +256,13 @@ struct ClubDetailView: View {
         .kuroNavigationLayer("club.createPoll", isPresented: $showCreatePoll)
         .sheet(isPresented: $showInvite) {
             if let bundle, let code = bundle.club.invite_code {
-                ClubInviteSheet(clubName: bundle.club.name, code: code, clubId: bundle.club.id)
+                ClubInviteSheet(
+                    clubName: bundle.club.name,
+                    code: code,
+                    clubId: bundle.club.id,
+                    description: bundle.club.description,
+                    crest: bundle.club.crest
+                )
                     .kuroLeavesJourney()
             }
         }
@@ -702,6 +712,7 @@ struct ClubDetailView: View {
 /// (no Retry, nothing of the club on screen). Back (when pushed) and ✕ are always reachable (the chrome
 /// over this state).
 private struct ClubDetailInitialState: View {
+    let clubId: String
     let phase: ClubDetailView.ClubDetailLoadPhase
     let loadingBundle: ClubBundleLoading?
     let isConnected: Bool
@@ -727,7 +738,10 @@ private struct ClubDetailInitialState: View {
                         EmptyView()
                     } else {
                         HStack(spacing: 10) {
-                            ClubSeal(ring: ClubSeal.regularRing)
+                            ClubSeal(
+                                ring: ClubSeal.regularRing,
+                                crest: ClubCrestStore.resolvedCrest(server: loadingBundle?.club.crest, clubId: clubId)
+                            )
                                 .accessibilityHidden(true)
                             if loadingBundle == nil {
                                 Capsule().fill(skeletonBlock).frame(width: 120, height: 7)

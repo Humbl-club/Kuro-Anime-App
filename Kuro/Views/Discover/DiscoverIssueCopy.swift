@@ -235,7 +235,7 @@ nonisolated enum DiscoverIssueCopy {
             formatter.dateFormat = "EEE d MMM"
             let day = formatter.string(from: nextAt)
             return SeasonEpisodeDisplay(
-                badge: "CH. \(nextNum)",
+                badge: german ? "KAP. \(nextNum)" : "CH. \(nextNum)",
                 line: german ? "Kap. \(nextNum) · \(day)" : "Ch. \(nextNum) · \(day)"
             )
         }

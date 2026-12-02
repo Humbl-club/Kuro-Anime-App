@@ -266,9 +266,29 @@ final class SessionController {
     /// Profile bootstrap dispatches with the credentials of the account that requested it.
     private func ensureProfileRow(for context: AccountContext) async {
         let auth = self.auth
-        try? await accountSession.withCredentialLease(for: context) {
+        let loadedName: String? = try? await accountSession.withCredentialLease(for: context) {
             await auth.ensureProfileRow()
+            return await auth.fetchDisplayName()
         }
+        if accountSession.isCurrent(context) {
+            identity.currentDisplayName = loadedName
+        }
+    }
+
+    /// Updates the signed-in user's display name inside the active account's credential lease.
+    func updateDisplayName(_ raw: String) async throws -> String? {
+        guard let context = accountSession.current, identity.isAuthenticated else {
+            throw AuthFailure.missingConfiguration(identity.configError ?? "Not signed in.")
+        }
+        let auth = self.auth
+        let saved: String? = try await accountSession.withCredentialLease(for: context) {
+            try await auth.updateDisplayName(raw)
+        }
+        guard accountSession.isCurrent(context) else {
+            throw CancellationError()
+        }
+        identity.currentDisplayName = saved
+        return saved
     }
 
     // MARK: - Authentication
@@ -293,6 +313,7 @@ final class SessionController {
             identity.authErrorMessage = identity.configError
             identity.currentUserId = nil
             identity.currentUserEmail = nil
+            identity.currentDisplayName = nil
             interactionTelemetry.setUserId(nil)
             return
         }
@@ -846,6 +867,7 @@ final class SessionController {
         identity.isAuthenticated = true
         identity.currentUserEmail = email
         identity.currentUserId = userId
+        identity.currentDisplayName = nil
         interactionTelemetry.setUserId(userId)
         flags.setUserId(userId)
         libraryActions.startLibraryRefresh(for: context)
@@ -899,6 +921,7 @@ final class SessionController {
         recoveryLinkInFlight = false
         identity.currentUserEmail = nil
         identity.currentUserId = nil
+        identity.currentDisplayName = nil
         identity.authErrorMessage = nil
         interactionTelemetry.setUserId(nil)
         flags.setUserId(nil)

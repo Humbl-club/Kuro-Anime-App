@@ -53,6 +53,7 @@ struct TastePicksView: View {
     @State private var plans = TastePlanController()
     @State private var browseMode: TasteBrowseMode = .deck
     @State private var inlineDeck = TasteInlineDeckController()
+    @State private var showLeanings = false
     @State private var feedScrollPosition = ScrollPosition(edge: .top)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -79,7 +80,27 @@ struct TastePicksView: View {
                         newAccount: startedAsNewAccount ?? false,
                         switchArt: switchArt,
                         width: width,
-                        headerAccessory: showsDeckStage ? AnyView(TasteModeSwitch(mode: $browseMode, german: german)) : nil,
+                        headerAccessory: showsDeckStage ? AnyView(
+                            HStack(spacing: 6) {
+                                Button {
+                                    KuroAccessibility.selectionHaptic()
+                                    showLeanings = true
+                                } label: {
+                                    Image(systemName: "sparkles")
+                                        .font(.kuroCustom(11, weight: .medium, relativeTo: .caption2, maxSize: 18))
+                                        .foregroundStyle(Color.kuroInk)
+                                        .frame(width: 30, height: 30)
+                                        .background(Color.kuroPaper, in: Circle())
+                                        .overlay(Circle().strokeBorder(Color.kuroLine, lineWidth: 1))
+                                        .frame(minWidth: 36, minHeight: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(KuroPressStyle(pressedScale: 0.94))
+                                .accessibilityLabel(TasteDeckCopy.leaningsButton(german: german))
+
+                                TasteModeSwitch(mode: $browseMode, german: german)
+                            }
+                        ) : nil,
                         topStage: nil,
                         retry: { Task { await load() } },
                         onFeedback: { card, feedback in recordFeedback(feedback, card: card) }
@@ -129,6 +150,14 @@ struct TastePicksView: View {
                 Task { await inlineDeck.refresh(for: medium, taste: taste, force: true) }
             }
         }
+        .sheet(isPresented: $showLeanings) {
+            if let taste {
+                TasteLeaningsSheet(latestSignalAt: inlineDeck.lastSignalAt)
+                    .environment(taste)
+                    .kuroLeavesJourney()
+            }
+        }
+        .kuroNavigationLayer("taste.leanings", isPresented: $showLeanings)
     }
 
     @ViewBuilder
@@ -167,6 +196,9 @@ struct TastePicksView: View {
                 onOpen: { card in
                     let kind: MediaKind = card.mediaType.uppercased() == "MANGA" ? .manga : .anime
                     routes.openMedia(MediaRoute(kind: kind, id: card.mediaId))
+                },
+                onOpenLeanings: {
+                    showLeanings = true
                 }
             )
             .padding(.horizontal, metrics.paperGutter)
@@ -2393,6 +2425,29 @@ enum TasteBrowseMode: String, CaseIterable {
     case feed
 }
 
+nonisolated enum TasteDeckCopy {
+    static func skipLabel(german: Bool) -> String {
+        german ? "Überspringen" : "Skip"
+    }
+
+    static func skipBadge(german: Bool) -> String {
+        german ? "ÜBERSPRINGEN" : "SKIP"
+    }
+
+    static func leaningsButton(german: Bool) -> String {
+        german ? "Geschmack" : "Leanings"
+    }
+
+    static func swipeHint(medium: MediaKind, german: Bool) -> String {
+        switch (medium, german) {
+        case (.anime, false): return "← Skip · ↑ Watching · → Plan"
+        case (.manga, false): return "← Skip · ↑ Reading · → Plan"
+        case (.anime, true): return "← Überspringen · ↑ Schaue · → Planen"
+        case (.manga, true): return "← Überspringen · ↑ Lese · → Planen"
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class TasteInlineDeckController {
@@ -2409,6 +2464,7 @@ final class TasteInlineDeckController {
     var isExhausted = false
     var lastUndo: UndoRecord? = nil
     var judgedCount: Int = 0
+    var lastSignalAt: Date? = nil
 
     @ObservationIgnored private var accountId: String?
     @ObservationIgnored private var emptyRetryCountByMedium: [MediaKind: Int] = [:]
@@ -2424,6 +2480,7 @@ final class TasteInlineDeckController {
         isExhausted = false
         lastUndo = nil
         judgedCount = 0
+        lastSignalAt = nil
         emptyRetryCountByMedium = [:]
     }
 
@@ -2474,6 +2531,7 @@ final class TasteInlineDeckController {
     func skip(_ card: TasteDeckCard, taste: TasteStore) {
         seenKeys.insert(card.stableKey)
         judgedCount += 1
+        lastSignalAt = Date()
         lastUndo = UndoRecord(card: card, previousEntry: nil, createdEntry: false)
         taste.submitSignal(mediaType: card.mediaType, mediaId: card.mediaId, action: .skip)
         Task { [weak self] in
@@ -2498,6 +2556,7 @@ final class TasteInlineDeckController {
         let previous = library.entry(for: key)
         seenKeys.insert(card.stableKey)
         judgedCount += 1
+        lastSignalAt = Date()
         lastUndo = UndoRecord(card: card, previousEntry: previous, createdEntry: previous == nil)
         let signalAction: TasteDeckAction = status == .planning ? .love : .known
         taste.submitSignal(mediaType: card.mediaType, mediaId: card.mediaId, action: signalAction)
@@ -2538,6 +2597,7 @@ final class TasteInlineDeckController {
         lastUndo = nil
         seenKeys.remove(record.card.stableKey)
         judgedCount = max(0, judgedCount - 1)
+        lastSignalAt = Date()
         if !pool.contains(where: { $0.stableKey == record.card.stableKey }) {
             pool.insert(record.card, at: 0)
         } else if let idx = pool.firstIndex(where: { $0.stableKey == record.card.stableKey }) {
@@ -2681,7 +2741,7 @@ private struct TasteDeckTopCardDragModifier: ViewModifier {
         let offset = dragState.offset
         if offset.width < -20 && abs(offset.width) >= abs(offset.height) * 0.8 {
             let progress = min(1.0, Double((-offset.width - 20) / 65.0))
-            return ("SKIP", progress)
+            return (TasteDeckCopy.skipBadge(german: german), progress)
         }
         if offset.width > 20 && abs(offset.width) >= abs(offset.height) * 0.8 {
             let progress = min(1.0, Double((offset.width - 20) / 65.0))
@@ -2992,6 +3052,7 @@ private struct TasteSwipeDeckStage: View {
     let onUndo: () -> Void
     let onRefresh: () -> Void
     let onOpen: (TasteDeckCard) -> Void
+    let onOpenLeanings: () -> Void
 
     @Environment(LibraryStore.self) private var library
     @Environment(LibraryActions.self) private var libraryActions
@@ -3025,6 +3086,23 @@ private struct TasteSwipeDeckStage: View {
                         .foregroundStyle(Color.kuroInkSecondary)
                 }
                 Spacer(minLength: 8)
+                Button {
+                    KuroAccessibility.selectionHaptic()
+                    onOpenLeanings()
+                } label: {
+                    Label(TasteDeckCopy.leaningsButton(german: german), systemImage: "sparkles")
+                        .font(.kuroCustom(11, weight: .medium, relativeTo: .caption1, maxSize: 18))
+                        .foregroundStyle(Color.kuroInk)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 34)
+                        .background(Color.kuroPaper, in: Capsule(style: .continuous))
+                        .overlay(Capsule(style: .continuous).strokeBorder(Color.kuroLine, lineWidth: 0.75))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(KuroPressStyle(pressedScale: 0.95))
+                .accessibilityIdentifier("taste.leanings")
+
                 if controller.lastUndo != nil && !topToastShowsUndo {
                     Button {
                         KuroAccessibility.selectionHaptic()
@@ -3079,6 +3157,16 @@ private struct TasteSwipeDeckStage: View {
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if controller.judgedCount == 0 {
+                            Text(TasteDeckCopy.swipeHint(medium: medium, german: german))
+                                .font(.kuroCustom(10.5, weight: .medium, relativeTo: .caption2, maxSize: 16))
+                                .foregroundStyle(Color.kuroMuted)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .transition(.opacity)
+                                .accessibilityIdentifier("taste.swipeHint")
+                        }
                         actionRow(for: top)
                     } else if controller.isLoading {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -3241,6 +3329,7 @@ private struct TasteSwipeDeckStage: View {
             ForEach(Array(visible.enumerated().reversed()), id: \.element.id) { index, card in
                 let isTop = index == 0
                 let isUndoingTop = isTop && undoFlyInCardId == card.id
+
                 if isTop {
                     deckCardView(card, isTop: true, height: usableHeight)
                         .modifier(TasteDeckTopCardDragModifier(
@@ -3308,7 +3397,7 @@ private struct TasteSwipeDeckStage: View {
     ) {
         if dx < -85 || predictedDx < -180 {
             KuroAccessibility.selectionHaptic()
-            commitCard(card, direction: .left, badge: "SKIP", fromDrag: true) {
+            commitCard(card, direction: .left, badge: TasteDeckCopy.skipBadge(german: german), fromDrag: true) {
                 onSkip(card)
             }
         } else if dx > 85 || predictedDx > 180 {
@@ -3495,12 +3584,12 @@ private struct TasteSwipeDeckStage: View {
     private func actionRow(for card: TasteDeckCard) -> some View {
         HStack(spacing: 8) {
             deckButton(
-                title: german ? "Skip" : "Skip",
+                title: TasteDeckCopy.skipLabel(german: german),
                 icon: "xmark",
                 prominent: false
             ) {
                 KuroAccessibility.selectionHaptic()
-                commitCard(card, direction: .left, badge: "SKIP", fromDrag: false) {
+                commitCard(card, direction: .left, badge: TasteDeckCopy.skipBadge(german: german), fromDrag: false) {
                     onSkip(card)
                 }
             }

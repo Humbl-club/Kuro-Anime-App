@@ -748,7 +748,8 @@ struct CreateClubSheet: View {
                 let resp = try await clubs.createClub(
                     name: trimmed,
                     description: desc.isEmpty ? nil : desc,
-                    sharingLevel: sharing
+                    sharingLevel: sharing,
+                    crest: chosenCrest.rawValue
                 )
                 guard actionScope.isCurrent(ticket, session: clubs.accountSession) else { return }
                 ClubCrestStore.setCrest(chosenCrest, for: resp.club_id)

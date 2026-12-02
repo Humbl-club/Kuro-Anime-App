@@ -421,12 +421,18 @@ struct ConciergeAniListPreviewResponse: Decodable, Sendable {
     let publicListOnly: Bool?
     let retry_after_s: Int?
     let error: String?
+    var code: String? = nil
+    var retryAfter: Int? = nil
 }
 
 struct ConciergeAniListLibraryItem: Decodable, Sendable {
     let medium: String
     let externalId: String
     let title: String?
+    let titleRomaji: String?
+    let titleNative: String?
+    let releaseYear: Int?
+    let mediaFormat: String?
     let status: String
     let progress: Int?
     let volumesProgress: Int?
@@ -444,6 +450,10 @@ struct ConciergeAniListLibraryItem: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case medium, status, notes, title
+        case titleRomaji = "title_romaji"
+        case titleNative = "title_native"
+        case releaseYear = "release_year"
+        case mediaFormat = "media_format"
         case externalId = "external_id"
         case progress
         case volumesProgress = "volumes_progress"
@@ -483,7 +493,11 @@ struct ConciergeAniListLibraryItem: Decodable, Sendable {
             hiddenFromStatusLists: hiddenFromStatusLists ?? false,
             sourceListOptions: LibraryImportDraft.options(sourceListOptions, unavailable: unavailable),
             normalizedRating: normalizedRating,
-            sourceTitle: title
+            sourceTitle: title,
+            titleRomaji: titleRomaji,
+            titleNative: titleNative,
+            releaseYear: releaseYear,
+            mediaFormat: mediaFormat
         )
     }
 }
@@ -503,12 +517,25 @@ struct ConciergeAniListImportResponse: Decodable, Sendable {
     var nextCursor: String? = nil
     var sourceExhausted: Bool? = nil
     let libraryItems: [ConciergeAniListLibraryItem]?
+    var code: String? = nil
+    var retryAfter: Int? = nil
+    var fetchedPages: Int? = nil
 
     enum CodingKeys: String, CodingKey {
         case success, source, username, itemCount, truncated, text, publicListOnly, retry_after_s, error
         case libraryItems = "libraryItems"
-        case types,statuses,nextCursor,sourceExhausted
+        case types, statuses, nextCursor, sourceExhausted, code, retryAfter, fetchedPages
     }
+}
+
+struct ImportProgress: Equatable, Sendable {
+    enum Stage: Equatable, Sendable {
+        case reading, staging, saving, finalizing
+    }
+    var stage: Stage
+    var completed: Int
+    var total: Int?
+    var provider: LibraryProviderReference.Provider
 }
 
 private extension String {

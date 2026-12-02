@@ -18,6 +18,23 @@ nonisolated struct AuthSessionIdentity: Sendable, Equatable {
     let email: String?
 }
 
+/// Rules for user-facing display names (`profiles.display_name`, max 40 chars).
+nonisolated enum DisplayNameRules {
+    static let maxLength = 40
+
+    static func clean(_ raw: String) -> String? {
+        let stripped = String(raw.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
+            .precomposedStringWithCanonicalMapping
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return stripped.isEmpty ? nil : stripped
+    }
+
+    static func isValidDraft(_ raw: String) -> Bool {
+        guard let cleaned = clean(raw) else { return true } // Empty clears display name to NULL.
+        return cleaned.count <= maxLength
+    }
+}
+
 /// Typed failures of the auth transport. Their `localizedDescription` is the text the former
 /// `NSError`s carried (ProfileView and AuthView show it).
 nonisolated enum AuthFailure: LocalizedError, Equatable {
@@ -25,11 +42,15 @@ nonisolated enum AuthFailure: LocalizedError, Equatable {
     case missingConfiguration(String)
     /// `delete-account` answered 2xx without `success: true`; carries the server's message.
     case deletionFailed(String)
+    /// Display name exceeded 40 characters.
+    case invalidDisplayName
 
     var errorDescription: String? {
         switch self {
         case .missingConfiguration(let message), .deletionFailed(let message):
             return message
+        case .invalidDisplayName:
+            return KuroLocale.text("Name must be 40 characters or fewer.", "Der Name darf höchstens 40 Zeichen lang sein.")
         }
     }
 }
@@ -93,6 +114,80 @@ final class AuthService {
         _ = try? await client.auth.update(
             user: .init(data: ["full_name": .string(fullName)])
         )
+        if let clean = DisplayNameRules.clean(fullName) {
+            let capped = String(clean.prefix(DisplayNameRules.maxLength))
+            if await fetchProfileTableDisplayName() == nil {
+                _ = try? await updateDisplayName(capped)
+            }
+        }
+    }
+
+    private func fetchProfileTableDisplayName() async -> String? {
+        guard let client, let user = try? await client.auth.session.user else { return nil }
+        nonisolated struct ProfileDisplayNameRow: Decodable, Sendable {
+            let display_name: String?
+        }
+        guard let rows: [ProfileDisplayNameRow] = try? await client
+            .from("profiles")
+            .select("display_name")
+            .eq("id", value: user.id.uuidString)
+            .limit(1)
+            .execute()
+            .value,
+              let raw = rows.first?.display_name else {
+            return nil
+        }
+        return DisplayNameRules.clean(raw)
+    }
+
+    /// Reads the signed-in user's `profiles.display_name`, falling back to Apple/auth metadata `full_name`.
+    func fetchDisplayName() async -> String? {
+        if let rowName = await fetchProfileTableDisplayName() {
+            return rowName
+        }
+        guard let client, let user = try? await client.auth.session.user else { return nil }
+        if case .string(let fullName) = user.userMetadata["full_name"],
+           let clean = DisplayNameRules.clean(fullName) {
+            return String(clean.prefix(DisplayNameRules.maxLength))
+        }
+        return nil
+    }
+
+    /// Updates `profiles.display_name` via `update_my_profile_v1` (with RLS table fallback if
+    /// prepared migration `20261201120000_branding_profile_clubs_v1.sql` is not yet deployed).
+    func updateDisplayName(_ raw: String) async throws -> String? {
+        guard let client else { throw missingConfiguration() }
+        let clean = DisplayNameRules.clean(raw)
+        if let clean, clean.count > DisplayNameRules.maxLength {
+            throw AuthFailure.invalidDisplayName
+        }
+        nonisolated struct UpdateProfileParams: Encodable, Sendable {
+            let p_display_name: String
+        }
+        nonisolated struct UpdateProfileResponse: Decodable, Sendable {
+            let display_name: String?
+        }
+        do {
+            let response: UpdateProfileResponse = try await client
+                .rpc("update_my_profile_v1", params: UpdateProfileParams(p_display_name: clean ?? ""))
+                .execute()
+                .value
+            return response.display_name.flatMap(DisplayNameRules.clean)
+        } catch {
+            if let pg = error as? PostgrestError, pg.code == "PGRST202" {
+                let user = try await client.auth.session.user
+                nonisolated struct FallbackProfilePayload: Encodable, Sendable {
+                    let id: UUID
+                    let display_name: String?
+                }
+                try await client
+                    .from("profiles")
+                    .upsert(FallbackProfilePayload(id: user.id, display_name: clean), onConflict: "id")
+                    .execute()
+                return clean
+            }
+            throw error
+        }
     }
 
     /// Ensures the signed-in user's `profiles` row exists (best effort).

@@ -67,6 +67,11 @@ public struct LibraryImportDraft: Codable, Equatable, Sendable {
     public var hiddenFromStatusLists: Bool
     public var sourceListOptions: String?
     public var normalizedRating: Int?
+    public var tags: [String] = []
+    public var titleRomaji: String? = nil
+    public var titleNative: String? = nil
+    public var releaseYear: Int? = nil
+    public var mediaFormat: String? = nil
 
     public var unavailableFields: Set<String> {
         guard let sourceListOptions, let data = sourceListOptions.data(using: .utf8),
@@ -105,7 +110,12 @@ public struct LibraryImportDraft: Codable, Equatable, Sendable {
         hiddenFromStatusLists: Bool = false,
         sourceListOptions: String? = nil,
         normalizedRating: Int? = nil,
-        sourceTitle: String? = nil
+        sourceTitle: String? = nil,
+        tags: [String] = [],
+        titleRomaji: String? = nil,
+        titleNative: String? = nil,
+        releaseYear: Int? = nil,
+        mediaFormat: String? = nil
     ) {
         self.medium = medium
         self.externalId = externalId
@@ -124,6 +134,11 @@ public struct LibraryImportDraft: Codable, Equatable, Sendable {
         self.sourceListOptions = sourceListOptions
         self.normalizedRating = normalizedRating
         self.sourceTitle = sourceTitle
+        self.tags = tags
+        self.titleRomaji = titleRomaji
+        self.titleNative = titleNative
+        self.releaseYear = releaseYear
+        self.mediaFormat = mediaFormat
     }
 }
 
@@ -182,18 +197,39 @@ public enum LibraryImportBatch {
                 copy.scoreRaw = nil; copy.normalizedRating = nil
             }
             copy.customLists = Array(Set(copy.customLists.filter { !$0.isEmpty })).sorted()
+            copy.tags = unionTags([], copy.tags)
             let key = "\(copy.medium)|\(copy.externalId)"
             if let index = indexes[key]?.first(where: { index in
-                var prior = result[index]; prior.customLists = []; prior.sourceTitle = nil
-                var next = copy; next.customLists = []; next.sourceTitle = nil
+                var prior = result[index]; prior.customLists = []; prior.tags = []; prior.sourceTitle = nil
+                prior.titleRomaji = nil; prior.titleNative = nil; prior.releaseYear = nil; prior.mediaFormat = nil
+                var next = copy; next.customLists = []; next.tags = []; next.sourceTitle = nil
+                next.titleRomaji = nil; next.titleNative = nil; next.releaseYear = nil; next.mediaFormat = nil
                 return prior == next
             }) {
                 result[index].customLists = Array(Set(result[index].customLists + copy.customLists)).sorted()
+                result[index].tags = unionTags(result[index].tags, copy.tags)
                 if result[index].sourceTitle == nil { result[index].sourceTitle = copy.sourceTitle }
+                if result[index].titleRomaji == nil { result[index].titleRomaji = copy.titleRomaji }
+                if result[index].titleNative == nil { result[index].titleNative = copy.titleNative }
+                if result[index].releaseYear == nil { result[index].releaseYear = copy.releaseYear }
+                if result[index].mediaFormat == nil { result[index].mediaFormat = copy.mediaFormat }
             } else {
                 indexes[key, default: []].append(result.count)
                 result.append(copy)
             }
+        }
+        return result
+    }
+
+    private static func unionTags(_ existing: [String], _ incoming: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in existing + incoming {
+            let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+            guard (1...24).contains(clean.count) else { continue }
+            guard seen.insert(clean.lowercased()).inserted else { continue }
+            result.append(clean)
+            if result.count == 10 { break }
         }
         return result
     }

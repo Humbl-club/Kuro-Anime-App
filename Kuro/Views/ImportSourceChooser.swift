@@ -89,7 +89,16 @@ struct ImportSourceChooser: View {
                 if undoing {
                     statusLine(isGerman ? "Import wird rückgängig gemacht …" : "Undoing the import …")
                 } else if busy {
-                    statusLine(isGerman ? "Deine Liste wird importiert …" : "Importing your list …")
+                    VStack(alignment: .leading, spacing: 6) {
+                        statusLine(ImportCopy.activeBusyLine(
+                            provider: owner?.activeImportProvider,
+                            progress: imports.importProgress,
+                            german: isGerman
+                        ))
+                        if imports.importProgress != nil {
+                            KuroScrubLine()
+                        }
+                    }
                 } else if didStop {
                     Text(ImportChooserTopControl.stoppedLine(german: isGerman))
                         .font(.kuroMeta())
@@ -150,7 +159,7 @@ struct ImportSourceChooser: View {
                 if flags.seriesFoundationV1Enabled {
                     sourceButton(
                         kicker: isGerman ? "MAL-Datei" : "MAL file",
-                        title: isGerman ? "XML von diesem Gerät" : "XML from this device",
+                        title: isGerman ? "XML oder .xml.gz von diesem Gerät" : "XML or .xml.gz from this device",
                         label: isGerman ? "MAL-Datei importieren" : "Import a MAL file"
                     ) {
                         if owner?.beginMALFileSelection() == true { showMALImporter = true }
@@ -246,7 +255,7 @@ struct ImportSourceChooser: View {
             coordinator?.stop()
             coordinator = nil
         }
-        .fileImporter(isPresented: $showMALImporter, allowedContentTypes: [.xml]) { result in
+        .fileImporter(isPresented: $showMALImporter, allowedContentTypes: [.xml, .gzip]) { result in
             owner?.receiveMALFile(result)
         }
         .sheet(isPresented: $showAniList, onDismiss: {

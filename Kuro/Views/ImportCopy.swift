@@ -21,11 +21,105 @@ enum ImportCopy {
         }
     }
 
-    /// "AniList · username" / "MyAnimeList · file".
+    /// "AniList · username" / "MyAnimeList · file" (strips internal hash/review markers).
     static func source(_ selection: ImportSelection, german: Bool) -> String {
-        let identity = selection.sourceIdentity.trimmingCharacters(in: .whitespacesAndNewlines)
+        var identity = selection.sourceIdentity.trimmingCharacters(in: .whitespacesAndNewlines)
+        if identity.hasPrefix("review|") {
+            return "\(provider(selection.provider)) · " + (german ? "Erneute Prüfung" : "Review retry")
+        }
+        if selection.sourceKind == .export, let pipe = identity.firstIndex(of: "|") {
+            identity = String(identity[..<pipe]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if UUID(uuidString: identity) != nil {
+            identity = ""
+        }
         let fallback = selection.sourceKind == .export ? (german ? "Datei" : "file") : (german ? "Konto" : "account")
         return "\(provider(selection.provider)) · \(identity.isEmpty ? fallback : identity)"
+    }
+
+    static func statusLabel(_ raw: String, german: Bool) -> String {
+        switch raw.uppercased() {
+        case "CURRENT", "WATCHING":
+            return german ? "Aktuell" : "Watching"
+        case "READING":
+            return german ? "Wird gelesen" : "Reading"
+        case "COMPLETED":
+            return german ? "Abgeschlossen" : "Completed"
+        case "PLANNING", "PLAN_TO_WATCH", "PLAN_TO_READ":
+            return german ? "Geplant" : "Planned"
+        case "PAUSED", "ON_HOLD":
+            return german ? "Pausiert" : "On hold"
+        case "DROPPED":
+            return german ? "Abgebrochen" : "Dropped"
+        case "REPEATING", "REWATCHING", "REREADING":
+            return german ? "Wiederholung" : "Repeating"
+        default:
+            return raw
+        }
+    }
+
+    static func unavailableFieldLabel(_ raw: String, german: Bool) -> String {
+        switch raw {
+        case "progress": return german ? "Fortschritt" : "progress"
+        case "progress_label": return german ? "Episoden-/Kapitellabel" : "progress label"
+        case "volumes_progress": return german ? "Bände" : "volume progress"
+        case "score", "score_raw", "score_scale", "normalized_rating": return german ? "Wertung" : "rating"
+        case "notes": return german ? "Notizen" : "notes"
+        case "private", "privacy": return german ? "Sichtbarkeit" : "privacy"
+        case "repeat_count": return german ? "Wiederholungen" : "repeat count"
+        case "started_raw", "finished_raw", "dates": return german ? "Start- und Enddatum" : "start and finish dates"
+        case "custom_lists": return german ? "Listen" : "list memberships"
+        case "hidden_from_status_lists", "source_options": return german ? "Listenoptionen" : "list options"
+        case "tags": return german ? "Tags" : "tags"
+        default: return raw.replacingOccurrences(of: "_", with: " ")
+        }
+    }
+
+    static func unavailableFieldsSummary(_ fields: [String], german: Bool) -> String {
+        var seen = Set<String>()
+        let labels = fields.compactMap { raw -> String? in
+            let label = unavailableFieldLabel(raw, german: german)
+            return seen.insert(label).inserted ? label : nil
+        }
+        return labels.joined(separator: ", ")
+    }
+
+    static func progressLabel(_ progress: ImportProgress, german: Bool) -> String {
+        switch progress.stage {
+        case .reading:
+            let page = max(1, progress.completed)
+            return german ? "Quelle wird gelesen (Seite \(page)) …" : "Reading source (page \(page)) …"
+        case .staging:
+            if let total = progress.total, total > 0 {
+                return german ? "Titel werden geprüft (\(progress.completed)/\(total)) …" : "Preparing titles (\(progress.completed)/\(total)) …"
+            }
+            return german ? "Titel werden geprüft (\(progress.completed)) …" : "Preparing titles (\(progress.completed)) …"
+        case .saving:
+            if let total = progress.total, total > 0 {
+                return german ? "Wird gespeichert (\(progress.completed)/\(total)) …" : "Saving to Library (\(progress.completed)/\(total)) …"
+            }
+            return german ? "Wird gespeichert (\(progress.completed)) …" : "Saving to Library (\(progress.completed)) …"
+        case .finalizing:
+            return german ? "Bibliothek wird aktualisiert …" : "Refreshing your Library …"
+        }
+    }
+
+    static func activeBusyLine(
+        provider: ProfileImportCoordinator.ActiveImportProvider?,
+        progress: ImportProgress?,
+        german: Bool
+    ) -> String {
+        if let progress {
+            return progressLabel(progress, german: german)
+        }
+        switch provider {
+        case .myanimelist:
+            return german ? "MyAnimeList wird importiert …" : "Importing from MyAnimeList …"
+        case .anilist:
+            return german ? "AniList wird importiert …" : "Importing from AniList …"
+        case nil:
+            return german ? "Deine Liste wird importiert …" : "Importing your list …"
+        }
     }
 
     /// The state of a job in plain words.

@@ -40,6 +40,7 @@ struct ProfileView: View {
     @Environment(FeatureFlags.self) private var flags
     @Environment(ArtworkMaterialStore.self) private var artworkMaterials
     @Environment(CatalogStore.self) private var catalog: CatalogStore?
+    @Environment(PushTokenManager.self) private var pushTokens: PushTokenManager?
     @State private var profileActionScope = AccountActionScope()
     @State private var canonArtworkByKey: [MediaKey: Media] = [:]
     @State private var canonArtworkAccount: String? = nil
@@ -66,6 +67,7 @@ struct ProfileView: View {
     @State private var showContact = false
     @State private var showExport = false
     @State private var showImportChooser = false
+    @State private var showEditDisplayName = false
     @State private var streamingObservability: ProviderAvailabilityStore.StreamingObservabilitySnapshot? = nil
     @State private var isRefreshingStreamingObservability: Bool = false
 
@@ -181,6 +183,7 @@ struct ProfileView: View {
             importWorkflowJob = nil
             showDeleteConfirmation = false
             deleteConfirmationTicket = nil
+            showEditDisplayName = false
             canonArtworkByKey = [:]
             canonArtworkAccount = nil
         }
@@ -196,6 +199,17 @@ struct ProfileView: View {
         }
         // Tool sheets close back to Profile (N7). Their content is not a Profile journey page: it
         // never inherits Profile's page lifetime.
+        .sheet(isPresented: $showEditDisplayName) {
+            ProfileDisplayNameSheet(initialName: identity.currentDisplayName ?? "") { saved in
+                showEditDisplayName = false
+                let german = isGermanLocale
+                let msg = saved.map { german ? "Anzeigename aktualisiert: \($0)" : "Display name updated: \($0)" }
+                    ?? (german ? "Anzeigename entfernt." : "Display name cleared.")
+                toast = KuroToastState(kind: .success, title: msg, subtitle: nil, actionTitle: nil, onAction: nil)
+            }
+            .environment(\.shellPageLifetime, nil)
+        }
+        .kuroNavigationLayer("profile.displayName", isPresented: $showEditDisplayName)
         .sheet(isPresented: $showContact) {
             ContactSheet()
                 .environment(\.shellPageLifetime, nil)
@@ -215,7 +229,7 @@ struct ProfileView: View {
             }
             .environment(\.shellPageLifetime, nil)
         }
-        .fileImporter(isPresented: $showMALImporter, allowedContentTypes: [.xml]) { result in
+        .fileImporter(isPresented: $showMALImporter, allowedContentTypes: [.xml, .gzip]) { result in
             profileImports?.receiveMALFile(result)
         }
         .sheet(isPresented: $showAniListImportSheet, onDismiss: {
@@ -271,33 +285,55 @@ struct ProfileView: View {
                 .accessibilityHidden(true)
                 .allowsHitTesting(false)
 
-            VStack(alignment: .leading, spacing: 14) {
-                Text(german ? "KURO · MITGLIEDSAUSWEIS" : "KURO · COLLECTOR PASS")
-                    .kuroKicker()
+            HStack(alignment: .center, spacing: KuroDesignSpacing.sm) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(german ? "KURO · MITGLIEDSAUSWEIS" : "KURO · COLLECTOR PASS")
+                        .kuroKicker()
 
-                HStack(alignment: .center, spacing: KuroDesignSpacing.md) {
-                    Text(identity.currentUserInitial)
-                        .font(.kuroEditorial(size: 24))
-                        .foregroundStyle(Color.white)
-                        .frame(width: 56, height: 56)
-                        .background(Circle().fill(Color.kuroControlInk))
-                        .accessibilityHidden(true)
+                    HStack(alignment: .center, spacing: KuroDesignSpacing.md) {
+                        Text(identity.currentUserInitial)
+                            .font(.kuroEditorial(size: 24))
+                            .foregroundStyle(Color.white)
+                            .frame(width: 56, height: 56)
+                            .background(Circle().fill(Color.kuroControlInk))
+                            .accessibilityHidden(true)
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(accountHeadline)
-                            .font(.kuroCustom(19, weight: .semibold, relativeTo: .title3, maxSize: 32))
-                            .tracking(-0.3)
-                            .foregroundStyle(Color.kuroInk)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if let address = accountAddress {
-                            Text(address)
-                                .font(.kuroMeta())
-                                .foregroundStyle(Color.kuroInkSecondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(accountHeadline)
+                                .font(.kuroCustom(19, weight: .semibold, relativeTo: .title3, maxSize: 32))
+                                .tracking(-0.3)
+                                .foregroundStyle(Color.kuroInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let address = accountAddress {
+                                Text(address)
+                                    .font(.kuroMeta())
+                                    .foregroundStyle(Color.kuroInkSecondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
                         }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+
+                if identity.isAuthenticated {
+                    Button {
+                        KuroAccessibility.impactHaptic(.light)
+                        showEditDisplayName = true
+                    } label: {
+                        Text(german ? "Name ändern" : "Edit name")
+                            .font(.kuroCaption(weight: .medium))
+                            .foregroundStyle(Color.kuroInkSecondary)
+                            .padding(.horizontal, 12)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .background(Capsule().strokeBorder(Color.kuroKeyRim, lineWidth: 1))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(KuroPressStyle())
+                    .accessibilityLabel(german ? "Anzeigenamen ändern" : "Edit display name")
+                    .accessibilityIdentifier("profile.editDisplayName")
                 }
             }
             .padding(.horizontal, KuroDesignSpacing.padding)
@@ -308,16 +344,16 @@ struct ProfileView: View {
                     .frame(height: 0.5)
                     .padding(.horizontal, KuroDesignSpacing.padding)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
         }
     }
 
-    /// The real account, never a slogan or a generic account label, and never the raw address as the
-    /// headline (rulebook §14.3). Only a fact the app knows locally: an Apple private relay address
-    /// can only come from Sign in with Apple; anything else is plainly "Signed in" (an Apple account
-    /// that shared its real address is not called an e-mail sign-in).
+    /// Prefers the user's saved display name; otherwise stays factual ("Signed in with Apple" for
+    /// Apple private relay addresses, or "Signed in").
     private var accountHeadline: String {
+        if let name = identity.currentDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !name.isEmpty {
+            return name
+        }
         if let email = identity.currentUserEmail, Self.isAppleRelay(email) {
             return isGermanLocale ? "Mit Apple angemeldet" : "Signed in with Apple"
         }
@@ -566,14 +602,16 @@ struct ProfileView: View {
                     }
                 }
 
-                rowHairline
-                ProfileQuietRow(
-                    title: german ? "MAL-XML-Datei" : "MAL XML file",
-                    subtitle: german ? "Aus Datei importieren" : "Import from file",
-                    icon: "doc.text",
-                    showsChevron: true
-                ) {
-                    if coordinator?.beginMALFileSelection() == true { showMALImporter = true }
+                if flags.seriesFoundationV1Enabled {
+                    rowHairline
+                    ProfileQuietRow(
+                        title: german ? "MAL-Datei" : "MAL file",
+                        subtitle: german ? "XML oder .xml.gz wählen" : "Import XML or .xml.gz",
+                        icon: "doc.text",
+                        showsChevron: true
+                    ) {
+                        if coordinator?.beginMALFileSelection() == true { showMALImporter = true }
+                    }
                 }
 
                 if coordinator?.profileRetryOffered == true {
@@ -589,7 +627,18 @@ struct ProfileView: View {
 
                 if coordinator?.isProcessingAniListImport == true {
                     rowHairline
-                    statusLine(german ? "AniList wird importiert …" : "Importing from AniList …")
+                    VStack(alignment: .leading, spacing: 6) {
+                        statusLine(ImportCopy.activeBusyLine(
+                            provider: coordinator?.activeImportProvider,
+                            progress: imports.importProgress,
+                            german: german
+                        ))
+                        if imports.importProgress != nil {
+                            KuroScrubLine()
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 8)
+                        }
+                    }
                 }
             }
 
@@ -637,6 +686,11 @@ struct ProfileView: View {
             profileGroup {
                 // Release reminders (spec §12.3): asks for permission only when turned on.
                 ProfileRemindersRow()
+
+                if let pushTokens {
+                    rowHairline
+                    ProfileClubPushRow(pushTokens: pushTokens, german: german)
+                }
 
                 rowHairline
                 streamingRegionRow
@@ -1603,5 +1657,181 @@ nonisolated enum ProfileCanon {
             }
         }
         return map
+    }
+}
+
+/// Editorial sheet for editing the signed-in user's `profiles.display_name` (shown on Collector Pass and clubs).
+private struct ProfileDisplayNameSheet: View {
+    let initialName: String
+    let onSaved: (String?) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(SessionController.self) private var session
+    @State private var draftName: String
+    @State private var isSaving = false
+    @State private var errorMessage: String? = nil
+    @State private var confirmDiscard = false
+    @FocusState private var isFocused: Bool
+
+    init(initialName: String, onSaved: @escaping (String?) -> Void) {
+        self.initialName = initialName
+        self.onSaved = onSaved
+        _draftName = State(initialValue: initialName)
+    }
+
+    private var german: Bool { KuroLocale.isGerman }
+
+    private var normalizedInitial: String {
+        DisplayNameRules.clean(initialName) ?? ""
+    }
+
+    private var normalizedDraft: String {
+        DisplayNameRules.clean(draftName) ?? ""
+    }
+
+    private var isDirty: Bool {
+        normalizedDraft != normalizedInitial
+    }
+
+    private var exceedsLimit: Bool {
+        normalizedDraft.count > DisplayNameRules.maxLength
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: KuroDesignSpacing.md) {
+                Text(german ? "ANZEIGENAME" : "DISPLAY NAME")
+                    .kuroKicker()
+
+                Text(german
+                     ? "Wird auf deinem Ausweis und für Club-Mitglieder angezeigt."
+                     : "Shown on your collector pass and to members in your clubs.")
+                    .font(.kuroMeta())
+                    .foregroundStyle(Color.kuroInkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField(german ? "Dein Name (optional)" : "Your name (optional)", text: $draftName)
+                        .font(.kuroBody())
+                        .foregroundStyle(Color.kuroInk)
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled(false)
+                        .submitLabel(.done)
+                        .focused($isFocused)
+                        .onSubmit { save() }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 48)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.kuroControlFill)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(exceedsLimit ? Color.kuroError : Color.kuroKeyRim, lineWidth: 1)
+                        )
+                        .disabled(isSaving)
+                        .accessibilityIdentifier("profile.displayNameField")
+
+                    HStack {
+                        if let errorMessage {
+                            Text(errorMessage)
+                                .font(.kuroCaption())
+                                .foregroundStyle(Color.kuroError)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else if exceedsLimit {
+                            Text(german ? "Höchstens 40 Zeichen." : "Maximum 40 characters.")
+                                .font(.kuroCaption())
+                                .foregroundStyle(Color.kuroError)
+                        }
+                        Spacer(minLength: 8)
+                        Text("\(normalizedDraft.count)/\(DisplayNameRules.maxLength)")
+                            .font(.kuroCaption())
+                            .monospacedDigit()
+                            .foregroundStyle(exceedsLimit ? Color.kuroError : Color.kuroInkQuiet)
+                    }
+                }
+
+                KuroInkButton(german ? "Speichern" : "Save", isLoading: isSaving) {
+                    save()
+                }
+                .disabled(isSaving || exceedsLimit || !isDirty)
+
+                if !normalizedDraft.isEmpty || !normalizedInitial.isEmpty {
+                    Button {
+                        clearName()
+                    } label: {
+                        Text(german ? "Name entfernen" : "Remove name")
+                            .font(.kuroMeta(weight: .medium))
+                            .foregroundStyle(Color.kuroInkSecondary)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSaving)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(KuroDesignSpacing.padding)
+            .kuroReadableWidth()
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color.kuroCanvasPage.ignoresSafeArea())
+            .navigationTitle(german ? "Name ändern" : "Edit name")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(german ? "Abbrechen" : "Cancel") {
+                        cancel()
+                    }
+                    .tint(Color.kuroInk)
+                    .disabled(isSaving)
+                }
+            }
+            .kuroDiscardGuard(isDirty: isDirty, isBusy: isSaving, isConfirming: $confirmDiscard) {
+                dismiss()
+            }
+            .onAppear { isFocused = true }
+        }
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func cancel() {
+        switch KuroDiscardGuard.cancelStep(isDirty: isDirty) {
+        case .close: dismiss()
+        case .confirm: confirmDiscard = true
+        }
+    }
+
+    private func save() {
+        guard !isSaving, !exceedsLimit, isDirty else { return }
+        submit(draftName)
+    }
+
+    private func clearName() {
+        guard !isSaving else { return }
+        draftName = ""
+        submit("")
+    }
+
+    private func submit(_ value: String) {
+        errorMessage = nil
+        isSaving = true
+        isFocused = false
+        Task {
+            do {
+                let saved = try await session.updateDisplayName(value)
+                KuroAccessibility.successHaptic()
+                onSaved(saved)
+            } catch is CancellationError {
+                isSaving = false
+            } catch {
+                isSaving = false
+                KuroAccessibility.errorHaptic()
+                errorMessage = german
+                    ? "Name konnte nicht gespeichert werden."
+                    : "Couldn't save your name. Please try again."
+            }
+        }
     }
 }

@@ -160,9 +160,10 @@ Deno.test("a provider failure does not invent lines", async () => {
   }, { fetch: fetchImpl });
 
   assertEquals(calls, 2);
-  assertEquals(res.status, 500);
+  assertEquals(res.status, 502);
   const body = await res.json();
   assertEquals(body.success, false);
+  assertEquals(body.code, "upstream");
   assertEquals(body.error, "AniList error 503: down");
   assertEquals(body.text, undefined);
   assertEquals(body.itemCount, undefined);
@@ -265,4 +266,124 @@ Deno.test("original score scale and ordered custom shelves survive the structure
   assertEquals(body.libraryItems[0].custom_lists, ["Favorites", "Later"]);
   assertEquals(body.libraryItems[0].notes, "Owner only");
   assertEquals(JSON.parse(body.libraryItems[0].source_list_options).sectionOrder, ["Favorites", "Completed", "Later"]);
+});
+
+Deno.test("structured stream emits title variants, year, format and queries User options only on first page", async () => {
+  const queries: string[] = [];
+  const page1Row: AniListEntry = {
+    ...entry(101, "Frieren: Beyond Journey's End", 2023),
+    media: {
+      id: 101,
+      seasonYear: 2023,
+      startDate: { year: 2023 },
+      format: "TV",
+      title: {
+        english: "Frieren: Beyond Journey's End",
+        romaji: "Sousou no Frieren",
+        native: "葬送のフリーレン",
+      },
+    },
+    customLists: { Essentials: true, Comfort: true },
+  };
+  const page2Row: AniListEntry = {
+    ...entry(202, "Witch Hat Atelier", 2026),
+    media: {
+      id: 202,
+      seasonYear: null,
+      startDate: { year: 2016 },
+      format: "MANGA",
+      title: {
+        english: "Witch Hat Atelier",
+        romaji: "Tongari Boushi no Atelier",
+        native: "とんがり帽子のアトリエ",
+      },
+    },
+    customLists: { Craft: true },
+  };
+  const fetchImpl: typeof fetch = (_input, init) => {
+    const parsed = JSON.parse(String(init?.body ?? "{}"));
+    queries.push(String(parsed.query ?? ""));
+    if (parsed.variables.type === "ANIME") {
+      return Promise.resolve(new Response(JSON.stringify({
+        data: {
+          User: {
+            mediaListOptions: {
+              scoreFormat: "POINT_10",
+              rowOrder: "SCORE",
+              animeList: { customLists: ["Comfort", "Essentials"] },
+              mangaList: { customLists: ["Craft"] },
+            },
+          },
+          Page: { pageInfo: { hasNextPage: false }, mediaList: [page1Row] },
+        },
+      }), { status: 200 }));
+    }
+    return Promise.resolve(new Response(JSON.stringify({
+      data: { Page: { pageInfo: { hasNextPage: false }, mediaList: [page2Row] } },
+    }), { status: 200 }));
+  };
+
+  const res = await runAnilistImport({
+    stream: true,
+    username: "kuro",
+    types: ["ANIME", "MANGA"],
+    statuses: ["COMPLETED"],
+  }, { fetch: fetchImpl });
+  assertEquals(res.status, 200);
+  const body = await res.json();
+  assertEquals(queries.length, 2);
+  assertEquals(queries[0].includes("User(name: $username)"), true);
+  assertEquals(queries[1].includes("User(name: $username)"), false);
+  assertEquals(body.fetchedPages, 2);
+  assertEquals(body.libraryItems[0].title, "Frieren: Beyond Journey's End");
+  assertEquals(body.libraryItems[0].title_romaji, "Sousou no Frieren");
+  assertEquals(body.libraryItems[0].title_native, "葬送のフリーレン");
+  assertEquals(body.libraryItems[0].release_year, 2023);
+  assertEquals(body.libraryItems[0].media_format, "TV");
+  assertEquals(body.libraryItems[0].custom_lists, ["Comfort", "Essentials"]);
+  assertEquals(body.libraryItems[1].release_year, 2016);
+  assertEquals(body.libraryItems[1].media_format, "MANGA");
+  assertEquals(body.libraryItems[1].custom_lists, ["Craft"]);
+});
+
+Deno.test("AniList not_found, private_user and rate_limited errors map cleanly and 429 retries boundedly", async () => {
+  const notFound = await runAnilistImport({ username: "nobody", types: ["ANIME"], statuses: ["COMPLETED"] }, {
+    fetch: () => Promise.resolve(new Response(JSON.stringify({ errors: [{ message: "User not found" }] }), { status: 200 })),
+  });
+  assertEquals(notFound.status, 404);
+  assertEquals((await notFound.json()).code, "not_found");
+
+  const priv = await runAnilistImport({ username: "hidden", types: ["ANIME"], statuses: ["COMPLETED"] }, {
+    fetch: () => Promise.resolve(new Response(JSON.stringify({ errors: [{ message: "Private user" }] }), { status: 200 })),
+  });
+  assertEquals(priv.status, 403);
+  assertEquals((await priv.json()).code, "private_user");
+
+  let retryCalls = 0;
+  const sleeps: number[] = [];
+  const recovered = await runAnilistImport({ username: "kuro", types: ["ANIME"], statuses: ["COMPLETED"] }, {
+    sleep: (ms) => { sleeps.push(ms); return Promise.resolve(); },
+    fetch: () => {
+      retryCalls += 1;
+      if (retryCalls === 1) return Promise.resolve(new Response("rate", { status: 429, headers: { "Retry-After": "1" } }));
+      return Promise.resolve(pageResponse([entry(9, "Recovered")], false));
+    },
+  });
+  assertEquals(recovered.status, 200);
+  assertEquals(retryCalls, 2);
+  assertEquals(sleeps, [1000]);
+
+  let exhaustedCalls = 0;
+  const limited = await runAnilistImport({ username: "kuro", types: ["ANIME"], statuses: ["COMPLETED"] }, {
+    sleep: () => Promise.resolve(),
+    fetch: () => {
+      exhaustedCalls += 1;
+      return Promise.resolve(new Response("rate", { status: 429, headers: { "Retry-After": "4" } }));
+    },
+  });
+  assertEquals(limited.status, 429);
+  assertEquals(exhaustedCalls, 3);
+  const limitedBody = await limited.json();
+  assertEquals(limitedBody.code, "rate_limited");
+  assertEquals(limitedBody.retryAfter, 4);
 });

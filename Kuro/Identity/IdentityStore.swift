@@ -31,6 +31,7 @@ final class IdentityStore {
     /// session funnel, re-read on every session start).
     var requiresPasswordUpdate: Bool = false
     /// Lightweight identity for UI (header menus, etc.).
+    var currentDisplayName: String? = nil
     var currentUserEmail: String? = nil
     /// Used for local-only UI labeling (e.g. Clubs member list "You").
     var currentUserId: String? = nil
@@ -41,6 +42,10 @@ final class IdentityStore {
     }
 
     var currentUserInitial: String {
+        let preferred = currentDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let preferred, let c = preferred.first {
+            return String(c).uppercased()
+        }
         let c = currentUserEmail?.trimmingCharacters(in: .whitespacesAndNewlines).first
         return c.map { String($0).uppercased() } ?? "M"
     }

@@ -87,11 +87,11 @@ nonisolated enum ProfileStatsCopy {
         german ? "Meiste Zeit: \(title)" : "Most time: \(title)"
     }
 
-    /// The honest note under the card (Kuro has no finish dates).
+    /// The honest note under the card (finish dates when recorded, otherwise activity dates).
     static func yearNote(_ year: Int, german: Bool) -> String {
         german
-            ? "Kuro speichert kein Enddatum. \(year) zählt Titel, die du dieses Jahr gespeichert oder geändert hast."
-            : "Kuro doesn't record finish dates, so \(year) counts titles you saved or changed this year."
+            ? "Nutzt Abschlussdaten, wo gesetzt, und Aktivitätsdaten für Einträge ohne Datum."
+            : "Uses finish dates when set, and activity dates for entries without one."
     }
 
     /// The year card as one VoiceOver element.

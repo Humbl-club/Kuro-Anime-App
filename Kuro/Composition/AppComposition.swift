@@ -96,10 +96,14 @@ final class AppComposition {
     /// The owners that shed public caches on a memory warning (the ONE registration list:
     /// `memoryPressureOwners(publicData:assistant:)`).
     var memoryPressure: MemoryPressureRelief { graph.memoryPressure }
-    /// The Home Screen widget snapshot writer and +1 inbox (App Group).
+    /// Home Screen widgets: the App Group snapshot writer and +1 inbox (App Group).
     var widgets: WidgetSnapshotWriter { graph.widgets }
     /// A tapped release notification's title link, routed by `KuroApp`.
     var notificationLinks: NotificationLinkInbox { graph.notificationLinks }
+    /// Remote APNs push token manager for Club notifications (account-scoped).
+    var pushTokens: PushTokenManager { graph.pushTokens }
+    /// Account-scoped CoreSpotlight index manager for tracked library items.
+    var spotlight: KuroSpotlightIndexer { graph.spotlight }
 
     private init() {
         // The client is chosen BEFORE it is built: a test host or `--kuro-fixture-host` run gets the
@@ -121,12 +125,15 @@ final class AppComposition {
         let malRegistration: MALNativeRegistration?
         // The App Group's widget files (nil without the entitlement, and never for a fixture or test host).
         let widgetDirectory: URL?
+        let spotlightWriter: any SpotlightIndexWriting
         #if DEBUG
         malRegistration = FixtureHost.isActive() ? nil : AppConfig.malNativeRegistration
         widgetDirectory = FixtureHost.isActive() ? nil : KuroAppGroup.widgetDirectory()
+        spotlightWriter = FixtureHost.isActive() ? NoOpSpotlightIndexWriter() : LiveSpotlightIndexWriter()
         #else
         malRegistration = AppConfig.malNativeRegistration
         widgetDirectory = KuroAppGroup.widgetDirectory()
+        spotlightWriter = LiveSpotlightIndexWriter()
         #endif
         let networkMonitor = NetworkMonitor()
         var exportSeams = LibraryExportSeams()
@@ -149,7 +156,8 @@ final class AppComposition {
             libraryRealtimeDebounce: LibraryRealtime.defaultRefreshDebounce,
             malRegistration: malRegistration,
             widgetDirectory: widgetDirectory,
-            libraryExportSeams: exportSeams
+            libraryExportSeams: exportSeams,
+            spotlightWriter: spotlightWriter
         )
         self.graph = graph
         self.networkMonitor = networkMonitor
@@ -213,7 +221,8 @@ final class AppComposition {
         widgetDirectory: URL? = nil,
         widgetReloader: any WidgetTimelineReloading = LiveWidgetTimelineReloader(),
         widgetThumbnails: any WidgetThumbnailFetching = LiveWidgetThumbnailFetcher(),
-        libraryExportSeams: LibraryExportSeams = LibraryExportSeams()
+        libraryExportSeams: LibraryExportSeams = LibraryExportSeams(),
+        spotlightWriter: any SpotlightIndexWriting = LiveSpotlightIndexWriter()
     ) -> AppGraph {
         let accountSession = AccountSessionCoordinator()
         let shell = makeShell(
@@ -364,6 +373,8 @@ final class AppComposition {
                                  library: wiring.store, taste: assistant.taste, clubs: clubs, banner: shell.banner)
         // Guests send no telemetry (D-W5-T default); the auth wall's own anonymous events are unchanged.
         shell.interactionTelemetry.suppressesSending = { [weak guest] in guest?.isGuest == true }
+        let pushTokens = PushTokenManager(client: client, accountSession: accountSession, userDefaults: userDefaults)
+        let spotlight = KuroSpotlightIndexer(accountSession: accountSession, writer: spotlightWriter)
         let libraryRealtime = LibraryRealtime(
             channels: userListChannels,
             accountSession: accountSession,
@@ -403,6 +414,8 @@ final class AppComposition {
                 support: support,
                 libraryExport: libraryExport,
                 widgets: widgets,
+                pushTokens: pushTokens,
+                spotlight: spotlight,
                 shell: shell
             )
         )
@@ -445,6 +458,8 @@ final class AppComposition {
             songPreview: shell.songPreview,
             memoryPressure: MemoryPressureRelief(owners: memoryPressureOwners(publicData: publicData, assistant: assistant)),
             widgets: widgets,
+            pushTokens: pushTokens,
+            spotlight: spotlight,
             notificationLinks: NotificationLinkInbox()
         )
     }
@@ -493,7 +508,8 @@ final class AppComposition {
             widgetDirectory: widgetDirectory,
             widgetReloader: widgetReloader,
             widgetThumbnails: widgetThumbnails ?? NoWidgetThumbnails(),
-            libraryExportSeams: libraryExportSeams
+            libraryExportSeams: libraryExportSeams,
+            spotlightWriter: NoOpSpotlightIndexWriter()
         )
     }
 
@@ -521,11 +537,13 @@ final class AppComposition {
         support: SupportStore,
         libraryExport: LibraryExportService,
         widgets: WidgetSnapshotWriter,
+        pushTokens: PushTokenManager,
+        spotlight: KuroSpotlightIndexer,
         shell: ShellOwners
     ) -> [any AccountScopedState] {
         [libraryActions, home, collection, libraryTags, customLists, upNext] + publicData.accountScopedStates
             + personalData.accountScopedStates + [clubs] + assistant.accountScopedStates
-            + [support, libraryExport, widgets]
+            + [support, libraryExport, widgets, pushTokens, spotlight]
             + [shell.songPreview, shell.interactionTelemetry]
     }
 
@@ -846,6 +864,10 @@ struct AppGraph {
     let memoryPressure: MemoryPressureRelief
     /// Home Screen widgets: the App Group snapshot writer and the +1 inbox (account-scoped).
     let widgets: WidgetSnapshotWriter
+    /// Club APNs push token registration & per-account opt-in state.
+    let pushTokens: PushTokenManager
+    /// Account-scoped CoreSpotlight index manager for tracked library items.
+    let spotlight: KuroSpotlightIndexer
     /// A tapped release notification's title link (routed by `KuroApp`).
     let notificationLinks: NotificationLinkInbox
 }

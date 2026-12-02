@@ -1251,4 +1251,45 @@ struct ClubsLibraryChangeTests {
         #expect(harness.bundleRequests(for: "club-1").count == 1)
         await harness.tearDown()
     }
+
+    @Test("ClubInfo and ClubListRow decode with or without server crest, and settings/role RPCs send expected payloads")
+    func clubCrestDecodingAndSettingsRPCs() async throws {
+        let withCrestJSON = #"{"id":"c1","name":"Cine","description":"Notes","sharing_level":"status","crest":"torii","max_members":20,"is_archived":false,"invite_code":"AB12CD34","created_at":"2026-01-01T00:00:00Z"}"#
+        let withoutCrestJSON = #"{"id":"c2","name":"Legacy","description":null,"sharing_level":"private","max_members":20,"is_archived":false,"invite_code":null,"created_at":"2026-01-01T00:00:00Z"}"#
+        let infoWith = try JSONDecoder().decode(ClubInfo.self, from: Data(withCrestJSON.utf8))
+        let infoLegacy = try JSONDecoder().decode(ClubInfo.self, from: Data(withoutCrestJSON.utf8))
+        #expect(infoWith.crest == "torii")
+        #expect(infoLegacy.crest == nil)
+
+        let rowWith = try JSONDecoder().decode(
+            ClubListRow.self,
+            from: Data(#"{"id":"c1","name":"Cine","sharing_level":"status","crest":"moon","is_archived":false,"created_at":"2026-01-01T00:00:00Z"}"#.utf8)
+        )
+        #expect(rowWith.crest == "moon")
+
+        let harness = try ClubsHarness { request in
+            switch request.resource {
+            case "rpc/update_club_settings_v1":
+                return .json(#"{"id":"club-1","crest":"flame"}"#)
+            case "rpc/update_club_member_role_v1":
+                return .json(#"{"club_id":"club-1","user_id":"m2","role":"admin"}"#)
+            case "rpc/fetch_my_clubs_loading":
+                return ClubJSON.myClubs(["club-1"])
+            default:
+                return .emptyArray
+            }
+        }
+        await harness.service.session.applySession(userId: Self.userA, email: "a@example.com")
+        try await harness.clubs.updateClubSettings(clubId: "club-1", name: "Renamed", crest: "flame")
+        try await harness.clubs.updateMemberRole(clubId: "club-1", targetUserId: "m2", role: "admin")
+
+        let settingsCalls = harness.server.requests.filter { $0.resource == "rpc/update_club_settings_v1" }
+        let roleCalls = harness.server.requests.filter { $0.resource == "rpc/update_club_member_role_v1" }
+        #expect(settingsCalls.count == 1)
+        #expect(settingsCalls.first?.jsonObject?["p_crest"] as? String == "flame")
+        #expect(settingsCalls.first?.jsonObject?["p_name"] as? String == "Renamed")
+        #expect(roleCalls.count == 1)
+        #expect(roleCalls.first?.jsonObject?["p_role"] as? String == "admin")
+        await harness.tearDown()
+    }
 }

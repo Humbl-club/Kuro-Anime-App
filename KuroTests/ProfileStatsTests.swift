@@ -19,9 +19,16 @@ struct ProfileStatsTests {
     }
 
     private func entry(_ kind: MediaKind, _ id: Int, _ status: ListStatus, progress: Int,
-                       created: Date, updated: Date? = nil) -> LibraryEntry {
-        LibraryEntry(key: MediaKey(kind: kind, id: id), rowId: id, status: status, progress: progress,
-                     createdAt: created, updatedAt: updated ?? created)
+                       created: Date, updated: Date? = nil, finishedRaw: String? = nil) -> LibraryEntry {
+        LibraryEntry(
+            key: MediaKey(kind: kind, id: id),
+            rowId: id,
+            status: status,
+            progress: progress,
+            createdAt: created,
+            updatedAt: updated ?? created,
+            sourceMetadata: finishedRaw.map { LibrarySourceMetadata(finishedRaw: $0) }
+        )
     }
 
     private func key(_ kind: MediaKind, _ id: Int) -> MediaKey { MediaKey(kind: kind, id: id) }
@@ -157,9 +164,9 @@ struct ProfileStatsTests {
         #expect(ProfileStatsCopy.yearTitle(3, german: true) == "3 Titel dieses Jahr")
         #expect(ProfileStatsCopy.mostTime("Frieren", german: false) == "Most time: Frieren")
         #expect(ProfileStatsCopy.yearNote(2026, german: false)
-                == "Kuro doesn't record finish dates, so 2026 counts titles you saved or changed this year.")
+                == "Uses finish dates when set, and activity dates for entries without one.")
         #expect(ProfileStatsCopy.yearNote(2026, german: true)
-                == "Kuro speichert kein Enddatum. 2026 zählt Titel, die du dieses Jahr gespeichert oder geändert hast.")
+                == "Nutzt Abschlussdaten, wo gesetzt, und Aktivitätsdaten für Einträge ohne Datum.")
 
         // In UTC the first entry belongs to 2025.
         let utc = KuroLocale.calendar(locale: en, timeZone: try #require(TimeZone(identifier: "UTC")))
@@ -176,6 +183,25 @@ struct ProfileStatsTests {
         #expect(stats.year == nil)
         let year = ProfileStats.Year(year: 2026, titles: 1, completed: 0, mostTime: nil)
         #expect(ProfileYearCard.factLine(year, german: false) == "1 title saved or changed")
+    }
+
+    @Test("Finish dates take precedence over activity timestamps so imported old completions never pollute the current year")
+    func finishDatePrecedence() throws {
+        let now = try date("2026-11-03T12:00:00Z")
+        let old = try date("2024-05-01T12:00:00Z")
+        let entries = [
+            // Completed in 2019 even though imported/updated in 2026 -> NOT 2026.
+            entry(.anime, 10, .completed, progress: 24, created: now, updated: now, finishedRaw: "2019-06-15"),
+            // Started in 2024, finished in 2026 -> INCLUDED in 2026.
+            entry(.anime, 11, .completed, progress: 12, created: old, updated: old, finishedRaw: "2026-04-00"),
+            // No finish date recorded, updated in 2026 -> activity fallback INCLUDES in 2026.
+            entry(.manga, 12, .current, progress: 15, created: old, updated: now, finishedRaw: nil)
+        ]
+        let stats = ProfileStats.make(entries: entries, facts: [:], catalogue: .loaded, now: now, calendar: calendar, locale: en)
+        let year = try #require(stats.year)
+        #expect(year.year == 2026)
+        #expect(year.titles == 2)
+        #expect(year.completed == 1)
     }
 
     @Test("A failed catalogue keeps raw progress and shows no time or genres (never zeros)")

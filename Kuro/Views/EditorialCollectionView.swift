@@ -43,14 +43,16 @@ struct EditorialCollectionView: View {
     @State private var planningFilter: FolioPlanningFilter = .all
     @State private var tonightReshuffle: Int = 0
     @State private var startingPlannedKeys: Set<MediaKey> = []
-    @AppStorage("kuro.folio.density.anime") private var animeDensity: FolioDensity = .index
-    @AppStorage("kuro.folio.density.manga") private var mangaDensity: FolioDensity = .shelf
+    @AppStorage("kuro.folio.density.anime.v2") private var animeDensity: FolioDensity = .shelf
+    @AppStorage("kuro.folio.density.manga.v2") private var mangaDensity: FolioDensity = .shelf
     @State private var isSearching = false
     @State private var searchText = ""
     @FocusState private var searchFocused: Bool
     @State private var isSelecting = false
     @State private var selectedKeys: Set<String> = []
     @State private var showRemoveConfirm = false
+    @State private var showBatchAddToList = false
+    @State private var showCreateListSheet = false
     @State private var notice: FolioNotice?
     @State private var noticeTask: Task<Void, Never>?
     @State private var pendingAdvance: Set<MediaKey> = []
@@ -227,19 +229,14 @@ struct EditorialCollectionView: View {
             let rows = filterVisibleItems(from: allLoaded)
             let plannedPool = plannedPoolItems(from: allLoaded)
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 0) {
-                    header(gutter: gutter, canSelect: !rows.isEmpty, plannedPool: plannedPool)
-                    if upNextShows {
-                        FolioUpNextSection(medium: medium, gutter: gutter, width: width,
-                                           onPlanned: { upNextPlanned($0) },
-                                           onDismissed: { upNextDismissed($0) },
-                                           onPlanFailed: { show(FolioUpNextNotices.failed(german: german)) })
-                            .padding(.top, KuroDesignSpacing.md)
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    topMasthead(gutter: gutter, canSelect: !rows.isEmpty)
+                    Section {
+                        belowStickyContent(rows: rows, plannedPool: plannedPool, width: width, gutter: gutter)
+                        Color.clear.frame(height: KuroDesignSpacing.xl)
+                    } header: {
+                        stickyStatusHeader(gutter: gutter)
                     }
-                    content(rows: rows, width: width, gutter: gutter)
-                        .padding(.top, KuroDesignSpacing.md)
-                        .animation(KuroMotion.playsMotionNow(reduceMotion: reduceMotion) ? .easeOut(duration: 0.16) : nil, value: status)
-                    Color.clear.frame(height: KuroDesignSpacing.xl)
                 }
                 .kuroReadableWidth()
             }
@@ -262,7 +259,8 @@ struct EditorialCollectionView: View {
                     if isSelecting && !selectedKeys.isEmpty {
                         FolioBatchBar(count: selectedKeys.count, medium: medium,
                                       onChangeStatus: { target in Task { await batchChangeStatus(target) } },
-                                      onRemove: { showRemoveConfirm = true })
+                                      onRemove: { showRemoveConfirm = true },
+                                      onAddToList: organiseAvailable ? { showBatchAddToList = true } : nil)
                             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                     }
                 }
@@ -304,11 +302,50 @@ struct EditorialCollectionView: View {
             }
         }
         .kuroNavigationLayer("collection.import", isPresented: $showImportChooser)
+        .sheet(isPresented: $showBatchAddToList) {
+            BatchAddToListSheet(keys: selectedItemKeys()) { listName, added, failed in
+                if failed == 0, added > 0 {
+                    KuroAccessibility.successHaptic()
+                    show(FolioNotice(tone: .confirmation,
+                                     message: OrganiseCopy.addedToList(added, name: listName, german: german),
+                                     actionTitle: nil))
+                } else if failed > 0 && added == 0 {
+                    KuroAccessibility.errorHaptic()
+                    show(FolioNotice(tone: .problem, message: OrganiseCopy.error(.failed, german: german), actionTitle: nil))
+                }
+                withAnimation(KuroMotion.resolve(KuroMotion.contextChange)) {
+                    selectedKeys.removeAll()
+                    isSelecting = false
+                }
+            }
+            .kuroLeavesJourney()
+        }
+        .kuroNavigationLayer("collection.batchList", isPresented: $showBatchAddToList)
+        .sheet(isPresented: $showCreateListSheet) {
+            CustomListNameSheet { name in
+                guard let customLists else { return .unavailable }
+                switch await customLists.create(name: name) {
+                case .success(let created):
+                    routes.openPage(CustomListJourneyPage.page(listId: created.id, name: created.name))
+                    return nil
+                case .failure(let error):
+                    return error
+                }
+            }
+            .kuroLeavesJourney()
+        }
+        .kuroNavigationLayer("collection.newList", isPresented: $showCreateListSheet)
         .onAppear { mountedAccount = collection.accountSession.current }
         // W9: both owners are account-scoped and flag-gated (a disabled switch sends nothing).
         .task(id: collection.accountSession.current?.generation ?? -1) {
             await libraryTags?.load()
             await customLists?.load()
+        }
+        .task(id: "\(customLists?.lists.count ?? 0)|\(customLists?.loadState == .loaded)") {
+            guard let customLists, customLists.loadState == .loaded else { return }
+            customLists.cacheMedia(collection.displayedFeedItems)
+            let previewKeys = customLists.lists.prefix(8).flatMap { $0.items.prefix(3) }
+            await customLists.hydrate(previewKeys)
         }
         .onDisappear {
             mountedAccount = nil
@@ -402,8 +439,12 @@ struct EditorialCollectionView: View {
     // MARK: Header
 
     @ViewBuilder
-    private func header(gutter: CGFloat, canSelect: Bool, plannedPool: [FolioItem]) -> some View {
-        VStack(alignment: .leading, spacing: KuroDesignSpacing.sm) {
+    private func topMasthead(gutter: CGFloat, canSelect: Bool) -> some View {
+        let tagWords: [String] = {
+            guard let libraryTags, libraryTags.loadState == .loaded else { return [] }
+            return libraryTags.allTags(kind: medium, isTracked: { library.isTracked($0) })
+        }()
+        VStack(alignment: .leading, spacing: KuroDesignSpacing.xs) {
             if isImportedView {
                 HStack(alignment: .firstTextBaseline, spacing: KuroDesignSpacing.md) {
                     Text(selectedTag.map { OrganiseCopy.tagged($0) } ?? (german ? "Importierte Titel" : "Imported titles"))
@@ -426,41 +467,87 @@ struct EditorialCollectionView: View {
                 .padding(.horizontal, gutter)
             }
 
-            KuroMediumSwitch(selection: $medium, size: .compact)
-                .padding(.horizontal, gutter)
-                .padding(.top, KuroDesignSpacing.sm)
-
-            if let libraryTags, libraryTags.loadState == .loaded {
-                let words = libraryTags.allTags(kind: medium, isTracked: { library.isTracked($0) })
-                if !words.isEmpty && (!isImportedView || selectedTag != nil) {
-                    FolioTagWords(tags: words, selected: selectedTag, gutter: gutter) { selectTag($0, tags: libraryTags) }
-                }
-            }
-            if let customLists, customLists.loadState == .loaded {
-                FolioListsLink(count: customLists.lists.count, gutter: gutter) {
-                    routes.openPage(CustomListsJourneyPage.page)
-                }
-            }
-
-            if !isImportedView {
-                FolioStatusStrip(selection: $status, counts: counts, medium: medium, gutter: gutter)
-            }
-
-            FolioControlsRow(
+            FolioMastheadRow(
+                medium: $medium,
                 density: density,
                 sort: $sort,
+                tags: tagWords,
+                selectedTag: selectedTag,
                 isSearching: isSearching,
                 isSelecting: isSelecting,
                 canSelect: canSelect,
+                gutter: gutter,
+                groupSeasons: groupSeasonsBinding,
                 onToggleSearch: toggleSearch,
                 onToggleSelect: toggleSelect,
-                gutter: gutter,
-                groupSeasons: groupSeasonsBinding
+                onSelectTag: { tag in
+                    if let libraryTags { selectTag(tag, tags: libraryTags) }
+                },
+                onImport: { showImportChooser = true }
             )
+        }
+    }
 
+    @ViewBuilder
+    private func stickyStatusHeader(gutter: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: KuroDesignSpacing.xs) {
+            if !isImportedView {
+                FolioStatusStrip(selection: $status, counts: counts, medium: medium, gutter: gutter)
+            }
             if isSearching {
                 FolioSearchField(text: $searchText, medium: medium, focused: $searchFocused, gutter: gutter)
                     .transition(.opacity)
+                    .padding(.bottom, 4)
+            }
+            if let selectedTag {
+                HStack {
+                    Button {
+                        if let libraryTags { selectTag(nil, tags: libraryTags) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text("#\(selectedTag)")
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                        }
+                        .font(.kuroMeta(weight: .semibold))
+                        .foregroundStyle(Color.kuroWhite)
+                        .padding(.horizontal, 11)
+                        .frame(minHeight: 30)
+                        .background(Capsule(style: .continuous).fill(Color.kuroControlInk))
+                        .frame(minHeight: 44)
+                    }
+                    .buttonStyle(KuroPressStyle())
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, gutter)
+            }
+            Rectangle()
+                .fill(Color.kuroHairline)
+                .frame(height: 0.5)
+                .padding(.horizontal, gutter)
+        }
+        .background(Color.kuroCanvasPage.opacity(0.96))
+    }
+
+    @ViewBuilder
+    private func belowStickyContent(rows: [FolioItem], plannedPool: [FolioItem], width: CGFloat, gutter: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: KuroDesignSpacing.sm) {
+            if let customLists, customLists.loadState == .loaded, !isImportedView, !isSearching, !isSelecting, status == .watching {
+                FolioListsShelfStrip(
+                    lists: customLists.lists,
+                    media: customLists.media,
+                    gutter: gutter,
+                    onOpenList: { list in
+                        routes.openPage(CustomListJourneyPage.page(listId: list.id, name: list.name))
+                    },
+                    onSeeAll: {
+                        routes.openPage(CustomListsJourneyPage.page)
+                    },
+                    onCreateList: {
+                        showCreateListSheet = true
+                    }
+                )
+                .padding(.top, KuroDesignSpacing.xs)
             }
 
             if status == .completed && !isImportedView {
@@ -479,6 +566,7 @@ struct EditorialCollectionView: View {
                     onOpen: { actions.open($0) },
                     onStart: { startPlanned($0) }
                 )
+                .padding(.top, KuroDesignSpacing.xs)
             }
 
             if let conflict = library.progressConflict {
@@ -495,11 +583,17 @@ struct EditorialCollectionView: View {
                 .padding(.horizontal, gutter)
             }
 
-            Rectangle()
-                .fill(Color.kuroHairline)
-                .frame(height: 0.5)
-                .padding(.horizontal, gutter)
+            if upNextShows {
+                FolioUpNextSection(medium: medium, gutter: gutter, width: width,
+                                   onPlanned: { upNextPlanned($0) },
+                                   onDismissed: { upNextDismissed($0) },
+                                   onPlanFailed: { show(FolioUpNextNotices.failed(german: german)) })
+                    .padding(.top, KuroDesignSpacing.xs)
+            }
+
+            content(rows: rows, width: width, gutter: gutter)
                 .padding(.top, KuroDesignSpacing.xs)
+                .animation(KuroMotion.playsMotionNow(reduceMotion: reduceMotion) ? .easeOut(duration: 0.16) : nil, value: status)
         }
     }
 
@@ -514,6 +608,7 @@ struct EditorialCollectionView: View {
         } else if rows.isEmpty {
             emptyState(hasError: hasError, offline: offline, gutter: gutter)
         } else {
+            let showBadges = isQueryActive || isImportedView
             VStack(alignment: .leading, spacing: KuroDesignSpacing.md) {
                 if hasError || offline {
                     KuroStateView(offline ? .offline(hasCachedContent: true) : .failed(hasCachedContent: true),
@@ -525,12 +620,53 @@ struct EditorialCollectionView: View {
                     : FolioPolicy.partitionHiatusManga(rows, medium: medium, status: status)
                 let primaryRows = hiatusSplit.active.isEmpty ? hiatusSplit.onHiatus : hiatusSplit.active
                 Group {
-                    if density.wrappedValue == .shelf {
-                        FolioShelf(items: primaryRows, medium: medium, width: width, isSelecting: isSelecting,
-                                   selectedKeys: selectedKeys, actions: actions)
-                    } else {
+                    if density.wrappedValue == .index {
                         FolioIndex(items: primaryRows, width: width, isSelecting: isSelecting,
-                                   selectedKeys: selectedKeys, actions: actions)
+                                   selectedKeys: selectedKeys, actions: actions, showStatusPill: showBadges)
+                    } else if density.wrappedValue == .shelf, !isQueryActive, !isImportedView {
+                        let readySplit = FolioPolicy.partitionReadyToWatch(primaryRows, status: status)
+                        if !readySplit.ready.isEmpty && !readySplit.inProgress.isEmpty {
+                            VStack(alignment: .leading, spacing: KuroDesignSpacing.lg) {
+                                VStack(alignment: .leading, spacing: KuroDesignSpacing.xs) {
+                                    HStack {
+                                        Text(medium == .manga
+                                             ? (german ? "BEREIT ZUM LESEN" : "READY TO READ")
+                                             : (german ? "BEREIT ZUM SCHAUEN" : "READY TO WATCH"))
+                                            .kuroKicker()
+                                            .accessibilityAddTraits(.isHeader)
+                                        Spacer()
+                                        Text("\(readySplit.ready.count)")
+                                            .font(.kuroCustom(11, relativeTo: .caption2, maxSize: 18))
+                                            .monospacedDigit()
+                                            .foregroundStyle(Color.kuroMuted)
+                                    }
+                                    .padding(.horizontal, gutter)
+                                    FolioShelf(items: readySplit.ready, medium: medium, width: width, isSelecting: isSelecting,
+                                               selectedKeys: selectedKeys, actions: actions, showStatusBadge: false, density: .shelf)
+                                }
+                                VStack(alignment: .leading, spacing: KuroDesignSpacing.xs) {
+                                    HStack {
+                                        Text(german ? "WEITERMACHEN" : "IN PROGRESS")
+                                            .kuroKicker()
+                                            .accessibilityAddTraits(.isHeader)
+                                        Spacer()
+                                        Text("\(readySplit.inProgress.count)")
+                                            .font(.kuroCustom(11, relativeTo: .caption2, maxSize: 18))
+                                            .monospacedDigit()
+                                            .foregroundStyle(Color.kuroMuted)
+                                    }
+                                    .padding(.horizontal, gutter)
+                                    FolioShelf(items: readySplit.inProgress, medium: medium, width: width, isSelecting: isSelecting,
+                                               selectedKeys: selectedKeys, actions: actions, showStatusBadge: false, density: .shelf)
+                                }
+                            }
+                        } else {
+                            FolioShelf(items: primaryRows, medium: medium, width: width, isSelecting: isSelecting,
+                                       selectedKeys: selectedKeys, actions: actions, showStatusBadge: showBadges, density: .shelf)
+                        }
+                    } else {
+                        FolioShelf(items: primaryRows, medium: medium, width: width, isSelecting: isSelecting,
+                                   selectedKeys: selectedKeys, actions: actions, showStatusBadge: showBadges, density: density.wrappedValue)
                     }
                 }
                 // The density switch is a crossfade, never rows travelling between layouts (§8).
@@ -550,12 +686,12 @@ struct EditorialCollectionView: View {
                         }
                         .padding(.horizontal, gutter)
                         .padding(.top, KuroDesignSpacing.md)
-                        if density.wrappedValue == .shelf {
-                            FolioShelf(items: hiatusSplit.onHiatus, medium: medium, width: width, isSelecting: isSelecting,
-                                       selectedKeys: selectedKeys, actions: actions)
-                        } else {
+                        if density.wrappedValue == .index {
                             FolioIndex(items: hiatusSplit.onHiatus, width: width, isSelecting: isSelecting,
-                                       selectedKeys: selectedKeys, actions: actions)
+                                       selectedKeys: selectedKeys, actions: actions, showStatusPill: showBadges)
+                        } else {
+                            FolioShelf(items: hiatusSplit.onHiatus, medium: medium, width: width, isSelecting: isSelecting,
+                                       selectedKeys: selectedKeys, actions: actions, showStatusBadge: showBadges, density: density.wrappedValue)
                         }
                     }
                 }
@@ -721,10 +857,11 @@ struct EditorialCollectionView: View {
             preserveExisting: refreshLibrary
         )
         guard collection.accountSession.isCurrent(context) else { return }
-        let isAnimeShelf = density.wrappedValue == .shelf && medium == .anime
-        let prefetchBucket = isAnimeShelf ? 1200 : (density.wrappedValue == .shelf ? 640 : 240)
+        customLists?.cacheMedia(collection.displayedFeedItems)
+        let isScenes = density.wrappedValue == .scenes
+        let prefetchBucket = isScenes ? 1200 : (density.wrappedValue == .shelf ? 640 : 240)
         let prefetchURLs = collection.displayedFeedItems.prefix(24).compactMap { item -> URL? in
-            let raw = isAnimeShelf
+            let raw = isScenes
                 ? (collection.feedBanners[MediaKey(kind: item.kind, id: item.id)] ?? item.imageURL)
                 : item.imageURL
             return URL(string: raw ?? "")

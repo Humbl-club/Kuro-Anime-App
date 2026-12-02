@@ -274,8 +274,8 @@ struct AuthView: View {
                 KuroWordmark()
 
                 Text(german
-                     ? "Dein nächster Lieblingsanime\nwartet schon auf dich"
-                     : "Your next favorite anime,\nalready waiting for you")
+                     ? "Deine nächsten Lieblings-Anime & Manga\nwarten schon auf dich"
+                     : "Your next favorite anime & manga,\nalready waiting for you")
                     .font(.kuroCustom(33, weight: .medium, design: .serif, relativeTo: .largeTitle, maxSize: 40))
                     .foregroundStyle(Color.kuroInk)
                     .multilineTextAlignment(.center)
@@ -312,12 +312,29 @@ struct AuthView: View {
                             .stroke(Color.kuroKeyRim, lineWidth: 1)
                     )
 
+                Button {
+                    KuroAccessibility.impactHaptic(.light)
+                    mode = .signIn
+                    goToEmail()
+                } label: {
+                    Text(german ? "Schon ein Konto? Anmelden" : "Already have an account? Sign in")
+                        .font(.kuroMeta(weight: .medium))
+                        .foregroundStyle(Color.kuroInkSecondary)
+                        .underline()
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isWorking)
+                .accessibilityIdentifier("welcome.signIn")
+
                 AuthLegalLine(context: .welcome)
-                    .padding(.top, 6)
+                    .padding(.top, 2)
                     .padding(.horizontal, 12)
             }
             .padding(.horizontal, 28)
-            .padding(.bottom, max(18, geo.safeAreaInsets.bottom + 8))
+            .kuroReadableWidth()
+            .padding(.bottom, max(28, geo.safeAreaInsets.bottom + 14))
         }
     }
 
@@ -526,7 +543,35 @@ struct AuthView: View {
                             .disabled(isWorking)
                             .padding(.top, 8)
                             .modifier(AuthStaggerEnter(revealed: show, delay: 0.35))
-                        } else {
+                        }
+
+                        if entry != .welcome {
+                            VStack(spacing: 14) {
+                                HStack(spacing: 12) {
+                                    Rectangle()
+                                        .fill(Color.kuroHairline)
+                                        .frame(height: 0.5)
+                                    Text(german ? "oder" : "or")
+                                        .font(.kuroMeta())
+                                        .foregroundStyle(Color.kuroInkQuiet)
+                                    Rectangle()
+                                        .fill(Color.kuroHairline)
+                                        .frame(height: 0.5)
+                                }
+
+                                appleButton
+                                    .frame(height: 52)
+                                    .clipShape(Capsule())
+                                    .overlay(
+                                        Capsule()
+                                            .stroke(Color.kuroKeyRim, lineWidth: 1)
+                                    )
+                            }
+                            .padding(.top, mode == .signIn ? 10 : 20)
+                            .modifier(AuthStaggerEnter(revealed: show, delay: 0.35))
+                        }
+
+                        if mode != .signIn {
                             AuthLegalLine(context: .signUp)
                                 .padding(.top, 16)
                                 .modifier(AuthStaggerEnter(revealed: show, delay: 0.35))

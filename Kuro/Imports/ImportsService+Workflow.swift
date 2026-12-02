@@ -182,13 +182,31 @@ extension ImportsService {
             try self.checkWorkflow(origin)
             var local = original
             while local.appliedDecisionCount < decisions.count {
+                self.importProgress = ImportProgress(
+                    stage: .saving,
+                    completed: local.appliedDecisionCount,
+                    total: decisions.count,
+                    provider: local.selection.provider
+                )
                 let start = local.appliedDecisionCount
                 let chunk = Array(decisions[start..<min(start + 100, decisions.count)])
                 let outcome: ImportOutcome = try await self.workflowRPC("apply_import_chunk_v2",
                     ImportApplyInput(p_job_id: jobId, p_action_id: local.actionId, p_decisions: chunk), origin: origin)
                 local.outcome = outcome; local.appliedDecisionCount += chunk.count
+                self.importProgress = ImportProgress(
+                    stage: .saving,
+                    completed: local.appliedDecisionCount,
+                    total: decisions.count,
+                    provider: local.selection.provider
+                )
                 try await self.saveWorkflow(local, origin: origin)
             }
+            self.importProgress = ImportProgress(
+                stage: .finalizing,
+                completed: decisions.count,
+                total: decisions.count,
+                provider: local.selection.provider
+            )
             local.phase = .finalizing
             try await self.saveWorkflow(local, origin: origin)
             let finished: ImportOutcome = try await self.workflowRPC("finish_library_import_v2", ImportJobInput(p_job_id: jobId), origin: origin)

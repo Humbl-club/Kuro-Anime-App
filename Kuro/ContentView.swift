@@ -28,12 +28,9 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Root View with Launch
+// MARK: - Root View
 struct KuroRootView: View {
     @Binding var pendingDeepLink: DeepLink?
-    @State private var showLaunchOverlay = true
-    @State private var launchOpacity: Double = 1
-    @State private var launchDismissTask: Task<Void, Never>? = nil
     /// The app root's presenter + deep-link collapse (navigation contract N10; UI state only).
     @State private var navigation = KuroNavigationCoordinator()
     /// The session's open/closed sections (navigation contract F3; UI state only).
@@ -45,38 +42,12 @@ struct KuroRootView: View {
     @Environment(ReleasesStore.self) private var releases: ReleasesStore?
 
     var body: some View {
-        ZStack {
-            KuroMainView(pendingDeepLink: $pendingDeepLink)
-                // The app root's presentation context: pages open as journeys over the pager, and
-                // `\.kuroNavigation` gives KuroMainView's deep links their collapse.
-                .kuroRootNavigation(navigation)
-                .environment(\.kuroFoldMemory, foldMemory)
-                .environment(\.kuroLowPowerMode, lowPowerMode)
-
-            if showLaunchOverlay {
-                KuroLaunchView()
-                    .opacity(launchOpacity)
-                    .transition(.opacity)
-                    .onAppear {
-                        launchDismissTask?.cancel()
-                        launchOpacity = 1
-                        launchDismissTask = Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 160_000_000)
-                            guard !Task.isCancelled else { return }
-                            withAnimation(.easeOut(duration: 0.25)) {
-                                launchOpacity = 0
-                            }
-                            try? await Task.sleep(nanoseconds: 260_000_000)
-                            guard !Task.isCancelled else { return }
-                            showLaunchOverlay = false
-                        }
-                    }
-                    .onDisappear {
-                        launchDismissTask?.cancel()
-                        launchDismissTask = nil
-                    }
-            }
-        }
+        KuroMainView(pendingDeepLink: $pendingDeepLink)
+            // The app root's presentation context: pages open as journeys over the pager, and
+            // `\.kuroNavigation` gives KuroMainView's deep links their collapse.
+            .kuroRootNavigation(navigation)
+            .environment(\.kuroFoldMemory, foldMemory)
+            .environment(\.kuroLowPowerMode, lowPowerMode)
         // Keeps every Kuro type role in step with the user's text size while the app runs.
         .kuroDynamicTypeScale()
         .task {
@@ -118,18 +89,6 @@ struct KuroRootView: View {
     }
 }
 
-// MARK: - Launch View
-/// The launch overlay: the branded page loader (spec §5.4), the KURO wordmark settling letter by
-/// letter above the scrub line. Reduce Motion and Low Power show it composed.
-struct KuroLaunchView: View {
-    var body: some View {
-        ZStack {
-            Color.kuroCanvasPage.ignoresSafeArea()
-            KuroLoadingView(scope: .page)
-        }
-    }
-}
-
 // MARK: - Main View
 struct KuroMainView: View {
     @Binding var pendingDeepLink: DeepLink?
@@ -151,6 +110,7 @@ struct KuroMainView: View {
     @Environment(\.kuroNavigation) private var navigation
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     enum Section: Int, CaseIterable {
         case taste, concierge, discover, browse, collection, clubs, home
@@ -423,6 +383,55 @@ struct KuroMainView: View {
     }
 
     @ViewBuilder
+    private func sectionPageView(for section: Section) -> some View {
+        KuroSectionPageContent(
+            section: section,
+            isCurrent: selection == section,
+            isGuest: guest?.isGuest == true,
+            pendingConciergePrompt: pendingConciergePrompt,
+            pendingJoinCode: $pendingJoinCode,
+            onOpenImport: { showProfileSheet = true },
+            onFindTitle: { kind in
+                pendingSearchScope = kind == "manga" ? .manga : .anime
+                searchSession += 1
+                showSearchSheet = true
+            },
+            onOpenCollection: {
+                selection = .collection
+                mountedSections.insert(.collection)
+            },
+            onOpenBrowse: {
+                guard swipeOrder.contains(.browse) else { return }
+                selection = .browse
+                mountedSections.insert(.browse)
+            },
+            onImportNavigation: navigateFromImport,
+            onExploreTaste: {
+                guard swipeOrder.contains(.taste) else { return }
+                selection = .taste
+                mountedSections.insert(.taste)
+            },
+            onOpenClubs: {
+                guard swipeOrder.contains(.clubs) else { return }
+                selection = .clubs
+                mountedSections.insert(.clubs)
+            },
+            homeNewAccountLatch: homeNewAccountLatch,
+            tasteMedium: $tasteMedium,
+            discoverIssue: $discoverIssue,
+            discoverScroll: $discoverScroll,
+            discoverTopTick: discoverTopTick,
+            sectionTopTicks: sectionTopTicks,
+            onDiscoverSearch: {
+                guard !pagerTapGate.isSuppressed else { return }
+                pendingSearchScope = discoverIssue == .manga ? .manga : (discoverIssue == .anime ? .anime : .all)
+                searchSession += 1
+                showSearchSheet = true
+            }
+        )
+    }
+
+    @ViewBuilder
     private var mainHeader: some View {
         if !hidesHeaderForConcierge {
             KuroHeaderNew(
@@ -448,18 +457,54 @@ struct KuroMainView: View {
     }
 
     var body: some View {
+        let currentCanvasColor = selection.canvas(
+            mangaHome: home.medium == "manga",
+            mangaTaste: tasteMedium == .manga,
+            mangaDiscover: discoverIssue == .manga
+        )
         ZStack {
-            backgroundCanvas
+            if horizontalSizeClass == .regular {
+                KuroIPadShell(
+                    selection: $selection,
+                    order: swipeOrder,
+                    hasUnseenClubActivity: clubs.hasUnseenClubActivity,
+                    backgroundCanvas: homeInvitation ? Color.clear : currentCanvasColor,
+                    onSelectSection: { target in
+                        pageChosen = true
+                        selection = target
+                        mountedSections.insert(target)
+                    },
+                    onOpenSearch: {
+                        pendingSearchScope = flags.seriesHomeNativeV1Enabled
+                            ? (home.medium == "manga" ? .manga : .anime)
+                            : .all
+                        searchSession += 1
+                        showSearchSheet = true
+                    },
+                    onOpenProfile: {
+                        showProfileSheet = true
+                    }
+                ) { section in
+                    ZStack {
+                        if homeInvitation && section == .home {
+                            backgroundCanvas
+                        }
+                        sectionPageView(for: section)
+                            .kuroReadableWidth()
+                    }
+                }
+            } else {
+                backgroundCanvas
 
-            VStack(spacing: 0) {
-                mainHeader
+                VStack(spacing: 0) {
+                    mainHeader
 
-                // Header-driven pager: keeps sections mounted once visited.
-	                GeometryReader { pagerProxy in
-	                    KuroSectionPager(
-	                        selection: $selection,
-	                        mountedSections: $mountedSections,
-	                        order: swipeOrder,
+                    // Header-driven pager: keeps sections mounted once visited.
+                    GeometryReader { pagerProxy in
+                        KuroSectionPager(
+                            selection: $selection,
+                            mountedSections: $mountedSections,
+                            order: swipeOrder,
                             suppressCardTaps: suppressCardTaps,
                             tapGate: pagerTapGate,
                             pendingConciergePrompt: pendingConciergePrompt,
@@ -509,12 +554,13 @@ struct KuroMainView: View {
                             dragState: pagerDrag,
                             onScrollBegan: { handlePagerScrollBegan() },
                             onScrollIdle: { handlePagerScrollIdle() }
-	                    )
-                    .offset(x: edgeBounceOffset)
-                    .background(Color.clear)
-                    // Extend the pager to the screen's bottom edge; individual sections restore
-                    // `bottomInset` cleanly inside the pager.
-                    .ignoresSafeArea(.container, edges: .bottom)
+                        )
+                        .offset(x: edgeBounceOffset)
+                        .background(Color.clear)
+                        // Extend the pager to the screen's bottom edge; individual sections restore
+                        // `bottomInset` cleanly inside the pager.
+                        .ignoresSafeArea(.container, edges: .bottom)
+                    }
                 }
             }
         }
@@ -1116,6 +1162,8 @@ private struct KuroSectionPager: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scrolledSection: Section?
     @State private var hasAppeared = false
+    @State private var hasAlignedInitial = false
+    @State private var lastOffsetX: CGFloat = 0
 
     init(
         selection: Binding<Section>,
@@ -1176,80 +1224,100 @@ private struct KuroSectionPager: View {
         order.firstIndex(of: selection) ?? 0
     }
 
+    @MainActor
+    private func align(to target: Section, width: CGFloat, proxy: ScrollViewProxy, animated: Bool) {
+        let expectedX = CGFloat(order.firstIndex(of: target) ?? 0) * width
+        if animated && hasAppeared && !reduceMotion {
+            withAnimation(.snappy(duration: 0.30, extraBounce: 0)) {
+                scrolledSection = target
+                proxy.scrollTo(target, anchor: .leading)
+            }
+        } else {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                scrolledSection = target
+                proxy.scrollTo(target, anchor: .leading)
+            }
+            dragState.contentOffsetX = expectedX
+        }
+    }
+
     var body: some View {
         GeometryReader { geo in
-            let width = max(1, geo.size.width)
-            let height = max(1, geo.size.height)
+            let width = geo.size.width
+            let height = geo.size.height
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
-                    ForEach(order, id: \.self) { section in
-                        page(for: section)
-                            // Restore the bottom safe-area inset for every pager section so bottom
-                            // toasts and scroll ends clear the Home Indicator cleanly.
-                            .padding(.bottom, bottomInset)
-                            .frame(width: width, height: height)
-                            .id(section)
-                            .accessibilityHidden(section != selection)
+            if width <= 1 || height <= 1 {
+                Color.kuroBackground
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 0) {
+                            ForEach(order, id: \.self) { section in
+                                page(for: section)
+                                    // Restore the bottom safe-area inset for every pager section so bottom
+                                    // toasts and scroll ends clear the Home Indicator cleanly.
+                                    .padding(.bottom, bottomInset)
+                                    .frame(width: width, height: height)
+                                    .id(section)
+                                    .accessibilityHidden(section != selection)
+                            }
+                        }
+                        .scrollTargetLayout()
                     }
-                }
-                .scrollTargetLayout()
-            }
-            .scrollTargetBehavior(.paging)
-            .scrollPosition(id: $scrolledSection)
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .onScrollGeometryChange(for: CGFloat.self) { scrollGeo in
-                scrollGeo.contentOffset.x
-            } action: { _, newOffsetX in
-                guard !reduceMotion else { return }
-                if abs(dragState.contentOffsetX - newOffsetX) >= 0.5 {
-                    dragState.contentOffsetX = newOffsetX
-                }
-            }
-            .onScrollPhaseChange { _, newPhase in
-                let active = newPhase != .idle
-                dragState.isScrolling = active
-                if active {
-                    onScrollBegan()
-                } else {
-                    dragState.contentOffsetX = CGFloat(selectionIndex) * width
-                    onScrollIdle()
-                }
-            }
-            .onAppear {
-                if scrolledSection != selection {
-                    scrolledSection = selection
-                }
-                dragState.contentOffsetX = CGFloat(selectionIndex) * width
-                hasAppeared = true
-            }
-            .onChange(of: scrolledSection) { _, newValue in
-                guard let newValue, newValue != selection else { return }
-                selection = newValue
-                KuroAccessibility.impactHaptic(.light)
-            }
-            .onChange(of: selection) { _, newValue in
-                guard scrolledSection != newValue else { return }
-                if !mountedSections.contains(newValue) {
-                    mountedSections.insert(newValue)
-                }
-                if reduceMotion || !hasAppeared {
-                    scrolledSection = newValue
-                } else {
-                    withAnimation(.snappy(duration: 0.30, extraBounce: 0)) {
-                        scrolledSection = newValue
+                    .scrollTargetBehavior(.paging)
+                    .scrollPosition(id: $scrolledSection)
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .onScrollGeometryChange(for: CGFloat.self) { scrollGeo in
+                        scrollGeo.contentOffset.x
+                    } action: { _, newOffsetX in
+                        lastOffsetX = newOffsetX
+                        guard !reduceMotion else { return }
+                        if abs(dragState.contentOffsetX - newOffsetX) >= 0.5 {
+                            dragState.contentOffsetX = newOffsetX
+                        }
                     }
+                    .onScrollPhaseChange { _, newPhase in
+                        let active = newPhase != .idle
+                        dragState.isScrolling = active
+                        if active {
+                            onScrollBegan()
+                        } else {
+                            dragState.contentOffsetX = CGFloat(selectionIndex) * width
+                            onScrollIdle()
+                        }
+                    }
+                    .task(id: "\(Int(width.rounded()))-\(order.map(\.rawValue))") {
+                        align(to: selection, width: width, proxy: proxy, animated: false)
+                        await Task.yield()
+                        guard !Task.isCancelled else { return }
+                        let expectedX = CGFloat(selectionIndex) * width
+                        if abs(lastOffsetX - expectedX) > 1 {
+                            align(to: selection, width: width, proxy: proxy, animated: false)
+                        }
+                        hasAppeared = true
+                        hasAlignedInitial = true
+                    }
+                    .onChange(of: scrolledSection) { _, newValue in
+                        guard hasAlignedInitial, let newValue, newValue != selection else { return }
+                        selection = newValue
+                        KuroAccessibility.impactHaptic(.light)
+                    }
+                    .onChange(of: selection) { _, newValue in
+                        if !mountedSections.contains(newValue) {
+                            mountedSections.insert(newValue)
+                        }
+                        let expectedX = CGFloat(order.firstIndex(of: newValue) ?? 0) * width
+                        if scrolledSection != newValue || (!dragState.isScrolling && abs(lastOffsetX - expectedX) > 1) {
+                            align(to: newValue, width: width, proxy: proxy, animated: hasAlignedInitial)
+                        }
+                    }
+                    .environment(\.kuroSuppressCardTaps, false)
+                    .environment(\.kuroPagerTapGate, tapGate)
+                    .modifier(KuroPagerTapGateModifier(gate: tapGate))
                 }
             }
-            .onChange(of: order) { _, _ in
-                if scrolledSection != selection {
-                    scrolledSection = selection
-                }
-                dragState.contentOffsetX = CGFloat(selectionIndex) * width
-            }
-            .environment(\.kuroSuppressCardTaps, false)
-            .environment(\.kuroPagerTapGate, tapGate)
-            .modifier(KuroPagerTapGateModifier(gate: tapGate))
         }
     }
 
@@ -1257,11 +1325,67 @@ private struct KuroSectionPager: View {
     private func page(for section: Section) -> some View {
         // Visited sections and pre-warmed neighbors stay warm while off-screen pages wait until scroll settles.
         if mountedSections.contains(section) {
-            Group {
-                if guest?.isGuest == true, GuestPager.invitationSections.contains(section) {
-                    // W5: Taste, Home, Collection and Clubs are accounts' pages; a guest sees an invitation.
-                    GuestInvitationPage(section: section)
-                } else {
+            KuroSectionPageContent(
+                section: section,
+                isCurrent: selection == section,
+                isGuest: guest?.isGuest == true,
+                pendingConciergePrompt: pendingConciergePrompt,
+                pendingJoinCode: $pendingJoinCode,
+                onOpenImport: onOpenImport,
+                onFindTitle: onFindTitle,
+                onOpenCollection: onOpenCollection,
+                onOpenBrowse: onOpenBrowse,
+                onImportNavigation: onImportNavigation,
+                onExploreTaste: onExploreTaste,
+                onOpenClubs: onOpenClubs,
+                homeNewAccountLatch: homeNewAccountLatch,
+                tasteMedium: $tasteMedium,
+                discoverIssue: $discoverIssue,
+                discoverScroll: $discoverScroll,
+                discoverTopTick: discoverTopTick,
+                sectionTopTicks: sectionTopTicks,
+                onDiscoverSearch: onDiscoverSearch
+            )
+            // iPad: a readable centred column inside the full-width page (spec D3). iPhone: unchanged.
+            .kuroReadableWidth()
+            // Which pager page this is: the release alert offer slot draws only on the selected one (W3a).
+            .environment(\.kuroPagerSection, section)
+        } else {
+            // Placeholder keeps layout stable without triggering `.task` in heavy pages.
+            Color.kuroBackground
+        }
+    }
+}
+
+private struct KuroSectionPageContent: View {
+    typealias Section = KuroMainView.Section
+
+    let section: Section
+    let isCurrent: Bool
+    let isGuest: Bool
+    var pendingConciergePrompt: String?
+    @Binding var pendingJoinCode: String?
+    var onOpenImport: () -> Void
+    var onFindTitle: (String) -> Void
+    var onOpenCollection: () -> Void
+    var onOpenBrowse: () -> Void
+    var onImportNavigation: (ImportResultDestination) -> Void
+    var onExploreTaste: () -> Void
+    var onOpenClubs: () -> Void
+    var homeNewAccountLatch: Bool?
+    @Binding var tasteMedium: MediaKind
+    @Binding var discoverIssue: EditorialDiscoverView.DiscoverMediaTypeFilter
+    @Binding var discoverScroll: ScrollPosition
+    var discoverTopTick: Int
+    var sectionTopTicks: [Section: Int]
+    var onDiscoverSearch: () -> Void
+
+    var body: some View {
+        Group {
+            if isGuest, GuestPager.invitationSections.contains(section) {
+                // W5: Taste, Home, Collection and Clubs are accounts' pages; a guest sees an invitation.
+                GuestInvitationPage(section: section)
+            } else {
                 switch section {
                 case .taste:
                     TastePicksView(medium: $tasteMedium, scrollToTopTick: sectionTopTicks[.taste, default: 0])
@@ -1276,7 +1400,7 @@ private struct KuroSectionPager: View {
                                   onImportNavigation: onImportNavigation)
                 case .discover:
                     EditorialDiscoverView(issue: $discoverIssue, scrollPosition: $discoverScroll,
-                                          isCurrent: selection == .discover, scrollToTopTick: discoverTopTick,
+                                          isCurrent: isCurrent, scrollToTopTick: discoverTopTick,
                                           onOpenSearch: onDiscoverSearch)
                 case .browse:
                     BrowseView()
@@ -1287,15 +1411,7 @@ private struct KuroSectionPager: View {
                     ClubsView(pendingJoinCode: $pendingJoinCode,
                               scrollToTopTick: sectionTopTicks[.clubs, default: 0])
                 }
-                }
             }
-            // iPad: a readable centred column inside the full-width page (spec D3). iPhone: unchanged.
-            .kuroReadableWidth()
-            // Which pager page this is: the release alert offer slot draws only on the selected one (W3a).
-            .environment(\.kuroPagerSection, section)
-        } else {
-            // Placeholder keeps layout stable without triggering `.task` in heavy pages.
-            Color.kuroBackground
         }
     }
 }

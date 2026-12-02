@@ -11,7 +11,12 @@ import {
   takePage,
 } from "./lines.ts";
 import { selectListSource } from "./list_policy.ts";
-import { fetchAniListPage, type AniListFetch } from "./paging.ts";
+import {
+  AniListUpstreamError,
+  type AniListUserOptions,
+  type AniListFetch,
+  fetchAniListPage,
+} from "./paging.ts";
 import { libraryItem } from "./structured.ts";
 
 export type RequestBody = {
@@ -52,7 +57,7 @@ function asBody(raw: unknown): Partial<RequestBody> {
 
 export async function runAnilistImport(
   rawInput: unknown,
-  deps: { fetch: AniListFetch },
+  deps: { fetch: AniListFetch; sleep?: (ms: number) => Promise<void> },
 ): Promise<Response> {
   try {
     const raw = asBody(rawInput);
@@ -122,11 +127,14 @@ export async function runAnilistImport(
       } catch { return json({success:false,error:"Invalid provider cursor"},{status:400}); }
     }
     const cursorFor = (typeIndex: number, page: number, offset: number) => btoa(JSON.stringify({username,types:uniqueTypes,statuses:uniqueStatuses,typeIndex,page,offset}));
+    let cachedUserOptions: AniListUserOptions = null;
+    let didQueryUserOptions = false;
+    let fetchedPages = 0;
     for (; typeIndex < uniqueTypes.length; typeIndex++) {
       const t = uniqueTypes[typeIndex];
       let page = firstPage; firstPage = 1;
       while (true) {
-        const { entries, hasNextPage } = await fetchAniListPage(
+        const { entries, hasNextPage, userOptions } = await fetchAniListPage(
           deps.fetch,
           username,
           t,
@@ -134,7 +142,17 @@ export async function runAnilistImport(
           page,
           perPage,
           raw.stream ? "MEDIA_ID" : "UPDATED_TIME_DESC",
+          {
+            cachedUserOptions,
+            includeUserOptions: !didQueryUserOptions,
+            sleep: deps.sleep,
+          },
         );
+        didQueryUserOptions = true;
+        fetchedPages += 1;
+        if (userOptions && cachedUserOptions === null) {
+          cachedUserOptions = userOptions;
+        }
         const offset = pageOffset; pageOffset = 0;
         const taken = takePage(entries.slice(offset), total, maxItems, hasNextPage);
         for (const e of taken.entries) {
@@ -174,9 +192,17 @@ export async function runAnilistImport(
       sampleItems,
       libraryItems,
       types: uniqueTypes, statuses: uniqueStatuses,
-      ...(raw.stream ? { nextCursor, sourceExhausted: nextCursor === null } : {}),
+      ...(raw.stream ? { nextCursor, sourceExhausted: nextCursor === null, fetchedPages } : {}),
     });
   } catch (e) {
+    if (e instanceof AniListUpstreamError) {
+      return json({
+        success: false,
+        code: e.code,
+        error: e.message.slice(0, 400),
+        ...(e.retryAfterSeconds != null ? { retryAfter: e.retryAfterSeconds } : {}),
+      }, { status: e.status });
+    }
     const msg = (e instanceof Error ? e.message : String(e)).slice(0, 400);
     return json({ success: false, error: msg }, { status: 500 });
   }

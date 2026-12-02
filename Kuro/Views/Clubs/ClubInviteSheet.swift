@@ -11,9 +11,15 @@ struct ClubInviteSheet: View {
     let clubName: String
     let code: String
     var clubId: String? = nil
+    var description: String? = nil
+    var crest: String? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var didCopy = false
+
+    private var resolvedCrest: ClubCrest {
+        ClubCrestStore.resolvedCrest(server: crest, clubId: clubId)
+    }
 
     var body: some View {
         let german = KuroLocale.isGerman
@@ -45,6 +51,24 @@ struct ClubInviteSheet: View {
                         }
                         .buttonStyle(HomeContactStyle())
                     }
+
+                    Button {
+                        KuroAccessibility.impactHaptic(.light)
+                        KuroShareCardRenderer.presentClubInviteCard(
+                            clubName: clubName,
+                            description: description,
+                            inviteCode: code,
+                            crest: resolvedCrest,
+                            german: german
+                        )
+                    } label: {
+                        Label(
+                            KuroLocale.text("Share invite card", "Einladungskarte teilen"),
+                            systemImage: "rectangle.portrait.on.rectangle.portrait"
+                        )
+                        .modifier(ClubPaperKeyFace())
+                    }
+                    .buttonStyle(HomeContactStyle())
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
@@ -69,7 +93,7 @@ struct ClubInviteSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 10) {
-                    ClubSeal(ring: ClubSeal.compactRing, crest: ClubCrestStore.crest(for: clubId))
+                    ClubSeal(ring: ClubSeal.compactRing, crest: resolvedCrest)
                         .accessibilityHidden(true)
                     Text(KuroLocale.text("PRIVATE SCREENING PASS", "PRIVATER CLUB-PASS"))
                         .font(.kuroCustom(9, weight: .medium, relativeTo: .caption2, maxSize: 16))

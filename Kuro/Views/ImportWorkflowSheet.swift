@@ -23,6 +23,7 @@ struct ImportWorkflowSheet: View {
     @State private var confirmStop = false
     @State private var confirmUndo = false
     @State private var reviewGroup: ReviewGroup?
+    @State private var searchQuery = ""
 
     private enum ReviewGroup: String, CaseIterable {
         case new, existing, changes, needsReview
@@ -100,6 +101,7 @@ struct ImportWorkflowSheet: View {
         .onDisappear { model.close() }
         .onChange(of: imports.accountSession.current) { _, _ in model.close(); dismiss() }
         .onChange(of: reviewUpdates) { _, enabled in if !enabled { model.approval = ImportReviewApproval() } }
+        .onChange(of: searchQuery) { _, _ in visibleCount = 50 }
         .sheet(item: $matchingItem) { item in
             ImportCatalogMatchPicker(imports: imports, item: item) { mediaId in
                 matchingItem = nil
@@ -162,7 +164,17 @@ struct ImportWorkflowSheet: View {
                     .accessibilityIdentifier("import.projection.pending")
             }
             if model.busy || imports.importBusy {
-                KuroStateView(.loading, title: german ? "Import läuft." : "Working on this import.", layout: .inline)
+                VStack(alignment: .leading, spacing: 6) {
+                    KuroStateView(
+                        .loading,
+                        title: imports.importProgress.map { ImportCopy.progressLabel($0, german: german) }
+                            ?? (german ? "Import läuft." : "Working on this import."),
+                        layout: .inline
+                    )
+                    if imports.importProgress != nil {
+                        KuroScrubLine()
+                    }
+                }
             }
         }
         .accessibilityElement(children: .contain)
@@ -204,6 +216,24 @@ struct ImportWorkflowSheet: View {
                 ImportCheckRow(title: g ? "Änderungen an vorhandenen Titeln prüfen" : "Review updates to existing titles",
                                isOn: $reviewUpdates)
                     .disabled(model.busy || imports.importBusy)
+                if model.items.contains(where: { $0.disposition == .changes }) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 14) {
+                            ImportRefineWord(title: g ? "Kuro behalten" : "Keep Kuro", isSelected: false) {
+                                model.applyPreset(.keepAll)
+                            }
+                            ImportRefineWord(title: g ? "Fortschritt übernehmen" : "Source ahead", isSelected: false) {
+                                reviewUpdates = true
+                                model.applyPreset(.sourceAhead)
+                            }
+                            ImportRefineWord(title: g ? "Alle Änderungen" : "All changes", isSelected: false) {
+                                reviewUpdates = true
+                                model.applyPreset(.allChanged)
+                            }
+                        }
+                    }
+                    .disabled(model.busy || imports.importBusy)
+                }
                 KuroInkButton(g ? "Geprüfte Auswahl speichern" : "Save reviewed choices", isLoading: model.busy) {
                     Task { await model.apply() }
                 }
@@ -332,8 +362,15 @@ struct ImportWorkflowSheet: View {
     }
 
     @ViewBuilder private func titlePages(_ job: ImportOutcome) -> some View {
-        if !model.items.isEmpty {
-            let g = german
+        let g = german
+        if job.phase == .reviewing, model.reviewReady, model.items.isEmpty {
+            KuroStateView(
+                .empty,
+                title: g ? "Keine Titel gefunden." : "No titles to review.",
+                message: g ? "Die ausgewählte Quelle enthält keine passenden Einträge." : "The selected source didn't return matching entries.",
+                layout: .inline
+            )
+        } else if !model.items.isEmpty {
             Text(job.phase == .reviewing ? (g ? "Titel zum Prüfen" : "Titles to review") : (g ? "Ergebnis je Titel" : "Results by title"))
                 .kuroRoleText(.title)
                 .foregroundStyle(Color.kuroInk)
@@ -352,13 +389,24 @@ struct ImportWorkflowSheet: View {
                     }
                 }
             }
-            let displayed = model.items.filter { job.phase != .reviewing || reviewGroup?.includes($0) != false }
+            if model.items.count > 8 {
+                TextField(g ? "Nach Titel filtern" : "Filter titles", text: $searchQuery)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .importGlanceField()
+            }
+            let needle = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            let displayed = model.items.filter { item in
+                let groupMatch = job.phase != .reviewing || reviewGroup?.includes(item) != false
+                let queryMatch = needle.isEmpty || item.title.localizedCaseInsensitiveContains(needle)
+                return groupMatch && queryMatch
+            }
             LazyVStack(alignment: .leading, spacing: KuroDesignSpacing.md) {
                 ForEach(Array(displayed.prefix(visibleCount))) { item in reviewRow(item, job: job) }
             }
             if displayed.count > visibleCount {
                 let next = min(50, displayed.count - visibleCount)
-                textAction(german ? "Nächste \(next) Titel zeigen" : "Show the next \(next) titles") { visibleCount += 50 }
+                textAction(g ? "Nächste \(next) Titel zeigen" : "Show the next \(next) titles") { visibleCount += 50 }
                     .accessibilityIdentifier("import.titles.next")
             }
         }
@@ -414,8 +462,9 @@ struct ImportWorkflowSheet: View {
                     }
                 }
                 if !item.incoming.unavailableFields.isEmpty {
-                    Text(g ? "Diese Quelle liefert nicht: \(item.incoming.unavailableFields.joined(separator: ", ")). Fehlende Werte löschen nie etwas in Kuro."
-                           : "This source doesn't provide: \(item.incoming.unavailableFields.joined(separator: ", ")). Missing values never clear anything in Kuro.")
+                    let missing = ImportCopy.unavailableFieldsSummary(item.incoming.unavailableFields, german: g)
+                    Text(g ? "Diese Quelle liefert nicht: \(missing). Fehlende Werte löschen nie etwas in Kuro."
+                           : "This source doesn't provide: \(missing). Missing values never clear anything in Kuro.")
                         .font(.kuroMeta()).foregroundStyle(Color.kuroInkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -506,6 +555,7 @@ enum ImportFieldCopy {
         case .dates: return g ? "Start- und Enddatum" : "start and finish dates"
         case .memberships: return g ? "Listen" : "list memberships"
         case .sourceOptions: return g ? "Listenoptionen der Quelle" : "source list options"
+        case .tags: return g ? "Tags" : "tags"
         }
     }
     static func presentFields(in values: ImportValues) -> [ImportField] {
@@ -521,6 +571,7 @@ enum ImportFieldCopy {
             case .dates: return values.startedRaw != nil || values.finishedRaw != nil
             case .memberships: return values.customLists != nil
             case .sourceOptions: return values.sourceListOptions != nil || values.hiddenFromStatusLists != nil
+            case .tags: return !(values.tags ?? []).isEmpty
             }
         }
     }
@@ -532,7 +583,7 @@ enum ImportFieldCopy {
         let none = g ? "Nicht angegeben" : "Not provided"
         guard let values else { return none }
         switch field {
-        case .status: return values.status ?? none
+        case .status: return values.status.map { ImportCopy.statusLabel($0, german: g) } ?? none
         case .progress: return values.progress.map { "\($0)\(values.progressLabel.map { " (\($0))" } ?? "")" } ?? none
         case .score:
             let kuro = values.normalizedRating.map(String.init) ?? (g ? "ohne Wertung" : "unrated")
@@ -550,8 +601,35 @@ enum ImportFieldCopy {
             let hidden = values.hiddenFromStatusLists.map {
                 $0 ? (g ? "In Statuslisten versteckt" : "Hidden from status lists") : (g ? "In Statuslisten sichtbar" : "Visible in status lists")
             }
-            let parts = [values.sourceListOptions, hidden].compactMap { $0 }
+            let readable = values.sourceListOptions.flatMap { readableSourceOptions($0, german: g) }
+            let parts = [readable, hidden].compactMap { $0 }
             return parts.isEmpty ? none : parts.joined(separator: " · ")
+        case .tags:
+            return (values.tags ?? []).isEmpty ? none : (values.tags ?? []).joined(separator: ", ")
         }
+    }
+
+    static func readableSourceOptions(_ raw: String, german: Bool) -> String? {
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        var parts: [String] = []
+        if let scoreFormat = obj["scoreFormat"] as? String {
+            let fmt: String
+            switch scoreFormat {
+            case "POINT_100": fmt = german ? "100-Punkte-Wertung" : "100-point scale"
+            case "POINT_10_DECIMAL": fmt = german ? "10er-Dezimalskala" : "10-point decimal scale"
+            case "POINT_10": fmt = german ? "10-Punkte-Skala" : "10-point scale"
+            case "POINT_5": fmt = german ? "5-Sterne-Skala" : "5-star scale"
+            case "POINT_3": fmt = german ? "3-Punkte-Skala" : "3-point scale"
+            default: fmt = scoreFormat.replacingOccurrences(of: "_", with: " ").lowercased()
+            }
+            parts.append(fmt)
+        }
+        if let customLists = obj["customLists"] as? [String], !customLists.isEmpty {
+            parts.append(german ? "\(customLists.count) eigene Listen" : "\(customLists.count) custom lists")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }

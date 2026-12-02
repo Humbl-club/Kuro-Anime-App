@@ -71,6 +71,11 @@ private func eightReleases(german: Bool = false) -> [WidgetReleaseItem] {
 @MainActor
 @Suite("Widget content (DSwidget): rows, states, keys and copy")
 struct WidgetContentTests {
+    nonisolated private static var hasHostCheckout: Bool {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return FileManager.default.fileExists(atPath: repo.appendingPathComponent("KuroWidgets/KuroWidgetViews.swift").path)
+    }
+
     @Test("row caps per family: Up next 1 / 3 / 6, Now watching 1 / 2 / 4")
     func rowCaps() {
         let snap = snapshot(releases: eightReleases(),
@@ -330,7 +335,8 @@ struct WidgetContentTests {
         #expect(WidgetThumbnailSource.none.image(named: "anime-1-abc.jpg") == nil)
     }
 
-    @Test("source pins: the +1 is Button(intent:) only; the widget content links no kuro:// literal and fetches nothing")
+    @Test("source pins: the +1 is Button(intent:) only; the widget content links no kuro:// literal and fetches nothing",
+          .enabled(if: Self.hasHostCheckout, "Requires host repository checkout (Simulator/macOS)"))
     func sourcePins() throws {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let wrapper = try String(contentsOf: repo.appendingPathComponent("KuroWidgets/KuroWidgetViews.swift"), encoding: .utf8)

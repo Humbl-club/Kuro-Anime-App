@@ -17,6 +17,14 @@ struct ImportReviewApproval {
         else { fieldsByItem[item.id]?.remove(field) }
     }
 
+    mutating func clear(itemId: String) {
+        fieldsByItem.removeValue(forKey: itemId)
+    }
+
+    mutating func replace(_ map: [String: Set<ImportField>]) {
+        fieldsByItem = map
+    }
+
     func decisions(for items: [ImportReviewItem]) -> [ImportDecision] {
         items.map { item in
             let fields = (fieldsByItem[item.id] ?? []).filter { item.changedFields.contains($0) }
@@ -199,10 +207,15 @@ final class ImportWorkflowPresentation {
         await perform { origin in
             let result = try await self.imports.matchImportItem(jobId: job.jobId, item: item, mediaId: mediaId)
             guard self.isCurrent(origin) else { return }
-            self.job = result; self.approval = ImportReviewApproval()
-            // Show the fresh baseline before any approval or application.
+            self.job = result
+            self.approval.clear(itemId: item.id)
+            // Show the fresh baseline while keeping approvals for other titles.
             try await self.loadItems(origin)
         }
+    }
+
+    func applyPreset(_ preset: ImportBulkPreset) {
+        approval.replace(ImportBulkPreset.approvedFields(for: preset, items: items))
     }
 
     private func loadItems(_ origin: AccountActionScope.Ticket) async throws {

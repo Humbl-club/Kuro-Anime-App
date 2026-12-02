@@ -43,9 +43,10 @@ struct ClubSummary: Equatable, Identifiable, Sendable {
     /// shows it beside the preview's title.
     let latestCover: String?
     let coverImages: [String]
+    let crest: String?
 
     init(id: String, name: String, lastActivityAt: Date?, memberNames: [String] = [], memberCount: Int? = nil,
-         activityPreview: String? = nil, latestCover: String? = nil, coverImages: [String] = []) {
+         activityPreview: String? = nil, latestCover: String? = nil, coverImages: [String] = [], crest: String? = nil) {
         self.id = id
         self.name = name
         self.lastActivityAt = lastActivityAt
@@ -54,6 +55,7 @@ struct ClubSummary: Equatable, Identifiable, Sendable {
         self.activityPreview = activityPreview
         self.latestCover = latestCover
         self.coverImages = coverImages
+        self.crest = crest
     }
 
     /// nil for an archived club or one without a name: Home never invents a club name.
@@ -64,7 +66,7 @@ struct ClubSummary: Equatable, Identifiable, Sendable {
                   lastActivityAt: row.last_activity_at.flatMap(ClubsStore.parseISO8601),
                   memberNames: row.member_names ?? [], memberCount: row.member_count,
                   activityPreview: row.activity_preview, latestCover: row.cover_images?.first,
-                  coverImages: row.cover_images ?? [])
+                  coverImages: row.cover_images ?? [], crest: row.crest)
     }
 }
 
@@ -177,13 +179,17 @@ struct HomeClubRoom: View {
         return best
     }
 
-    /// The notes that may appear under `club`, newest first. Only when the reader has exactly this
-    /// one club: the slice then holds notes from its members only (`shares_club_at_least` skips
-    /// archived clubs). With several clubs the slice cannot say which club a note came from (no club
-    /// id; names are not unique), so no note is shown rather than a possibly false attribution.
+    /// The notes that may appear under `club`, newest first.
+    /// With one club every slice note belongs to it. With several clubs, only items explicitly
+    /// attributed to `club.id` (`clubId == club.id`) are shown so cross-club leakage never occurs.
     static func roomNotes(_ items: [HomeClubItem], club: ClubSummary, clubCount: Int) -> [HomeClubItem] {
-        guard clubCount <= 1 else { return [] }
-        return items.enumerated().sorted { lhs, rhs in
+        let scoped: [HomeClubItem]
+        if clubCount <= 1 {
+            scoped = items
+        } else {
+            scoped = items.filter { $0.clubId == club.id }
+        }
+        return scoped.enumerated().sorted { lhs, rhs in
             let l = lhs.element.createdAt.flatMap(ClubsStore.parseISO8601)
             let r = rhs.element.createdAt.flatMap(ClubsStore.parseISO8601)
             switch (l, r) {
@@ -193,6 +199,38 @@ struct HomeClubRoom: View {
             default: return lhs.offset < rhs.offset
             }
         }.map(\.element)
+    }
+
+    /// Spoiler-safe attributed notes derived from a cached `ClubBundle` when Home's shared slice
+    /// carries no `club_id` for multi-club accounts.
+    static func bundleNotes(from bundle: ClubBundle, limit: Int = 3) -> [Note] {
+        guard limit > 0 else { return [] }
+        let memberNames = Dictionary(
+            bundle.members.map { ($0.user_id, $0.display_name) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var collected: [Note] = []
+        for rail in bundle.rails {
+            for item in rail.items {
+                guard let rawNote = item.note?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !rawNote.isEmpty else { continue }
+                let spoiler = item.is_spoiler == true
+                let author = item.added_by.flatMap { memberNames[$0] ?? nil }
+                let clubItem = HomeClubItem(
+                    commentId: "rail-\(item.id)",
+                    mediaId: item.media_id,
+                    mediaType: item.media_type,
+                    spoilerScope: spoiler ? "story" : nil,
+                    text: spoiler ? nil : rawNote,
+                    displayName: author,
+                    createdAt: nil,
+                    clubId: bundle.club.id
+                )
+                collected.append(Note(item: clubItem, title: item.title_display, coverImage: item.cover_image_medium))
+                if collected.count >= limit { return collected }
+            }
+        }
+        return collected
     }
 
     /// "Added: Frieren" → added "Frieren"; nil for an empty or unknown preview.
@@ -325,7 +363,7 @@ struct HomeClubRoom: View {
     private var masthead: some View {
         Button { routes.openClub(club.id) } label: {
             HStack(alignment: .center, spacing: compact ? 8 : 10) {
-                ClubSeal(ring: ClubSeal.ring(compact: compact), crest: ClubCrestStore.crest(for: club.id))
+                ClubSeal(ring: ClubSeal.ring(compact: compact), crest: ClubCrestStore.resolvedCrest(server: club.crest, clubId: club.id))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(KuroLocale.text("Your private club", "Dein privater Club"))

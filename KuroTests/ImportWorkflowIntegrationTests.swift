@@ -544,4 +544,109 @@ struct ImportWorkflowIntegrationTests {
         #expect(h.backend.writeCalls.isEmpty && h.server.listTableWrites.isEmpty)
         await h.tearDown()
     }
+
+    @Test("ImportCopy cleans hashes/UUIDs/fields and ImportFieldCopy never leaks raw JSON")
+    func copyCleanupsAndJsonSuppression() throws {
+        let exportSelection = ImportSelection(
+            provider: .myanimelist,
+            sourceKind: .export,
+            sourceIdentity: "animelist.xml.gz|0123456789abcdef0123456789abcdef",
+            media: ["anime"]
+        )
+        #expect(ImportCopy.source(exportSelection, german: false) == "MyAnimeList · animelist.xml.gz")
+
+        let retrySelection = ImportSelection(
+            provider: .anilist,
+            sourceKind: .export,
+            sourceIdentity: "review|22222222-2222-2222-2222-222222222222",
+            media: ["anime"]
+        )
+        #expect(ImportCopy.source(retrySelection, german: false) == "AniList · Review retry")
+        #expect(!ImportCopy.source(retrySelection, german: false).contains("22222222"))
+
+        let missing = ImportCopy.unavailableFieldsSummary(["progress", "custom_lists", "repeat_count"], german: false)
+        #expect(missing == "progress, list memberships, repeat count")
+        #expect(ImportCopy.statusLabel("PLAN_TO_WATCH", german: false) == "Planned")
+
+        let jsonItem = #"{"status":"completed","source_list_options":"{\"scoreFormat\":\"POINT_100\",\"customLists\":[\"Favs\",\"Later\"]}","hidden_from_status_lists":false,"unavailable_fields":[]}"#
+        let values = try JSONDecoder().decode(ImportValues.self, from: Data(jsonItem.utf8))
+        let rendered = ImportFieldCopy.value(.sourceOptions, in: values)
+        #expect(!rendered.contains("{"))
+        #expect(!rendered.contains("scoreFormat"))
+    }
+
+    @Test("ConciergeAniListImportResponse decodes structured errors and title metadata fields")
+    func structuredErrorAndMetadataDecoding() throws {
+        let payload = """
+        {
+          "success": false,
+          "code": "rate_limited",
+          "retryAfter": 4,
+          "error": "AniList rate limit reached."
+        }
+        """
+        let err = try JSONDecoder().decode(ConciergeAniListImportResponse.self, from: Data(payload.utf8))
+        #expect(err.code == "rate_limited")
+        #expect(err.retryAfter == 4)
+
+        let itemJSON = """
+        {
+          "medium": "anime",
+          "external_id": "154587",
+          "title": "Frieren: Beyond Journey's End",
+          "title_romaji": "Sousou no Frieren",
+          "title_native": "葬送のフリーレン",
+          "release_year": 2023,
+          "media_format": "TV",
+          "status": "completed",
+          "progress": 28
+        }
+        """
+        let item = try JSONDecoder().decode(ConciergeAniListLibraryItem.self, from: Data(itemJSON.utf8))
+        let draft = item.draft()
+        #expect(draft.titleRomaji == "Sousou no Frieren")
+        #expect(draft.titleNative == "葬送のフリーレン")
+        #expect(draft.releaseYear == 2023)
+        #expect(draft.mediaFormat == "TV")
+    }
+
+    @Test("ImportWorkflowPresentation preserves approvals across single-item match and applies sourceAhead preset")
+    func presentationMatchPreservesApprovalsAndPreset() async throws {
+        let h = try ImportWorkflowHarness()
+        let unmatchedItem = #"{"medium":"anime","external_id":"999","media_id":null,"title":"Unmatched Work","incoming":{"status":"watching","progress":3,"unavailable_fields":[]},"current":null,"disposition":"unmatched","changed_fields":[]}"#
+        let matchedItem = #"{"medium":"anime","external_id":"999","media_id":799,"title":"Matched Work","incoming":{"status":"watching","progress":3,"unavailable_fields":[]},"current":null,"disposition":"new","changed_fields":[]}"#
+        var didMatch = false
+        h.server.respond { request in
+            switch request.resource {
+            case "rpc/prepare_import_chunk_v2":
+                didMatch = true
+                return .json(ImportWorkflowReplies.outcome("reviewing"))
+            case "rpc/import_items_page_v2":
+                let row = didMatch ? matchedItem : unmatchedItem
+                return ImportWorkflowReplies.items([ImportWorkflowReplies.changedAnime, row])
+            default:
+                return ImportWorkflowReplies.standard(request)
+            }
+        }
+        await h.signIn()
+        let imports = h.owner()
+        let job = try await imports.prepareAniListImport(username: "fixture-source", types: ["ANIME", "MANGA"], statuses: ["CURRENT"])
+        let model = ImportWorkflowPresentation(imports: imports, job: job)
+        model.activate()
+        await model.load()
+
+        let changed = try #require(model.items.first { $0.externalId == "7" })
+        let unmatched = try #require(model.items.first { $0.externalId == "999" })
+        model.approval.set(.progress, approved: true, for: changed)
+        #expect(model.approval.contains(.progress, for: changed))
+
+        await model.match(unmatched, mediaId: 799)
+        #expect(model.approval.contains(.progress, for: changed), "matching another row keeps existing approvals")
+
+        model.applyPreset(.sourceAhead)
+        #expect(model.approval.contains(.progress, for: changed))
+        #expect(!model.approval.contains(.notes, for: changed), "existing Kuro notes must stay protected")
+        model.close()
+        await h.tearDown()
+    }
 }

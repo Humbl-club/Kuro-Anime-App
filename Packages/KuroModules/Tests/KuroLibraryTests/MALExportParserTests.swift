@@ -1,3 +1,4 @@
+import Compression
 import Foundation
 import KuroLibrary
 import Testing
@@ -106,5 +107,103 @@ struct MALExportParserTests {
           </anime>
         """)
         #expect(throws: MALExportError.malformed) { try MALExportParser.parse(wrongElement) }
+    }
+
+    @Test func parsesTagsAndRewatchingRereadingFlags() throws {
+        let items = try MALExportParser.parse(Self.document("""
+          <anime>
+            <series_animedb_id>52991</series_animedb_id>
+            <series_title>Frieren</series_title>
+            <my_status>Completed</my_status>
+            <my_rewatching>1</my_rewatching>
+            <my_tags>Fantasy, fantasy, Adventure, \(String(repeating: "x", count: 25)), Comfort</my_tags>
+          </anime>
+          <manga>
+            <manga_mangadb_id>126287</manga_mangadb_id>
+            <manga_title>Witch Hat</manga_title>
+            <my_status>Completed</my_status>
+            <my_rereading>1</my_rereading>
+            <my_tags>T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11</my_tags>
+          </manga>
+        """))
+        #expect(items.count == 2)
+        #expect(items[0].status == "repeating")
+        #expect(items[0].tags == ["Fantasy", "Adventure", "Comfort"])
+        #expect(items[0].draft().tags == ["Fantasy", "Adventure", "Comfort"])
+        #expect(items[1].status == "repeating")
+        #expect(items[1].tags.count == 10)
+    }
+
+    @Test func decompressesValidXmlGzAndRejectsOversizedOrCorruptGzip() throws {
+        let xml = Self.document("""
+          <anime>
+            <series_animedb_id>1</series_animedb_id>
+            <series_title>Cowboy Bebop</series_title>
+            <my_watched_episodes>26</my_watched_episodes>
+            <my_status>Completed</my_status>
+          </anime>
+        """)
+        let gzipped = try Self.gzip(xml, fileName: "animelist.xml")
+        let items = try MALExportParser.parse(gzipped)
+        #expect(items.count == 1)
+        #expect(items.first?.externalId == "1")
+        #expect(items.first?.sourceTitle == "Cowboy Bebop")
+
+        // Corrupt trailer / payload
+        var corrupt = gzipped
+        corrupt[corrupt.count - 1] ^= 0xff
+        #expect(throws: MALExportError.malformed) { try MALExportParser.parse(corrupt) }
+
+        // Zip-bomb guard: > 32 MiB decompressed payload
+        let oversized = Data(repeating: 0x20, count: MALExportParser.maxBytes + 1024)
+        let gzBomb = try Self.gzip(oversized)
+        #expect(throws: MALExportError.tooLarge) { try MALExportParser.parse(gzBomb) }
+    }
+
+    private static func gzip(_ raw: Data, fileName: String? = nil) throws -> Data {
+        var compressed = Data()
+        let chunkSize = 64 * 1024
+        var scratch = [UInt8](repeating: 0, count: chunkSize)
+        let dummy = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+        defer { dummy.deallocate() }
+        var stream = compression_stream(dst_ptr: dummy, dst_size: 0, src_ptr: UnsafePointer(dummy), src_size: 0, state: nil)
+        guard compression_stream_init(&stream, COMPRESSION_STREAM_ENCODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
+            throw MALExportError.malformed
+        }
+        defer { compression_stream_destroy(&stream) }
+        raw.withUnsafeBytes { rawBuf in
+            stream.src_ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress!
+            stream.src_size = rawBuf.count
+            while true {
+                let status = scratch.withUnsafeMutableBytes { dstRaw in
+                    stream.dst_ptr = dstRaw.bindMemory(to: UInt8.self).baseAddress!
+                    stream.dst_size = chunkSize
+                    return compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                }
+                let produced = chunkSize - stream.dst_size
+                if produced > 0 { compressed.append(scratch, count: produced) }
+                if status == COMPRESSION_STATUS_END { break }
+            }
+        }
+        var crc: UInt32 = 0xffffffff
+        for byte in raw {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 {
+                crc = (crc >> 1) ^ ((crc & 1) == 0 ? 0 : 0xedb88320)
+            }
+        }
+        crc ^= 0xffffffff
+        let isize = UInt32(truncatingIfNeeded: raw.count)
+        var out = Data([0x1f, 0x8b, 0x08, fileName == nil ? 0x00 : 0x08, 0, 0, 0, 0, 0, 0xff])
+        if let fileName {
+            out.append(contentsOf: fileName.utf8)
+            out.append(0)
+        }
+        out.append(compressed)
+        out.append(contentsOf: [
+            UInt8(crc & 0xff), UInt8((crc >> 8) & 0xff), UInt8((crc >> 16) & 0xff), UInt8((crc >> 24) & 0xff),
+            UInt8(isize & 0xff), UInt8((isize >> 8) & 0xff), UInt8((isize >> 16) & 0xff), UInt8((isize >> 24) & 0xff)
+        ])
+        return out
     }
 }

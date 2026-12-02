@@ -1745,11 +1745,18 @@ struct HomeView: View {
 
     /// The room's notes with the title and cover Home holds for each (either medium's page).
     private func roomNotes(_ slice: HomeClubSlice?, club: ClubSummary, clubCount: Int) -> [HomeClubRoom.Note] {
-        HomeClubRoom.roomNotes(slice?.items ?? [], club: club, clubCount: clubCount).map { item in
-            let manga = item.mediaType.lowercased() == "manga"
-            let card = (manga ? home.manga : home.anime)?.active.first { $0.mediaId == item.mediaId }
-            return HomeClubRoom.Note(item: item, title: card?.title, coverImage: card?.coverImage ?? card?.bannerImage)
+        let attributed = HomeClubRoom.roomNotes(slice?.items ?? [], club: club, clubCount: clubCount)
+        if !attributed.isEmpty {
+            return attributed.map { item in
+                let manga = item.mediaType.lowercased() == "manga"
+                let card = (manga ? home.manga : home.anime)?.active.first { $0.mediaId == item.mediaId }
+                return HomeClubRoom.Note(item: item, title: card?.title, coverImage: card?.coverImage ?? card?.bannerImage)
+            }
         }
+        if clubCount > 1, let cached = clubs.cachedBundle(clubId: club.id) {
+            return HomeClubRoom.bundleNotes(from: cached)
+        }
+        return []
     }
 
     // MARK: Helpers

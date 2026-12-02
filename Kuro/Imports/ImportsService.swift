@@ -69,6 +69,7 @@ final class ImportsService: AccountScopedState, MemoryPressureTrimmable {
     private var workflowMALIdentity: String?
     private var workflowUndoReverted = 0
     private var workflowUndoSkipped = 0
+    private var workflowProgress: ImportProgress?
     var activeImport: ImportOutcome? {
         get { accountSession.isCurrent(workflowAccount) ? workflowActiveImport : nil }
         set { workflowActiveImport = newValue }
@@ -96,6 +97,10 @@ final class ImportsService: AccountScopedState, MemoryPressureTrimmable {
     var importUndoSkipped: Int {
         get { accountSession.isCurrent(workflowAccount) ? workflowUndoSkipped : 0 }
         set { workflowUndoSkipped = newValue }
+    }
+    var importProgress: ImportProgress? {
+        get { accountSession.isCurrent(workflowAccount) ? workflowProgress : nil }
+        set { workflowProgress = newValue }
     }
 
     init(

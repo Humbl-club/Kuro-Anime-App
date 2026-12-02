@@ -63,7 +63,7 @@ struct ClubRoomCard: View {
     private var masthead: some View {
         let stacked = dynamicTypeSize.isAccessibilitySize
         HStack(alignment: .center, spacing: compact ? 8 : 10) {
-            ClubSeal(ring: ClubSeal.ring(compact: compact), crest: ClubCrestStore.crest(for: club.id))
+            ClubSeal(ring: ClubSeal.ring(compact: compact), crest: ClubCrestStore.resolvedCrest(server: club.crest, clubId: club.id))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(ClubsListCardRules.audienceLabel(sharingLevel: club.sharing_level, german: german))

@@ -140,6 +140,12 @@ extension ImportsService {
                     actionId: manifest.actionId, page: manifest.preparedPages), let jobId = manifest.jobId else {
                     throw ImportFailure.invalidInput("An original source page is unavailable. Stop remaining work; committed entries are retained.")
                 }
+                importProgress = ImportProgress(
+                    stage: .staging,
+                    completed: manifest.preparedPages,
+                    total: manifest.sourceExhausted ? manifest.nextPage : nil,
+                    provider: manifest.selection.provider
+                )
                 let chunks = Self.sourceChunks(page.items)
                 for (index, chunk) in chunks.enumerated() {
                     let outcome: ImportOutcome = try await workflowRPC("prepare_import_chunk_v2",
@@ -148,9 +154,21 @@ extension ImportsService {
                     manifest.outcome = outcome; activeImport = outcome
                 }
                 manifest.preparedPages += 1
+                importProgress = ImportProgress(
+                    stage: .staging,
+                    completed: manifest.preparedPages,
+                    total: manifest.sourceExhausted ? manifest.nextPage : nil,
+                    provider: manifest.selection.provider
+                )
                 try await saveWorkflow(manifest, origin: origin)
             }
             if manifest.sourceExhausted { break }
+            importProgress = ImportProgress(
+                stage: .reading,
+                completed: manifest.nextPage,
+                total: nil,
+                provider: manifest.selection.provider
+            )
             let page: ImportSourcePage
             if manifest.selection.provider == .anilist { page = try await fetchAniListPage(manifest, origin: origin) }
             else {
@@ -211,8 +229,17 @@ extension ImportsService {
         try checkWorkflow(origin)
         guard response.success, let items = response.libraryItems, let exhausted = response.sourceExhausted,
               items.count <= 200, items.allSatisfy({ manifest.selection.media.contains($0.medium.lowercased()) }) else {
-            if response.publicListOnly == true { throw ImportFailure.denied }
-            throw ImportFailure.transient("The provider page was not confirmed. Resume retains the original action.")
+            switch response.code {
+            case "not_found":
+                throw ImportFailure.invalidInput("AniList user not found. Check the username and try again.")
+            case "private_user":
+                throw ImportFailure.denied
+            case "rate_limited":
+                throw ImportFailure.transient("AniList rate limit reached. Try again in a moment.")
+            default:
+                if response.publicListOnly == true { throw ImportFailure.denied }
+                throw ImportFailure.transient("The provider page was not confirmed. Resume retains the original action.")
+            }
         }
         let flags = try Self.aniListExhaustion(selection: manifest.selection, cursor: response.nextCursor,
             previousCursor: manifest.cursor, exhausted: exhausted)

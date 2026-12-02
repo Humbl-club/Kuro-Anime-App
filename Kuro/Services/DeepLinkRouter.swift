@@ -37,9 +37,9 @@ nonisolated enum DeepLink: Equatable {
     case concierge(prompt: String?)
     case authCallback(AuthCallbackPayload)
 
-    /// Parse a `kuro://` URL into a `DeepLink`.
+    /// Parse a `kuro://` custom-scheme URL or `https://kuro.app/...` Universal Link into a `DeepLink`.
     ///
-    /// Supported formats:
+    /// Supported custom-scheme formats:
     /// - `kuro://anime/12345`
     /// - `kuro://manga/67890`
     /// - `kuro://club/uuid-string`
@@ -48,46 +48,68 @@ nonisolated enum DeepLink: Equatable {
     /// - `kuro://discover`
     /// - `kuro://concierge`
     /// - `kuro://concierge?prompt=hello`
-    /// - `kuro://auth/callback?code=...`  (Supabase PKCE redirect, the SDK default)
-    /// - `kuro://auth/callback#access_token=...&refresh_token=...&type=...`  (implicit fragment redirect)
-    /// - `kuro://auth/callback?access_token=...&refresh_token=...`  (legacy edge function fallback)
-    /// - `kuro://auth/callback?error=...&error_code=...&error_description=...`  (failed/expired link)
+    /// - `kuro://auth/callback?...` (strictly custom scheme only; never Universal Links)
+    ///
+    /// Supported Universal Link formats (`https://kuro.app/...` and `https://www.kuro.app/...`):
+    /// - `https://kuro.app/anime/12345`
+    /// - `https://kuro.app/manga/67890`
+    /// - `https://kuro.app/club/uuid-string`
+    /// - `https://kuro.app/join/AB12CD34`
+    /// - `https://kuro.app/collection`
+    /// - `https://kuro.app/discover`
     static func from(url: URL) -> DeepLink? {
-        guard let scheme = url.scheme?.lowercased(),
-              scheme == "kuro" else { return nil }
-
-        let host = url.host?.lowercased() ?? ""
+        guard let scheme = url.scheme?.lowercased() else { return nil }
         let pathComponents = url.pathComponents.filter { $0 != "/" }
         let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
 
-        switch host {
+        if scheme == "kuro" {
+            let host = url.host?.lowercased() ?? ""
+            if host == "auth" {
+                guard pathComponents.first?.lowercased() == "callback" else { return nil }
+                let fragment = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedFragment
+                return Self.authCallbackPayload(fragment: fragment, queryItems: queryItems).map { .authCallback($0) }
+            }
+            if host == "concierge" {
+                let prompt = queryItems?.first(where: { $0.name == "prompt" })?.value
+                return .concierge(prompt: prompt)
+            }
+            return route(name: host, args: pathComponents)
+        }
+
+        if scheme == "https" {
+            let host = url.host?.lowercased() ?? ""
+            guard host == "kuro.app" || host == "www.kuro.app",
+                  let routeName = pathComponents.first?.lowercased() else {
+                return nil
+            }
+            return route(name: routeName, args: Array(pathComponents.dropFirst()))
+        }
+
+        return nil
+    }
+
+    private static func route(name: String, args: [String]) -> DeepLink? {
+        switch name {
         case "anime":
-            guard let first = pathComponents.first,
+            guard let first = args.first,
                   let id = Int(first) else { return nil }
             return .anime(id: id)
         case "manga":
-            guard let first = pathComponents.first,
+            guard let first = args.first,
                   let id = Int(first) else { return nil }
             return .manga(id: id)
         case "club":
-            guard let first = pathComponents.first, !first.isEmpty else { return nil }
+            guard let first = args.first, !first.isEmpty else { return nil }
             return .club(id: first)
         case "join":
             // Invite codes are 6-12 alphanumeric characters and case-sensitive: kept exactly as given.
-            guard let code = pathComponents.first,
+            guard let code = args.first,
                   code.range(of: "^[A-Za-z0-9]{6,12}$", options: .regularExpression) != nil else { return nil }
             return .joinClub(code: code)
         case "collection":
             return .collection
         case "discover":
             return .discover
-        case "concierge":
-            let prompt = queryItems?.first(where: { $0.name == "prompt" })?.value
-            return .concierge(prompt: prompt)
-        case "auth":
-            guard pathComponents.first?.lowercased() == "callback" else { return nil }
-            let fragment = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedFragment
-            return Self.authCallbackPayload(fragment: fragment, queryItems: queryItems).map { .authCallback($0) }
         default:
             return nil
         }

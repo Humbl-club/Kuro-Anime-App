@@ -526,7 +526,12 @@ final class ClubsStore: AccountScopedState {
 
     /// Creates a club for the current account. A success or failure of an account that ended meanwhile
     /// ends in `CancellationError` (no my-clubs refresh, no outcome handed out).
-    func createClub(name: String, description: String? = nil, sharingLevel: String = "status") async throws -> CreateClubResponse {
+    func createClub(
+        name: String,
+        description: String? = nil,
+        sharingLevel: String = "status",
+        crest: String? = nil
+    ) async throws -> CreateClubResponse {
         let scope = requestScope(clubId: nil)
         let params = RPCCreateClubParams(p_name: name, p_description: description, p_sharing_level: sharingLevel)
         let resp: CreateClubResponse = try await clubWrite(scope) { client in
@@ -535,10 +540,86 @@ final class ClubsStore: AccountScopedState {
                 .execute()
                 .value
         }
+        if let rawCrest = crest?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !rawCrest.isEmpty,
+           rawCrest != "knot" {
+            let crestParams = RPCUpdateClubSettingsParams(
+                p_club_id: resp.club_id,
+                p_name: nil,
+                p_description: nil,
+                p_sharing_level: nil,
+                p_crest: rawCrest,
+                p_is_archived: nil
+            )
+            _ = try? await clubWrite(scope) { client in
+                try await client
+                    .rpc("update_club_settings_v1", params: crestParams)
+                    .execute()
+            }
+        }
         // A new membership can add friends: friend counts are asked again, not served from the TTL.
         social.invalidateFriendCountFreshness()
         await fetchMyClubs()
         return resp
+    }
+
+    /// Updates editable club settings (`name`, `description`, `crest`, plus owner-only `sharing_level`
+    /// and `is_archived`). Pass empty string `""` for `description` to clear it.
+    func updateClubSettings(
+        clubId: String,
+        name: String? = nil,
+        description: String? = nil,
+        sharingLevel: String? = nil,
+        crest: String? = nil,
+        isArchived: Bool? = nil
+    ) async throws {
+        nonisolated struct UpdateResponse: Decodable, Sendable {
+            let id: String
+            let crest: String?
+        }
+        let scope = requestScope(clubId: clubId)
+        let params = RPCUpdateClubSettingsParams(
+            p_club_id: clubId,
+            p_name: name,
+            p_description: description,
+            p_sharing_level: sharingLevel,
+            p_crest: crest,
+            p_is_archived: isArchived
+        )
+        let updated: UpdateResponse = try await clubWrite(scope) { client in
+            try await client
+                .rpc("update_club_settings_v1", params: params)
+                .execute()
+                .value
+        }
+        if let updatedCrest = updated.crest ?? crest,
+           let resolved = ClubCrest(rawValue: updatedCrest) {
+            ClubCrestStore.setCrest(resolved, for: clubId)
+        }
+        didWrite(scope)
+        await fetchMyClubs()
+    }
+
+    /// Updates a member's role (`admin` / `member`) or transfers club ownership (`owner`).
+    func updateMemberRole(clubId: String, targetUserId: String, role: String) async throws {
+        nonisolated struct RoleResponse: Decodable, Sendable {
+            let club_id: String
+            let user_id: String
+            let role: String
+        }
+        let scope = requestScope(clubId: clubId)
+        let params = RPCUpdateClubMemberRoleParams(
+            p_club_id: clubId,
+            p_target_user_id: targetUserId,
+            p_role: role
+        )
+        let _: RoleResponse = try await clubWrite(scope) { client in
+            try await client
+                .rpc("update_club_member_role_v1", params: params)
+                .execute()
+                .value
+        }
+        didWrite(scope)
     }
 
     /// Joins a club with an invite code (same account rule as `createClub`).
@@ -646,6 +727,12 @@ final class ClubsStore: AccountScopedState {
 
     func refreshClubBundle(clubId: String) async throws -> ClubBundle {
         try await fetchClubBundle(clubId: clubId, forceRefresh: true)
+    }
+
+    /// Returns the current account's cached bundle for `clubId`, if one is already in memory.
+    func cachedBundle(clubId: String) -> ClubBundle? {
+        let key = BundleKey(context: accountSession.current, clubId: clubId)
+        return clubBundleCache[key]?.value
     }
 
     /// The current account's cached bundles.

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open in Kuro · Anime &amp; Manga</title>
+<meta name="description" content="Open this title or private club invite directly in Kuro on iPhone and iPad.">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="site"><div class="wrap">
+  <a class="wordmark" href="/">KURO</a>
+  <nav class="site" aria-label="Legal">
+    <a href="/datenschutz">Datenschutz / Privacy</a>
+    <a href="/impressum">Impressum / Legal</a>
+    <a href="/nutzungsbedingungen">Nutzungsbedingungen / Terms</a>
+    <a href="/kontakt">Kontakt / Contact</a>
+  </nav>
+</div></header>
+
+<main><div class="wrap">
+  <p class="open-kicker" id="kicker">KURO · UNIVERSAL LINK</p>
+  <h1 id="headline">Open in Kuro</h1>
+  <p class="lede" id="summary">Opening this link directly in Kuro on your iPhone or iPad.</p>
+
+  <div class="box open-panel">
+    <div id="code-block" class="hidden">
+      <p class="meta" id="code-label">Club invite code</p>
+      <div class="open-code" id="invite-code"></div>
+    </div>
+
+    <div class="open-actions">
+      <a class="open-btn open-btn-primary" id="open-app" href="kuro://discover">Open in Kuro</a>
+      <button type="button" class="open-btn open-btn-secondary hidden" id="copy-code">Copy invite code</button>
+    </div>
+
+    <p class="note" id="app-store-note">
+      If Kuro isn't installed yet, install it from the App Store on iPhone or iPad, then tap "Open in Kuro" or paste the invite code inside Clubs.
+    </p>
+  </div>
+</div></main>
+
+<footer class="site"><div class="wrap">
+  <a href="/">Kuro</a> · <a href="/datenschutz">Datenschutz / Privacy</a> · <a href="/impressum">Impressum / Legal notice</a> · <a href="/nutzungsbedingungen">Nutzungsbedingungen / Terms</a> · <a href="/kontakt">Kontakt / Contact</a><br>
+  Diese Seite setzt keine Cookies und lädt keine externen Inhalte. · This site sets no cookies and loads no external content.
+</div></footer>
+
+<script>
+(function () {
+  var path = (window.location.pathname || "/").replace(/\/+$/, "") || "/";
+  var parts = path.split("/").filter(Boolean);
+  var route = (parts[0] || "").toLowerCase();
+  var arg = parts[1] || "";
+  var isGerman = (navigator.language || "").toLowerCase().indexOf("de") === 0;
+
+  var deepLink = "kuro://discover";
+  var headline = isGerman ? "In Kuro öffnen" : "Open in Kuro";
+  var summary = isGerman
+    ? "Öffne diesen Link direkt in der Kuro-App auf deinem iPhone oder iPad."
+    : "Open this link directly in the Kuro app on your iPhone or iPad.";
+  var kicker = "KURO · UNIVERSAL LINK";
+  var inviteCode = null;
+
+  if (route === "anime" && /^[0-9]{1,9}$/.test(arg)) {
+    deepLink = "kuro://anime/" + arg;
+    kicker = isGerman ? "KURO · ANIME" : "KURO · ANIME";
+    headline = isGerman ? "Anime in Kuro öffnen" : "Open anime in Kuro";
+    summary = isGerman
+      ? "Folgen, Release-Zeiten und deinen persönlichen Fortschritt direkt in Kuro ansehen."
+      : "View episodes, release schedule, and your personal progress directly in Kuro.";
+  } else if (route === "manga" && /^[0-9]{1,9}$/.test(arg)) {
+    deepLink = "kuro://manga/" + arg;
+    kicker = "KURO · MANGA";
+    headline = isGerman ? "Manga in Kuro öffnen" : "Open manga in Kuro";
+    summary = isGerman
+      ? "Kapitel, Lesestatus und Details direkt in Kuro ansehen."
+      : "View chapters, reading status, and details directly in Kuro.";
+  } else if (route === "club" && /^[A-Za-z0-9_-]{1,64}$/.test(arg)) {
+    deepLink = "kuro://club/" + arg;
+    kicker = isGerman ? "KURO · PRIVATER CLUB" : "KURO · PRIVATE CLUB";
+    headline = isGerman ? "Club in Kuro öffnen" : "Open club in Kuro";
+    summary = isGerman
+      ? "Gemeinsame Listen, Umfragen und Notizen in deinem privaten Club."
+      : "Shared rails, polls, and notes inside your private club.";
+  } else if (route === "join" && /^[A-Za-z0-9]{6,12}$/.test(arg)) {
+    inviteCode = arg;
+    deepLink = "kuro://join/" + arg;
+    kicker = isGerman ? "KURO · CLUB-EINLADUNG" : "KURO · CLUB INVITE";
+    headline = isGerman ? "Privatem Club beitreten" : "Join a private club";
+    summary = isGerman
+      ? "Tippe auf „In Kuro öffnen“ oder kopiere den Einladungscode für die Clubs-Ansicht."
+      : "Tap \"Open in Kuro\" or copy this invite code to enter inside Clubs.";
+  } else if (route === "collection") {
+    deepLink = "kuro://collection";
+    kicker = isGerman ? "KURO · SAMMLUNG" : "KURO · COLLECTION";
+    headline = isGerman ? "Sammlung öffnen" : "Open Collection";
+  } else if (route === "discover") {
+    deepLink = "kuro://discover";
+    kicker = isGerman ? "KURO · ENTDECKEN" : "KURO · DISCOVER";
+    headline = isGerman ? "Discover in Kuro öffnen" : "Open Discover in Kuro";
+  }
+
+  document.documentElement.lang = isGerman ? "de" : "en";
+  document.getElementById("kicker").textContent = kicker;
+  document.getElementById("headline").textContent = headline;
+  document.getElementById("summary").textContent = summary;
+
+  var openBtn = document.getElementById("open-app");
+  openBtn.href = deepLink;
+  openBtn.textContent = isGerman ? "In Kuro öffnen" : "Open in Kuro";
+
+  document.getElementById("app-store-note").textContent = isGerman
+    ? "Falls Kuro noch nicht installiert ist, lade die App aus dem App Store auf dein iPhone oder iPad und tippe erneut auf „In Kuro öffnen“."
+    : "If Kuro isn't installed yet, download it from the App Store on iPhone or iPad and tap \"Open in Kuro\" again.";
+
+  if (inviteCode) {
+    document.getElementById("code-block").classList.remove("hidden");
+    document.getElementById("code-label").textContent = isGerman ? "Einladungscode" : "Invite code";
+    document.getElementById("invite-code").textContent = inviteCode;
+    var copyBtn = document.getElementById("copy-code");
+    copyBtn.classList.remove("hidden");
+    copyBtn.textContent = isGerman ? "Code kopieren" : "Copy invite code";
+    copyBtn.addEventListener("click", function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(inviteCode).then(function () {
+          copyBtn.textContent = isGerman ? "Kopiert" : "Copied";
+        });
+      }
+    });
+  }
+})();
+</script>
+</body>
+</html>

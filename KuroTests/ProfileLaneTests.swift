@@ -263,4 +263,37 @@ struct ProfileLaneTests {
         #expect(ImportCopy.disposition(.sourceChanged, german: true) == "Zu prüfen")
         #expect(ImportCopy.failure(.reconnect, german: true).hasPrefix("Verbinde"))
     }
+
+    @Test("Poster shelf columns, progress fraction, scenes density, and ready-to-watch split")
+    func folioCollectionRedesignRules() {
+        #expect(FolioPolicy.posterShelfColumns(width: 350, accessibilitySize: false) == 2)
+        #expect(FolioPolicy.posterShelfColumns(width: 640, accessibilitySize: false) == 3)
+        #expect(FolioPolicy.posterShelfColumns(width: 640, accessibilitySize: true) == 2)
+
+        #expect(FolioPolicy.progressFraction(progress: 0, total: 12) == nil)
+        #expect(FolioPolicy.progressFraction(progress: 6, total: nil) == nil)
+        #expect(FolioPolicy.progressFraction(progress: 6, total: 12) == 0.5)
+        #expect(FolioPolicy.progressFraction(progress: 14, total: 12) == 1.0)
+
+        #expect(FolioDensity.shelf.next == .scenes)
+        #expect(FolioDensity.scenes.next == .index)
+        #expect(FolioDensity.index.next == .shelf)
+        #expect(FolioDensity.scenes.title(german: false) == "Scenes")
+        #expect(FolioDensity.scenes.title(german: true) == "Szenen")
+
+        let releasingMedia = Media(id: 10, kind: .anime, title: "Airing", imageURL: nil, year: "2026",
+                                   displayDescription: "", episodes: 24, chapters: nil, rating: nil, genres: nil,
+                                   statusRaw: "RELEASING", formatRaw: "TV", popularityValue: nil, trendingValue: nil,
+                                   createdAtValue: nil)
+        let releasingItem = FolioItem(media: releasingMedia, entry: Self.entry(.anime, 10, .current, progress: 4),
+                                      progress: 4, next: nil, banner: nil)
+        let soonRelease = Self.item(.anime, 11, title: "Soon", progress: 5, total: 12, releaseIn: 12)
+        let steady = Self.item(.anime, 12, title: "Steady", progress: 3, total: 24)
+        let nearlyDone = Self.item(.anime, 13, title: "Ending", progress: 11, total: 12)
+        let split = FolioPolicy.partitionReadyToWatch([releasingItem, soonRelease, steady, nearlyDone], status: .watching, now: Self.now)
+        #expect(split.ready.map(\.media.id) == [10, 11, 13])
+        #expect(split.inProgress.map(\.media.id) == [12])
+        #expect(FolioPolicy.partitionReadyToWatch([releasingItem, steady], status: .watching, now: Self.now).ready.isEmpty)
+        #expect(FolioPolicy.partitionReadyToWatch([releasingItem, soonRelease, steady], status: .planned, now: Self.now).ready.isEmpty)
+    }
 }

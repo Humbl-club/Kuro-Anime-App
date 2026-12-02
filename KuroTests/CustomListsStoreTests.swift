@@ -10,6 +10,7 @@
 import Foundation
 import KuroCore
 import KuroLibrary
+import Synchronization
 import Testing
 @testable import Kuro
 
@@ -417,6 +418,131 @@ struct CustomListsStoreTests {
             let de = OrganiseCopy.error(error, german: true), en = OrganiseCopy.error(error, german: false)
             #expect(!de.isEmpty && de != en)
         }
+    }
+
+    @Test("Re-importing adds newly imported titles into existing matching custom lists without duplicating present items")
+    func reimportMergesMissingItemsIntoExistingList() async throws {
+        let meta1 = LibrarySourceMetadata(customLists: ["Favourites"])
+        let meta2 = LibrarySourceMetadata(customLists: ["favourites"])
+        let rig = try await Rig(entries: [
+            FakeLibraryBackend.entry(.anime, 1, sourceMetadata: meta1),
+            FakeLibraryBackend.entry(.anime, 2, sourceMetadata: meta2)
+        ])
+        defer { rig.f.tearDown() }
+        let fav = UUID()
+        let initialJSON = Self.listJSON(fav, "Favourites", revision: 1, [
+            Item(id: UUID(), key: Self.anime1, position: "1024")
+        ])
+        let mergedJSON = Self.listJSON(fav, "Favourites", revision: 2, [
+            Item(id: UUID(), key: Self.anime1, position: "1024"),
+            Item(id: UUID(), key: Self.anime2, position: "2048")
+        ])
+        let didSeed = Mutex(false)
+        rig.f.server.respond { request in
+            switch request.resource {
+            case "rpc/seed_custom_lists_v1":
+                didSeed.withLock { $0 = true }
+                return .json(#"{"created":[],"reused":["Favourites"],"skipped":[],"added":1}"#)
+            case "rpc/custom_lists_v1":
+                return didSeed.withLock { $0 } ? .json("[\(mergedJSON)]") : .json("[\(initialJSON)]")
+            default:
+                return .emptyArray
+            }
+        }
+        await rig.store.load()
+        let wanted = rig.store.importedListNames()
+        #expect(wanted.count == 1)
+        #expect(wanted.first?.name == "Favourites")
+        #expect(wanted.first?.keys == [Self.anime2])
+
+        let report = try #require(try? await rig.store.seedFromImport().get())
+        #expect(report.reused == ["Favourites"] && report.added == 1)
+        #expect(rig.count("rpc/seed_custom_lists_v1") == 1)
+    }
+
+    @Test("Bulk addItems skips present titles and syncListMembership adds and removes cleanly")
+    func bulkAddAndSyncMembership() async throws {
+        let rig = try await Rig(entries: Self.tracked(Self.anime1, Self.anime2, Self.anime3))
+        defer { rig.f.tearDown() }
+        let listId = UUID()
+        let item1 = UUID(), item2 = UUID(), item3 = UUID()
+        let initialJSON = Self.listJSON(listId, "Favorites", revision: 1, [
+            Item(id: item1, key: Self.anime1, position: "1024")
+        ])
+        let deltaStep = CallCounter()
+        rig.f.server.respond { request in
+            switch request.resource {
+            case "rpc/custom_lists_v1":
+                return .json("[\(initialJSON)]")
+            case "rpc/apply_title_organisation_delta_v1":
+                switch deltaStep.next() {
+                case 1:
+                    return .json(#"{"tags":[],"items":[{"list_id":"\#(listId.uuidString)","item_id":"\#(item2.uuidString)","position":2048}],"lists":[{"list_id":"\#(listId.uuidString)","revision_before":1,"revision":2}]}"#)
+                case 2:
+                    return .json(#"{"tags":[],"items":[{"list_id":"\#(listId.uuidString)","item_id":"\#(item3.uuidString)","position":3072}],"lists":[{"list_id":"\#(listId.uuidString)","revision_before":2,"revision":3}]}"#)
+                default:
+                    return .json(#"{"tags":[],"items":[],"lists":[{"list_id":"\#(listId.uuidString)","revision_before":3,"revision":4}]}"#)
+                }
+            default:
+                return .emptyArray
+            }
+        }
+        await rig.store.load()
+        let addOutcome = await rig.store.addItems([Self.anime1, Self.anime2], to: listId)
+        #expect(addOutcome.added == 1 && addOutcome.failed == 0)
+        #expect(rig.store.lists.first?.items == [Self.anime1, Self.anime2])
+        #expect(rig.count("rpc/apply_title_organisation_delta_v1") == 1, "anime1 already present was skipped")
+
+        let syncOutcome = await rig.store.syncListMembership(listId: listId, desired: [Self.anime2, Self.anime3])
+        #expect(syncOutcome.added == 1 && syncOutcome.removed == 1 && syncOutcome.failed == 0)
+        #expect(rig.store.lists.first?.items == [Self.anime2, Self.anime3])
+    }
+
+    @Test("cacheMedia seeds media with release year without network calls")
+    func cacheMediaSeedsStore() async throws {
+        let rig = try await Rig(entries: [])
+        defer { rig.f.tearDown() }
+        let m = Media(id: 1, kind: .anime, title: "Steins;Gate", imageURL: nil, year: "2011",
+                      displayDescription: "", episodes: 24, chapters: nil, rating: nil, genres: nil,
+                      statusRaw: nil, formatRaw: nil, popularityValue: nil, trendingValue: nil, createdAtValue: nil)
+        rig.store.cacheMedia([m])
+        #expect(rig.store.media[Self.anime1]?.title == "Steins;Gate")
+        #expect(rig.store.media[Self.anime1]?.year == "2011")
+    }
+
+    @Test("Bulk addItems stops and publishes nothing if the account switches mid-flight")
+    func bulkAddStopsAcrossAccountSwitch() async throws {
+        let rig = try await Rig(entries: Self.tracked(Self.anime1, Self.anime2, Self.anime3))
+        defer { rig.f.tearDown() }
+        let listId = UUID()
+        let item1 = UUID(), item2 = UUID()
+        let initialJSON = Self.listJSON(listId, "Favorites", revision: 1, [
+            Item(id: item1, key: Self.anime1, position: "1024")
+        ])
+        let gate = StubGate()
+        rig.f.server.respond { request in
+            switch request.resource {
+            case "rpc/custom_lists_v1":
+                return .json("[\(initialJSON)]")
+            case "rpc/apply_title_organisation_delta_v1":
+                return StubResponse.json(#"{"tags":[],"items":[{"list_id":"\#(listId.uuidString)","item_id":"\#(item2.uuidString)","position":2048}],"lists":[{"list_id":"\#(listId.uuidString)","revision_before":1,"revision":2}]}"#)
+                    .held(by: gate)
+            default:
+                return .emptyArray
+            }
+        }
+        await rig.store.load()
+
+        let adding = Task { @MainActor in await rig.store.addItems([Self.anime2, Self.anime3], to: listId) }
+        _ = await rig.f.server.waitForRequest { $0.resource == "rpc/apply_title_organisation_delta_v1" }
+        _ = rig.f.accountSession.begin(userId: OrganiseFixture.userB)
+        rig.store.clearPrivateState()
+        gate.open()
+        let outcome = await adding.value
+        #expect(outcome.added == 0)
+        #expect(outcome.failed == 2)
+        #expect(rig.store.lists.isEmpty)
+        #expect(rig.count("rpc/apply_title_organisation_delta_v1") == 1, "does not send anime3 after account switch")
     }
 }
 

@@ -1,3 +1,4 @@
+import Compression
 import Foundation
 
 /// One row of a MyAnimeList XML export. Account API access is a separate connector.
@@ -14,6 +15,7 @@ public struct MALExportItem: Equatable, Sendable {
     public var startedRaw: String?
     public var finishedRaw: String?
     public var sourceTitle: String?
+    public var tags: [String]
     public var unavailableFields: Set<String>
 
     /// Missing fields never turn into an instruction to erase a user's Kuro values.
@@ -27,18 +29,18 @@ public struct MALExportItem: Equatable, Sendable {
             scoreScale: scoreScale, notes: notes, repeatCount: repeatCount ?? 0,
             startedRaw: startedRaw, finishedRaw: finishedRaw,
             sourceListOptions: LibraryImportDraft.options(nil, unavailable: unavailable.sorted()),
-            normalizedRating: rating, sourceTitle: sourceTitle)
+            normalizedRating: rating, sourceTitle: sourceTitle, tags: tags)
     }
 
     public init(medium: String, externalId: String, status: String, progress: Int?,
                 volumesProgress: Int?, scoreRaw: String?, scoreScale: String = "MAL_10",
                 notes: String?, repeatCount: Int?, startedRaw: String?, finishedRaw: String?,
-                sourceTitle: String? = nil, unavailableFields: Set<String> = []) {
+                sourceTitle: String? = nil, tags: [String] = [], unavailableFields: Set<String> = []) {
         self.medium = medium; self.externalId = externalId; self.status = status
         self.progress = progress; self.volumesProgress = volumesProgress
         self.scoreRaw = scoreRaw; self.scoreScale = scoreScale; self.notes = notes
         self.repeatCount = repeatCount; self.startedRaw = startedRaw; self.finishedRaw = finishedRaw
-        self.sourceTitle = sourceTitle; self.unavailableFields = unavailableFields
+        self.sourceTitle = sourceTitle; self.tags = tags; self.unavailableFields = unavailableFields
     }
 }
 
@@ -51,8 +53,10 @@ public enum MALExportParser {
     public static let maxBytes = 32 * 1024 * 1024
     public static let maxItems = 20_000
 
-    public static func parse(_ data: Data) throws -> [MALExportItem] {
+    public static func parse(_ rawData: Data) throws -> [MALExportItem] {
         try Task.checkCancellation()
+        if rawData.count > maxBytes { throw MALExportError.tooLarge }
+        let data = try gunzipIfNeeded(rawData)
         if data.count > maxBytes { throw MALExportError.tooLarge }
         // Padding removal also detects declarations in XMLParser's UTF-16/32 input encodings.
         let folded = String(decoding: data.filter { $0 != 0 }, as: UTF8.self).uppercased()
@@ -66,6 +70,127 @@ public enum MALExportParser {
         try Task.checkCancellation()
         guard parsed, delegate.failure == nil else { throw delegate.failure ?? MALExportError.malformed }
         return delegate.items
+    }
+
+    /// Transparently decompresses RFC 1952 `.xml.gz` files while enforcing `maxBytes` against zip bombs.
+    private static func gunzipIfNeeded(_ data: Data) throws -> Data {
+        guard data.count >= 2, data[data.startIndex] == 0x1f, data[data.startIndex + 1] == 0x8b else {
+            return data
+        }
+        // RFC 1952 minimum size: 10-byte header + 8-byte trailer
+        guard data.count >= 18 else { throw MALExportError.malformed }
+        let bytes = [UInt8](data)
+        let method = bytes[2]
+        let flags = bytes[3]
+        guard method == 8, (flags & 0xe0) == 0 else { throw MALExportError.malformed }
+
+        var offset = 10
+        // FEXTRA (bit 2)
+        if (flags & 0x04) != 0 {
+            guard offset + 2 <= bytes.count - 8 else { throw MALExportError.malformed }
+            let extraLen = Int(bytes[offset]) | (Int(bytes[offset + 1]) << 8)
+            offset += 2 + extraLen
+            guard offset <= bytes.count - 8 else { throw MALExportError.malformed }
+        }
+        // FNAME (bit 3)
+        if (flags & 0x08) != 0 {
+            while offset < bytes.count - 8 && bytes[offset] != 0 { offset += 1 }
+            guard offset < bytes.count - 8 else { throw MALExportError.malformed }
+            offset += 1
+        }
+        // FCOMMENT (bit 4)
+        if (flags & 0x10) != 0 {
+            while offset < bytes.count - 8 && bytes[offset] != 0 { offset += 1 }
+            guard offset < bytes.count - 8 else { throw MALExportError.malformed }
+            offset += 1
+        }
+        // FHCRC (bit 1)
+        if (flags & 0x02) != 0 {
+            guard offset + 2 <= bytes.count - 8 else { throw MALExportError.malformed }
+            offset += 2
+        }
+
+        let payloadEnd = bytes.count - 8
+        guard offset < payloadEnd else { throw MALExportError.malformed }
+
+        let dummy = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+        defer { dummy.deallocate() }
+        var stream = compression_stream(
+            dst_ptr: dummy, dst_size: 0,
+            src_ptr: UnsafePointer(dummy), src_size: 0,
+            state: nil
+        )
+        guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
+            throw MALExportError.malformed
+        }
+        defer { compression_stream_destroy(&stream) }
+
+        let chunkCapacity = 64 * 1024
+        var scratch = [UInt8](repeating: 0, count: chunkCapacity)
+        var output = Data()
+
+        try bytes[offset..<payloadEnd].withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress else {
+                throw MALExportError.malformed
+            }
+            stream.src_ptr = base
+            stream.src_size = rawBuffer.count
+
+            var finished = false
+            while !finished {
+                try Task.checkCancellation()
+                let prevSrcSize = stream.src_size
+                let status: compression_status = scratch.withUnsafeMutableBytes { dstRaw in
+                    let dstBase = dstRaw.bindMemory(to: UInt8.self).baseAddress!
+                    stream.dst_ptr = dstBase
+                    stream.dst_size = chunkCapacity
+                    return compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                }
+                let produced = chunkCapacity - stream.dst_size
+                if produced > 0 {
+                    if output.count + produced > maxBytes { throw MALExportError.tooLarge }
+                    output.append(scratch, count: produced)
+                }
+                switch status {
+                case COMPRESSION_STATUS_OK:
+                    if produced == 0 && stream.src_size == prevSrcSize {
+                        throw MALExportError.malformed
+                    }
+                    continue
+                case COMPRESSION_STATUS_END:
+                    finished = true
+                default:
+                    throw MALExportError.malformed
+                }
+            }
+        }
+
+        let trailer = bytes.count - 8
+        let expectedCRC = UInt32(bytes[trailer])
+            | (UInt32(bytes[trailer + 1]) << 8)
+            | (UInt32(bytes[trailer + 2]) << 16)
+            | (UInt32(bytes[trailer + 3]) << 24)
+        let expectedSize = UInt32(bytes[trailer + 4])
+            | (UInt32(bytes[trailer + 5]) << 8)
+            | (UInt32(bytes[trailer + 6]) << 16)
+            | (UInt32(bytes[trailer + 7]) << 24)
+        guard expectedSize == UInt32(truncatingIfNeeded: output.count),
+              expectedCRC == crc32(output) else {
+            throw MALExportError.malformed
+        }
+        return output
+    }
+
+    static func crc32(_ data: Data) -> UInt32 {
+        var crc: UInt32 = 0xffffffff
+        for byte in data {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 {
+                let mask = (crc & 1) == 0 ? UInt32(0) : UInt32(0xedb88320)
+                crc = (crc >> 1) ^ mask
+            }
+        }
+        return crc ^ 0xffffffff
     }
 
     private final class Delegate: NSObject, XMLParserDelegate {
@@ -137,7 +262,11 @@ public enum MALExportParser {
         private func makeItem() throws -> MALExportItem {
             guard let medium else { throw MALExportError.malformed }
             guard let id = try identifier(medium: medium), id > 0, let rawStatus = fields["my_status"],
-                  let status = status(rawStatus, medium: medium) else { throw MALExportError.malformed }
+                  var status = status(rawStatus, medium: medium) else { throw MALExportError.malformed }
+            if (medium == "anime" && fields["my_rewatching"] == "1")
+                || (medium == "manga" && fields["my_rereading"] == "1") {
+                status = "repeating"
+            }
             let progressKey = medium == "anime" ? "my_watched_episodes" : "my_read_chapters"
             let repeatKey = medium == "anime" ? "my_times_watched" : "my_times_read"
             let score = try number("my_score")
@@ -152,7 +281,24 @@ public enum MALExportParser {
                 scoreRaw: score.flatMap { $0 == 0 ? nil : String($0) }, notes: emptyToNil(fields["my_comments"]),
                 repeatCount: try number(repeatKey), startedRaw: try date(fields["my_start_date"]),
                 finishedRaw: try date(fields["my_finish_date"]), sourceTitle: title(medium: medium),
-                unavailableFields: unavailable)
+                tags: Self.parseTags(fields["my_tags"]), unavailableFields: unavailable)
+        }
+
+        private static func parseTags(_ raw: String?) -> [String] {
+            guard let raw, !raw.isEmpty else { return [] }
+            var seen = Set<String>()
+            var result: [String] = []
+            for part in raw.split(separator: ",", omittingEmptySubsequences: false) {
+                let normalized = String(part)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .precomposedStringWithCanonicalMapping
+                guard (1...24).contains(normalized.count) else { continue }
+                let key = normalized.lowercased()
+                guard seen.insert(key).inserted else { continue }
+                result.append(normalized)
+                if result.count == 10 { break }
+            }
+            return result
         }
         /// The row's MAL id. Anime rows use `series_animedb_id`. Real manga exports use `manga_mangadb_id`; the
         /// older `series_mangadb_id` is still read. A row that carries both with different values is ambiguous

@@ -106,11 +106,13 @@ enum FolioSort: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// The two densities of one list.
+/// The densities of one list: 2-column poster Shelf, widescreen Scenes, or compact Index rows.
 enum FolioDensity: String, CaseIterable, Identifiable, Sendable {
-    /// Equal manga covers / shallow anime scenes, adaptive columns.
+    /// Equal 2:3 posters in adaptive columns for both anime and manga.
     case shelf
-    /// 64 pt rows: thumb, title, progress numeral, advance key, next release.
+    /// Shallow widescreen banner scenes.
+    case scenes
+    /// 64 pt rows: thumb, title, progress numeral, inline hairline bar, advance key, next release.
     case index
 
     var id: String { rawValue }
@@ -119,8 +121,26 @@ enum FolioDensity: String, CaseIterable, Identifiable, Sendable {
         switch (self, german) {
         case (.shelf, false): return "Shelf"
         case (.shelf, true): return "Regal"
+        case (.scenes, false): return "Scenes"
+        case (.scenes, true): return "Szenen"
         case (.index, false): return "Index"
         case (.index, true): return "Liste"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .shelf: return "square.grid.2x2"
+        case .scenes: return "rectangle.grid.1x2"
+        case .index: return "list.bullet"
+        }
+    }
+
+    var next: FolioDensity {
+        switch self {
+        case .shelf: return .scenes
+        case .scenes: return .index
+        case .index: return .shelf
         }
     }
 }
@@ -328,6 +348,48 @@ enum FolioPolicy {
             if accessibilitySize { return 1 }
             return max(1, Int((usable + spacing) / (300 + spacing)))
         }
+    }
+
+    /// Poster-first shelf columns across both anime and manga: 2 on phones/accessibility, scaling cleanly on iPad.
+    static func posterShelfColumns(width: CGFloat, accessibilitySize: Bool, spacing: CGFloat = 13) -> Int {
+        if accessibilitySize || width <= 440 { return 2 }
+        let usable = max(0, width)
+        return min(5, max(2, Int((usable + spacing) / (156 + spacing))))
+    }
+
+    /// Fraction in `0...1` when both progress and a positive total are present.
+    static func progressFraction(progress: Int, total: Int?) -> Double? {
+        guard let total, total > 0, progress > 0 else { return nil }
+        return min(1.0, max(0.0, Double(progress) / Double(total)))
+    }
+
+    /// True when an active title has a new episode/chapter waiting or is within two units of finishing.
+    static func isReadyToWatch(_ item: FolioItem, now: Date = Date()) -> Bool {
+        guard item.entry.status == .current || item.entry.status == .repeating else { return false }
+        if item.media.statusRaw?.uppercased() == "RELEASING", let total = item.total, item.progress < total {
+            return true
+        }
+        if let next = item.next, next.isDisplayable,
+           let releaseAt = next.releaseAt,
+           releaseAt <= now.addingTimeInterval(48 * 3600) {
+            return true
+        }
+        if let total = item.total, total > item.progress, item.progress > 0, (total - item.progress) <= 2 {
+            return true
+        }
+        return false
+    }
+
+    /// Subtly separates active titles with something ready/almost done above steady in-progress titles.
+    static func partitionReadyToWatch(_ items: [FolioItem], status: FolioStatus, now: Date = Date()) -> (ready: [FolioItem], inProgress: [FolioItem]) {
+        guard status == .watching, items.count >= 3 else { return ([], items) }
+        var ready: [FolioItem] = []
+        var rest: [FolioItem] = []
+        for item in items {
+            if isReadyToWatch(item, now: now) { ready.append(item) } else { rest.append(item) }
+        }
+        guard !ready.isEmpty, !rest.isEmpty else { return ([], items) }
+        return (ready, rest)
     }
 
     /// Extra feed pages (of 120) a search or a non-recent sort reads before it stops and says so.

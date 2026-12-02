@@ -9,6 +9,8 @@ struct AddToListSheet: View {
     @Environment(LibraryStore.self) private var library
     @Environment(LibraryActions.self) private var libraryActions
     @Environment(NetworkMonitor.self) private var networkMonitor
+    @Environment(LibraryTagsStore.self) private var libraryTags: LibraryTagsStore?
+    @Environment(CustomListsStore.self) private var customLists: CustomListsStore?
     @State private var actionScope = AccountActionScope()
     let media: any MediaDisplayable
     /// The status a title that is not on the list starts at (`TrackingEditorRequest.initialStatus`).
@@ -25,6 +27,16 @@ struct AddToListSheet: View {
     @State private var isExistingEntry: Bool = false
     @State private var isSaving: Bool = false
     @State private var saveError: String? = nil
+
+    // Inline Tags & Custom Lists (unified organization)
+    @State private var originalTags: [String] = []
+    @State private var originalListIds: Set<UUID> = []
+    @State private var editedTags: [String] = []
+    @State private var editedListIds: Set<UUID> = []
+    @State private var orgSnapshotTaken = false
+    @State private var newTagInput = ""
+    @State private var orgExpanded = false
+    @State private var orgError: OrganiseError? = nil
 
     private struct EditorIdentity: Equatable {
         let media: MediaKey
@@ -91,8 +103,29 @@ struct AddToListSheet: View {
         AddToListCopy.scoreWord(draft.score, german: german)
     }
 
+    private var showsOrganise: Bool {
+        libraryTags?.isEnabled == true && customLists?.isEnabled == true
+    }
+
+    private var orgDelta: TitleOrganisationDelta {
+        .between(
+            key: media.libraryKey,
+            originalTags: originalTags,
+            editedTags: editedTags,
+            originalListIds: originalListIds,
+            editedListIds: editedListIds
+        )
+    }
+
+    private var hasPendingTagDraft: Bool {
+        !newTagInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     /// Unsaved input (N7): swipe-down is blocked and ✕ asks "Discard changes?" first.
-    private var isDirty: Bool { draft.hasChanges(from: baseline) }
+    private var isDirty: Bool {
+        draft.hasChanges(from: baseline)
+            || (orgSnapshotTaken && (!orgDelta.isEmpty || hasPendingTagDraft))
+    }
 
     /// ✕ / Cancel: a clean editor closes; unsaved input asks first.
     private func cancel() {
@@ -107,7 +140,7 @@ struct AddToListSheet: View {
         return GeometryReader { geometry in
             ScrollView {
                 VStack(spacing: 0) {
-                    SpreadHeroSection(media: media, containerWidth: geometry.size.width)
+                    SpreadHeroSection(media: media, containerWidth: geometry.size.width, german: german)
 
                     SpreadStatusRow(
                         selectedStatus: $draft.status,
@@ -153,10 +186,27 @@ struct AddToListSheet: View {
 
                     SpreadNotesSection(notes: $draft.notes, german: german)
 
+                    if showsOrganise {
+                        EditorialLayout.divider()
+                            .padding(.horizontal, KuroSpacing.lg)
+
+                        SpreadOrganiseSection(
+                            tags: $editedTags,
+                            listIds: $editedListIds,
+                            newTag: $newTagInput,
+                            expanded: $orgExpanded,
+                            error: $orgError,
+                            lists: customLists?.lists ?? [],
+                            german: german,
+                            onAddTag: addInlineTag
+                        )
+                    }
+
                     Color.clear.frame(height: KuroSpacing.xl)
                 }
             }
             .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) {
                 SpreadSaveDock(
                     german: german,
@@ -201,6 +251,23 @@ struct AddToListSheet: View {
             let loaded = library.loadState == .loaded
             baseline = TrackingDraft(entry: entry, projectionLoaded: loaded)
             draft = TrackingDraft(entry: entry, initialStatus: entry == nil ? initialStatus : nil, projectionLoaded: loaded)
+
+            orgSnapshotTaken = false
+            orgError = nil
+            newTagInput = ""
+            if showsOrganise, let libraryTags, let customLists {
+                await libraryTags.load()
+                await customLists.load()
+                guard !Task.isCancelled, actionScope.isCurrent(origin, session: libraryActions.accountSession) else { return }
+                let loadedTags = libraryTags.tags(for: media.libraryKey)
+                let loadedListIds = Set(customLists.lists.filter { $0.items.contains(media.libraryKey) }.map(\.id))
+                originalTags = loadedTags
+                editedTags = loadedTags
+                originalListIds = loadedListIds
+                editedListIds = loadedListIds
+                orgSnapshotTaken = true
+                orgExpanded = !loadedTags.isEmpty || !loadedListIds.isEmpty
+            }
         }
         .onChange(of: library.entry(for: media.libraryKey)?.datesKnown ?? false) { _, known in
             // The stored dates arrived after the editor opened on a cached row: unlock them without touching
@@ -223,10 +290,37 @@ struct AddToListSheet: View {
         }
     }
 
+    @discardableResult
+    private func addInlineTag() -> Bool {
+        orgError = nil
+        guard let tag = LibraryTagRules.normalised(newTagInput) else {
+            newTagInput = ""
+            return true
+        }
+        guard LibraryTagRules.length(tag) <= LibraryTagRules.maxLength else {
+            orgError = .tagTooLong
+            return false
+        }
+        if editedTags.contains(where: { LibraryTagRules.key($0) == LibraryTagRules.key(tag) }) {
+            newTagInput = ""
+            return true
+        }
+        guard editedTags.count < LibraryTagRules.maxTags else {
+            orgError = .tagLimit
+            return false
+        }
+        editedTags.append(tag)
+        newTagInput = ""
+        return true
+    }
+
     private func saveToList(origin: AccountActionScope.Ticket?) {
         guard actionScope.isCurrent(origin, session: libraryActions.accountSession) else { return }
         guard networkMonitor.isConnected else {
             saveError = offlineMutationMessage
+            return
+        }
+        if showsOrganise, hasPendingTagDraft, !addInlineTag() {
             return
         }
         saveError = nil
@@ -236,15 +330,38 @@ struct AddToListSheet: View {
         let key = media.libraryKey
         let edit = draft.edit(maxProgress: maxProgress)
         let createIfMissing = draft.createIfMissing
+        let pendingOrg = orgSnapshotTaken
+            ? orgDelta
+            : TitleOrganisationDelta.between(key: key, originalTags: [], editedTags: [],
+                                             originalListIds: [], editedListIds: [])
+        let needsLibraryWrite = !isExistingEntry || draft.hasChanges(from: baseline) || pendingOrg.isEmpty
 
         actionScope.launch(origin: origin, session: libraryActions.accountSession) { ticket in
-            let outcome = await libraryActions.apply(edit, to: key, createIfMissing: createIfMissing)
-            guard actionScope.isCurrent(ticket, session: libraryActions.accountSession) else { return }
-            isSaving = false
-            if let error = outcome.error {
-                saveError = friendlyListMutationMessage(error, isGerman: german)
-                return
+            if needsLibraryWrite {
+                let outcome = await libraryActions.apply(edit, to: key, createIfMissing: createIfMissing)
+                guard actionScope.isCurrent(ticket, session: libraryActions.accountSession) else { return }
+                if let error = outcome.error {
+                    isSaving = false
+                    saveError = friendlyListMutationMessage(error, isGerman: german)
+                    return
+                }
+                isExistingEntry = true
+                baseline = draft
             }
+            if !pendingOrg.isEmpty, let libraryTags {
+                let result = await libraryTags.saveOrganisation(pendingOrg)
+                guard actionScope.isCurrent(ticket, session: libraryActions.accountSession) else { return }
+                if case .failure(let error) = result {
+                    isSaving = false
+                    orgError = error
+                    orgExpanded = true
+                    saveError = OrganiseCopy.error(error, german: german)
+                    return
+                }
+                originalTags = editedTags
+                originalListIds = editedListIds
+            }
+            isSaving = false
             KuroAccessibility.successHaptic()
             dismiss()
         }
@@ -278,11 +395,11 @@ struct AddToListSheet: View {
 private struct SpreadHeroSection: View {
     let media: any MediaDisplayable
     let containerWidth: CGFloat
+    let german: Bool
 
     private var heroHeight: CGFloat { min(300, max(200, floor(containerWidth * 0.66))) }
 
     private var metaText: String {
-        let german = KuroLocale.isGerman
         var parts: [String] = media.year.isEmpty ? [] : [media.year]
         if let eps = media.episodes, eps > 0 {
             parts.append(german ? "\(eps) Folgen" : "\(eps) episodes")
@@ -815,6 +932,183 @@ private struct SpreadNotesSection: View {
                         .scrollContentBackground(.hidden)
                         .frame(minHeight: 60)
                         .accessibilityLabel(german ? "Notiz" : "Note")
+                }
+            }
+        }
+        .padding(.horizontal, KuroSpacing.lg)
+        .padding(.vertical, KuroSpacing.lg)
+    }
+}
+
+// MARK: - Inline Tags & Custom Lists
+
+private struct SpreadOrganiseSection: View {
+    @Binding var tags: [String]
+    @Binding var listIds: Set<UUID>
+    @Binding var newTag: String
+    @Binding var expanded: Bool
+    @Binding var error: OrganiseError?
+    let lists: [CustomList]
+    let german: Bool
+    let onAddTag: () -> Bool
+
+    private var title: String {
+        OrganiseCopy.string(.tagsAndLists, german: german).replacingOccurrences(of: "…", with: "")
+    }
+
+    private var summary: String? {
+        guard !tags.isEmpty || !listIds.isEmpty else { return nil }
+        var parts: [String] = []
+        if !tags.isEmpty {
+            parts.append(german ? "\(tags.count) Schlagw." : "\(tags.count) \(tags.count == 1 ? "tag" : "tags")")
+        }
+        if !listIds.isEmpty {
+            parts.append(german ? "\(listIds.count) \(listIds.count == 1 ? "Liste" : "Listen")"
+                              : "\(listIds.count) \(listIds.count == 1 ? "list" : "lists")")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: KuroSpacing.md) {
+            Button {
+                withAnimation(KuroAnimation.fast) { expanded.toggle() }
+                KuroAccessibility.selectionHaptic()
+            } label: {
+                HStack(spacing: KuroSpacing.sm) {
+                    Text(title)
+                        .font(.kuroTitle())
+                        .foregroundStyle(Color.kuroInk)
+                    Spacer(minLength: KuroSpacing.sm)
+                    if let summary, !expanded {
+                        Text(summary)
+                            .font(.kuroMeta())
+                            .foregroundStyle(Color.kuroInkSecondary)
+                    }
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.kuroMeta(weight: .medium))
+                        .foregroundStyle(Color.kuroInkQuiet)
+                        .accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("addToList.organiseToggle")
+
+            if expanded {
+                VStack(alignment: .leading, spacing: KuroSpacing.md) {
+                    // Tags
+                    VStack(alignment: .leading, spacing: KuroSpacing.xs) {
+                        Text(OrganiseCopy.string(.tags, german: german))
+                            .font(.kuroMeta(weight: .medium))
+                            .foregroundStyle(Color.kuroInkSecondary)
+
+                        if !tags.isEmpty {
+                            FlowLayout(spacing: KuroSpacing.xs) {
+                                ForEach(tags, id: \.self) { tag in
+                                    Button {
+                                        tags.removeAll { LibraryTagRules.key($0) == LibraryTagRules.key(tag) }
+                                        KuroAccessibility.impactHaptic(.light)
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Text(tag)
+                                                .font(.kuroMeta(weight: .medium))
+                                                .foregroundStyle(Color.kuroInk)
+                                            Image(systemName: "xmark")
+                                                .font(.kuroCustom(10, weight: .semibold, relativeTo: .caption2, maxSize: 14))
+                                                .foregroundStyle(Color.kuroInkQuiet)
+                                        }
+                                        .padding(.horizontal, KuroSpacing.sm)
+                                        .frame(minHeight: 36)
+                                        .overlay(Capsule().strokeBorder(Color.kuroKeyRim, lineWidth: 1))
+                                        .frame(minHeight: 44)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(german ? "\(tag) entfernen" : "Remove \(tag)")
+                                }
+                            }
+                        }
+
+                        HStack(spacing: KuroSpacing.xs) {
+                            TextField(OrganiseCopy.string(.addTag, german: german), text: $newTag)
+                                .font(.kuroBody(weight: .regular))
+                                .foregroundStyle(Color.kuroInk)
+                                .submitLabel(.done)
+                                .onSubmit { _ = onAddTag() }
+                                .padding(.horizontal, KuroSpacing.md)
+                                .frame(minHeight: 44)
+                                .background(
+                                    RoundedRectangle(cornerRadius: KuroRadius.sm, style: .continuous)
+                                        .fill(Color.kuroCanvasQuiet)
+                                )
+                                .accessibilityIdentifier("addToList.tagField")
+
+                            Button {
+                                _ = onAddTag()
+                                KuroAccessibility.selectionHaptic()
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.kuroCustom(14, weight: .medium, relativeTo: .body, maxSize: 20))
+                                    .foregroundStyle(Color.kuroInk)
+                                    .frame(width: 44, height: 44)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: KuroRadius.sm, style: .continuous)
+                                            .fill(Color.kuroCanvasQuiet)
+                                    )
+                            }
+                            .buttonStyle(KuroPressStyle())
+                            .disabled(newTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .opacity(newTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
+                            .accessibilityLabel(OrganiseCopy.string(.addTag, german: german))
+                        }
+                    }
+
+                    // Custom Lists
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(OrganiseCopy.string(.lists, german: german))
+                            .font(.kuroMeta(weight: .medium))
+                            .foregroundStyle(Color.kuroInkSecondary)
+                            .padding(.bottom, KuroSpacing.xs)
+
+                        if lists.isEmpty {
+                            Text(OrganiseCopy.string(.noLists, german: german))
+                                .font(.kuroMeta())
+                                .foregroundStyle(Color.kuroInkQuiet)
+                                .frame(minHeight: 36, alignment: .leading)
+                        } else {
+                            ForEach(lists) { list in
+                                let isOn = listIds.contains(list.id)
+                                Button {
+                                    if isOn { listIds.remove(list.id) } else { listIds.insert(list.id) }
+                                    KuroAccessibility.selectionHaptic()
+                                } label: {
+                                    HStack(spacing: KuroSpacing.md) {
+                                        Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                                            .font(.kuroCustom(20, relativeTo: .title3, maxSize: 26))
+                                            .foregroundStyle(isOn ? Color.kuroInk : Color.kuroInkQuiet)
+                                        Text(list.name)
+                                            .font(.kuroBody(weight: .regular))
+                                            .foregroundStyle(Color.kuroInk)
+                                            .multilineTextAlignment(.leading)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(isOn ? .isSelected : [])
+                            }
+                        }
+                    }
+
+                    if let error {
+                        Text(OrganiseCopy.error(error, german: german))
+                            .font(.kuroMeta(weight: .medium))
+                            .foregroundStyle(Color.kuroError)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }
