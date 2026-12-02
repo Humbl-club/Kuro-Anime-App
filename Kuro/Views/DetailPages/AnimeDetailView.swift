@@ -878,7 +878,10 @@ struct ActionButtons: View {
             ProviderSelectionSheet(
                 title: KuroLocale.text("Watch on", "Ansehen bei"),
                 links: allLinks,
-                statusCaption: watchAvailabilityStatusCaption
+                statusCaption: watchAvailabilityStatusCaption,
+                mediaType: "ANIME",
+                mediaId: anime.id,
+                originalLanguage: anime.inferredOriginalLanguageCode
             ) { link in
                 if let url = ProviderAvailabilityStore.validatedOutboundURL(link.url) {
                     KuroAccessibility.impactHaptic(.light)
@@ -937,7 +940,7 @@ struct ActionButtons: View {
                 }
                 .buttonStyle(KuroPressStyle())
                 .accessibilityLabel(
-                    allLinks.count > 1
+                    (availability.flags.isStreamingAvailabilityV1Enabled || allLinks.count > 1)
                         ? KuroLocale.text("Choose watch provider", "Anbieter zum Ansehen wählen")
                         : KuroLocale.text("Open watch provider", "Anbieter zum Ansehen öffnen")
                 )
@@ -1002,7 +1005,7 @@ struct ActionButtons: View {
         }
 
         KuroAccessibility.impactHaptic(.medium)
-        if allLinks.count > 1 {
+        if availability.flags.isStreamingAvailabilityV1Enabled || allLinks.count > 1 {
             showProviders = true
         } else {
             outboundLinks.recordOutboundLink(mediaType: "ANIME", mediaId: anime.id, linkKind: "watch", provider: link.title)

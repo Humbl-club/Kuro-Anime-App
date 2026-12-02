@@ -183,6 +183,8 @@ final class ProviderAvailabilityStore: AccountScopedState {
     /// The most recently started catalog-provider prefetch (callers and tests may await it).
     @ObservationIgnored var providerPrefetchTask: Task<Void, Never>?
     var providerAvailabilityCache: [String: [ProviderAvailabilityProvider]] = [:]
+    var globalProviderAvailabilityCache: [String: [ProviderAvailabilityProvider]] = [:]
+    @ObservationIgnored private var globalProviderAvailabilityFetchedAt: [String: Date] = [:]
     /// The most recently started provider v2 prefetch (callers and tests may await it).
     @ObservationIgnored var providerAvailabilityPrefetchTask: Task<Void, Never>?
     /// Every batch prefetch still running, by id. Prefetches of different screens no longer cancel
@@ -439,6 +441,84 @@ final class ProviderAvailabilityStore: AccountScopedState {
             print("[Streaming] fetchProviderAvailabilityV2 error: \(error.localizedDescription)")
             #endif
             return false
+        }
+    }
+
+    /// Loads global (all-country, all-language) provider availability for a single media item.
+    /// Kept isolated from `providerAvailabilityCache` so region-scoped caches never mix.
+    func fetchGlobalProviderAvailability(
+        mediaType: String,
+        mediaId: Int
+    ) async -> [ProviderAvailabilityProvider] {
+        let normalizedType = mediaType.uppercased()
+        let key = "\(normalizedType)-\(mediaId)"
+        let now = Date()
+        if let cached = globalProviderAvailabilityCache[key],
+           let fetchedAt = globalProviderAvailabilityFetchedAt[key],
+           now.timeIntervalSince(fetchedAt) < Self.detailAvailabilityTTL {
+            return cached
+        }
+
+        let payload = [["media_type": normalizedType, "media_id": "\(mediaId)"]]
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: payload),
+              let jsonString = String(data: jsonData, encoding: .utf8) else {
+            return globalProviderAvailabilityCache[key] ?? []
+        }
+
+        do {
+            let client = try requiredClient()
+            let raw: [ProviderAvailabilityBatchItem]
+            if flags.isStreamingAvailabilityCountryV3Enabled {
+                let params = RPCBatchProviderAvailabilityV3Params(
+                    p_items: jsonString,
+                    p_country_code: nil,
+                    p_audio_lang: nil,
+                    p_sub_lang: nil,
+                    p_include_unknown: true
+                )
+                raw = try await client
+                    .rpc("batch_provider_availability_for_media_v3", params: params)
+                    .execute()
+                    .value
+            } else {
+                let params = RPCBatchProviderAvailabilityV2Params(
+                    p_items: jsonString,
+                    p_audio_lang: nil,
+                    p_sub_lang: nil,
+                    p_include_unknown: true
+                )
+                raw = try await client
+                    .rpc("batch_provider_availability_for_media_v2", params: params)
+                    .execute()
+                    .value
+            }
+            guard !Task.isCancelled else {
+                return globalProviderAvailabilityCache[key] ?? []
+            }
+            let fresh = (raw.first?.providers ?? []).filter { !$0.isStale }
+            let resolvedAt = Date()
+            if globalProviderAvailabilityCache.count > 100 {
+                let cutoff = resolvedAt.addingTimeInterval(-Self.detailAvailabilityTTL)
+                let expired = globalProviderAvailabilityFetchedAt.filter { $0.value <= cutoff }.map(\.key)
+                for oldKey in expired {
+                    globalProviderAvailabilityFetchedAt[oldKey] = nil
+                    globalProviderAvailabilityCache[oldKey] = nil
+                }
+                while globalProviderAvailabilityCache.count > 100, let oldestKey = globalProviderAvailabilityFetchedAt.min(by: { $0.value < $1.value })?.key {
+                    globalProviderAvailabilityFetchedAt[oldestKey] = nil
+                    globalProviderAvailabilityCache[oldestKey] = nil
+                }
+            }
+            globalProviderAvailabilityCache[key] = fresh
+            globalProviderAvailabilityFetchedAt[key] = resolvedAt
+            return fresh
+        } catch is CancellationError {
+            return globalProviderAvailabilityCache[key] ?? []
+        } catch {
+            #if DEBUG
+            print("[Streaming] fetchGlobalProviderAvailability error: \(error.localizedDescription)")
+            #endif
+            return globalProviderAvailabilityCache[key] ?? []
         }
     }
 

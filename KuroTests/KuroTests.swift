@@ -388,6 +388,26 @@ struct ProviderAvailabilityNoteTests {
         #expect(note?.displayText == "Availability: ES, FR")
     }
 
+    @Test("FR dub and subtitles resolve dynamically for any valid ISO language")
+    func testFrenchDubAndSubtitles() {
+        let dubNote = ProviderAvailabilityNoteBuilder.bestNote(
+            from: [provider(audio: ["fr": ["FR", "BE"]])],
+            preferredAudioLang: "fr",
+            originalLanguage: "ja"
+        )
+        #expect(dubNote == ProviderAvailabilityNote(kind: .dub, languageCode: "fr", countries: ["BE", "FR"]))
+        #expect(dubNote?.displayText == "FR dub: BE, FR")
+
+        let subNote = ProviderAvailabilityNoteBuilder.bestNote(
+            from: [provider(subtitles: ["fr": ["CH", "FR"]])],
+            preferredAudioLang: "fr",
+            preferredSubtitleLang: "fr",
+            originalLanguage: "ja"
+        )
+        #expect(subNote == ProviderAvailabilityNote(kind: .subtitles, languageCode: "fr", countries: ["CH", "FR"]))
+        #expect(subNote?.displayText == "FR subtitles: CH, FR")
+    }
+
     @Test("Returns nil when no provider metadata exists")
     func testNoMetadata() {
         let note = ProviderAvailabilityNoteBuilder.bestNote(
@@ -396,6 +416,123 @@ struct ProviderAvailabilityNoteTests {
             originalLanguage: "ja"
         )
         #expect(note == nil)
+    }
+}
+
+@MainActor
+@Suite("Provider Availability Language Filter")
+struct ProviderAvailabilityLanguageFilterTests {
+    private let sampleProviders: [ProviderAvailabilityProvider] = [
+        ProviderAvailabilityProvider(
+            slug: "crunchyroll",
+            displayName: "Crunchyroll",
+            url: "https://www.crunchyroll.com/series/test",
+            languages: ["de", "ja", "fr"],
+            audioLanguages: ["de", "ja"],
+            subtitleLanguages: ["de", "fr"],
+            countriesByAudioLang: [
+                "de": ["US", "AT", "CH", "DE"],
+                "ja": ["DE", "AT", "US"],
+            ],
+            countriesBySubtitleLang: [
+                "de": ["AT", "DE", "GB"],
+                "fr": ["FR", "BE"],
+            ],
+            isStale: false
+        ),
+        ProviderAvailabilityProvider(
+            slug: "netflix",
+            displayName: "Netflix",
+            url: "https://www.netflix.com/title/1",
+            languages: ["fr", "en"],
+            audioLanguages: ["en"],
+            subtitleLanguages: ["fr", "en"],
+            countriesByAudioLang: ["en": ["US"]],
+            countriesBySubtitleLang: ["fr": ["FR", "CA"], "en": ["US"]],
+            isStale: false
+        ),
+        ProviderAvailabilityProvider(
+            slug: "stale_provider",
+            displayName: "StaleService",
+            url: "https://stale.example.com",
+            languages: ["de"],
+            audioLanguages: ["de"],
+            subtitleLanguages: [],
+            countriesByAudioLang: ["de": ["DE"]],
+            countriesBySubtitleLang: [:],
+            isStale: true
+        ),
+    ]
+
+    @Test("Filters by region vs all countries and extracts German dub and subtitle countries cleanly")
+    func regionVsAllCountriesAndGermanExtraction() {
+        let deOnlyMatches = ProviderAvailabilityLanguageFilter.matches(
+            providers: sampleProviders,
+            scope: .region("DE"),
+            languageCode: "de",
+            originalLanguage: "ja",
+            ranking: ["crunchyroll", "netflix"]
+        )
+        #expect(deOnlyMatches.map(\.id) == ["crunchyroll"])
+        let crDe = deOnlyMatches[0]
+        #expect(crDe.dubCountries == ["DE"])
+        #expect(crDe.subtitleCountries == ["DE"])
+        #expect(crDe.isAudioDub == true)
+
+        let globalGermanMatches = ProviderAvailabilityLanguageFilter.matches(
+            providers: sampleProviders,
+            scope: .allCountries,
+            languageCode: "de",
+            originalLanguage: "ja",
+            ranking: ["crunchyroll", "netflix"]
+        )
+        #expect(globalGermanMatches.map(\.id) == ["crunchyroll"])
+        let crGlobal = globalGermanMatches[0]
+        #expect(crGlobal.dubCountries == ["AT", "CH", "DE", "US"])
+        #expect(crGlobal.subtitleCountries == ["AT", "DE", "GB"])
+        #expect(!crGlobal.badgeText(languageCode: "de").lowercased().contains("verif"))
+
+        let frMatches = ProviderAvailabilityLanguageFilter.matches(
+            providers: sampleProviders,
+            scope: .allCountries,
+            languageCode: "fr",
+            originalLanguage: "ja",
+            ranking: ["crunchyroll", "netflix"]
+        )
+        #expect(frMatches.map(\.id) == ["crunchyroll", "netflix"])
+        #expect(frMatches[1].dubCountries.isEmpty)
+        #expect(frMatches[1].subtitleCountries == ["CA", "FR"])
+        #expect(!frMatches[1].badgeText(languageCode: "fr").lowercased().contains("verif"))
+    }
+
+    @Test("Formats countries with preferred user region first and never exposes internal terminology")
+    func userRegionFirstOrderingAndDetailLines() {
+        let locale = Locale(identifier: "en_US")
+        let formatted = ProviderAvailabilityLanguageFilter.formatCountries(
+            ["US", "AT", "CH", "DE", "GB"],
+            preferredRegion: "DE",
+            locale: locale,
+            maxNamed: 3
+        )
+        #expect(formatted == "Germany, Austria, Switzerland +2")
+
+        let globalMatches = ProviderAvailabilityLanguageFilter.matches(
+            providers: sampleProviders,
+            scope: .allCountries,
+            languageCode: "de",
+            originalLanguage: "ja",
+            ranking: ["crunchyroll"]
+        )
+        let lines = globalMatches[0].detailLines(
+            languageCode: "de",
+            scope: .allCountries,
+            preferredRegion: "DE",
+            locale: locale
+        )
+        #expect(lines.count == 2)
+        #expect(lines[0] == "DE dub: Germany, Austria, Switzerland +1")
+        #expect(lines[1] == "DE subtitles: Germany, Austria, United Kingdom")
+        #expect(lines.allSatisfy { !$0.lowercased().contains("verif") })
     }
 }
 
