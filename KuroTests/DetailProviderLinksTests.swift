@@ -604,4 +604,46 @@ struct DetailProviderLinksTests {
 
         await harness.tearDown()
     }
+
+    @Test("fetchGlobalProviderAvailability queries batch v3 with no country/audio filters, caches within TTL, and isolates region cache")
+    func fetchGlobalProviderAvailabilityBehavior() async throws {
+        let harness = try DetailLinksHarness(streamingAvailability: true, countryV3: true) { request in
+            switch request.resource {
+            case "rpc/batch_provider_availability_for_media_v3":
+                return .json("""
+                    [{"media_type":"ANIME","media_id":\(Self.animeId),"providers":[
+                      {"slug":"crunchyroll","display_name":"Crunchyroll","url":"\(Self.crunchyrollURL)",
+                       "languages":["de","ja"],"audio_languages":["de","ja"],"subtitle_languages":["de"],
+                       "countries_by_audio_lang":{"de":["AT","CH","DE"]},"countries_by_sub_lang":{"de":["AT","DE"]},"is_stale":false},
+                      {"slug":"old","display_name":"Old","url":"https://old.example.com",
+                       "languages":["en"],"audio_languages":["en"],"subtitle_languages":[],
+                       "countries_by_audio_lang":{"en":["US"]},"countries_by_sub_lang":{},"is_stale":true}
+                    ]}]
+                    """)
+            default:
+                return .emptyArray
+            }
+        }
+
+        let first = await harness.availability.fetchGlobalProviderAvailability(mediaType: "ANIME", mediaId: Self.animeId)
+        #expect(first.map(\.slug) == ["crunchyroll"])
+        #expect(first.first?.countriesByAudioLang["de"] == ["AT", "CH", "DE"])
+        // Region-scoped availability cache must stay untouched by global lookups.
+        #expect(harness.availability.providerAvailabilityCache.isEmpty)
+
+        let v3Calls = harness.requests(to: "rpc/batch_provider_availability_for_media_v3")
+        #expect(v3Calls.count == 1)
+        let reqBody = try #require(v3Calls.first?.jsonObject)
+        #expect(reqBody["p_country_code"] == nil)
+        #expect(reqBody["p_audio_lang"] == nil)
+        #expect(reqBody["p_sub_lang"] == nil)
+        #expect(reqBody["p_include_unknown"] as? Bool == true)
+
+        // Second call inside 10-minute TTL returns cached data with 0 extra RPC calls.
+        let second = await harness.availability.fetchGlobalProviderAvailability(mediaType: "ANIME", mediaId: Self.animeId)
+        #expect(second == first)
+        #expect(harness.requests(to: "rpc/batch_provider_availability_for_media_v3").count == 1)
+
+        await harness.tearDown()
+    }
 }

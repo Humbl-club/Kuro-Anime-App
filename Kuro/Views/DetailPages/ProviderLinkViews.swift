@@ -11,14 +11,79 @@ struct ProviderSelectionSheet: View {
     let title: String
     let links: [ProviderSheetItem]
     let statusCaption: String?
+    var mediaType: String? = nil
+    var mediaId: Int? = nil
+    var originalLanguage: String? = nil
     let onSelect: (ProviderSheetItem) -> Void
+
     @Environment(\.dismiss) private var dismiss
+    @Environment(ProviderAvailabilityStore.self) private var availability: ProviderAvailabilityStore?
+    @Environment(FeatureFlags.self) private var envFlags: FeatureFlags?
+
+    @State private var globalProviders: [ProviderAvailabilityProvider] = []
+    @State private var isLoadingGlobal = false
+    @State private var scope: ProviderAvailabilityScope = .allCountries
+    @State private var selectedLanguage: String? = nil
+    @State private var didInitializeFilter = false
+
+    private var isStreamingAvailabilityEnabled: Bool {
+        (envFlags ?? availability?.flags)?.isStreamingAvailabilityV1Enabled ?? false
+    }
+
+    private var isAnimeInteractiveLookup: Bool {
+        mediaType?.uppercased() == "ANIME" && mediaId != nil && isStreamingAvailabilityEnabled
+    }
+
+    private var activeRegion: String {
+        availability?.effectiveStreamingCountryCode ?? KuroStreamingRegion.deviceCountryCode()
+    }
+
+    private var providerRanking: [String] {
+        availability?.animeProviderRanking ?? ["crunchyroll", "netflix", "hidive", "disney", "amazon", "hulu", "youtube", "apple", "max"]
+    }
+
+    private var availableLanguages: [String] {
+        KuroStreamingLanguage.availableLanguages(from: globalProviders, locale: KuroLocale.locale)
+    }
+
+    private var filteredMatches: [ProviderLanguageCountryMatch] {
+        guard !globalProviders.isEmpty else { return [] }
+        return ProviderAvailabilityLanguageFilter.matches(
+            providers: globalProviders,
+            scope: scope,
+            languageCode: selectedLanguage,
+            originalLanguage: originalLanguage,
+            ranking: providerRanking
+        )
+    }
+
+    private var globalMatchCountForLanguage: Int {
+        guard !globalProviders.isEmpty else { return 0 }
+        return ProviderAvailabilityLanguageFilter.matches(
+            providers: globalProviders,
+            scope: .allCountries,
+            languageCode: selectedLanguage,
+            originalLanguage: originalLanguage,
+            ranking: providerRanking
+        ).count
+    }
+
+    private var hasVerifiedGlobalData: Bool {
+        !globalProviders.isEmpty
+    }
 
     private var isVerifiedOnly: Bool {
-        !links.isEmpty && links.allSatisfy(\.isVerified)
+        hasVerifiedGlobalData || (!links.isEmpty && links.allSatisfy(\.isVerified))
+    }
+
+    private var displayLinkCount: Int {
+        hasVerifiedGlobalData ? filteredMatches.count : links.count
     }
 
     private var explainerTitle: String {
+        if hasVerifiedGlobalData {
+            return KuroLocale.text("Matched to this title", "Zu diesem Titel passend")
+        }
         if links.isEmpty { return KuroLocale.text("No legal links yet", "Noch keine legalen Links") }
         return isVerifiedOnly
             ? KuroLocale.text("Matched to this title", "Zu diesem Titel passend")
@@ -26,6 +91,21 @@ struct ProviderSelectionSheet: View {
     }
 
     private var explainerBody: String {
+        if hasVerifiedGlobalData {
+            let regionName = KuroStreamingRegion.localizedName(for: activeRegion, locale: KuroLocale.locale)
+            return switch scope {
+            case .region:
+                KuroLocale.text(
+                    "Streaming options in \(regionName). Switch to All countries or filter by audio & subtitles.",
+                    "Streaming-Angebote in \(regionName). Wechsle zu Alle Länder oder filtere nach Ton & Untertiteln."
+                )
+            case .allCountries:
+                KuroLocale.text(
+                    "Global availability by provider and language. Country availability depends on each provider.",
+                    "Weltweite Verfügbarkeit nach Anbieter und Sprache. Die Länderverfügbarkeit hängt vom Anbieter ab."
+                )
+            }
+        }
         if links.isEmpty {
             return KuroLocale.text("There's no legal link for this title yet.", "Für diesen Titel gibt es noch keinen legalen Link.")
         }
@@ -45,28 +125,25 @@ struct ProviderSelectionSheet: View {
                     ProviderSelectionExplainerCard(
                         title: explainerTitle,
                         message: explainerBody,
-                        linkCount: links.count,
+                        linkCount: displayLinkCount,
                         isVerifiedOnly: isVerifiedOnly,
-                        statusCaption: statusCaption
+                        statusCaption: statusCaption,
+                        loadingDetailCaption: isLoadingGlobal && !hasVerifiedGlobalData
+                            ? KuroLocale.text("Loading countries & languages…", "Lade Länder & Sprachen…")
+                            : nil
                     )
 
-                    VStack(spacing: KuroSpacing.sm) {
-                        ForEach(links) { link in
-                            Button(action: {
-                                onSelect(link)
-                                dismiss()
-                            }) {
-                                ProviderSelectionLinkCard(link: link)
-                            }
-                            .buttonStyle(KuroPressStyle())
-                            .accessibilityLabel(link.accessibilityLabel)
-                        }
+                    if hasVerifiedGlobalData {
+                        filterControls
+                        matchedLinksSection
+                    } else {
+                        fallbackLinksSection
                     }
 
-                    if !links.isEmpty {
+                    if isVerifiedOnly && (hasVerifiedGlobalData || !links.isEmpty) {
                         Text(KuroLocale.text(
-                            "Streaming availability data powered by JustWatch",
-                            "Streaming-Daten bereitgestellt von JustWatch"
+                            "Streaming availability data by Movie of the Night",
+                            "Streaming-Daten von Movie of the Night"
                         ))
                         .font(.kuroCustom(11, weight: .regular, relativeTo: .caption2, maxSize: 16))
                         .foregroundStyle(Color.kuroMuted)
@@ -88,6 +165,335 @@ struct ProviderSelectionSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .task(id: mediaId) {
+            await loadGlobalAvailability()
+        }
+    }
+
+    @ViewBuilder
+    private var filterControls: some View {
+        let regionName = KuroStreamingRegion.localizedName(for: activeRegion, locale: KuroLocale.locale)
+        VStack(alignment: .leading, spacing: KuroSpacing.sm) {
+            Text(KuroLocale.text("Region & Language", "Region & Sprache"))
+                .kuroKicker()
+                .accessibilityAddTraits(.isHeader)
+
+            HStack(spacing: 8) {
+                ProviderFilterPill(
+                    label: "\(regionName) (\(activeRegion))",
+                    isSelected: scope == .region(activeRegion)
+                ) {
+                    KuroAccessibility.impactHaptic(.light)
+                    scope = .region(activeRegion)
+                }
+
+                ProviderFilterPill(
+                    label: KuroLocale.text("All countries", "Alle Länder"),
+                    isSelected: scope == .allCountries
+                ) {
+                    KuroAccessibility.impactHaptic(.light)
+                    scope = .allCountries
+                }
+            }
+
+            if !availableLanguages.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ProviderFilterPill(
+                            label: KuroLocale.text("Any language", "Alle Sprachen"),
+                            isSelected: selectedLanguage == nil
+                        ) {
+                            KuroAccessibility.impactHaptic(.light)
+                            selectedLanguage = nil
+                        }
+
+                        ForEach(availableLanguages, id: \.self) { code in
+                            let langName = KuroStreamingLanguage.localizedName(for: code, locale: KuroLocale.locale)
+                            let label = langName.caseInsensitiveCompare(code) == .orderedSame
+                                ? code.uppercased()
+                                : "\(langName) · \(code.uppercased())"
+                            ProviderFilterPill(
+                                label: label,
+                                isSelected: selectedLanguage == code
+                            ) {
+                                KuroAccessibility.impactHaptic(.light)
+                                selectedLanguage = selectedLanguage == code ? nil : code
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var matchedLinksSection: some View {
+        if filteredMatches.isEmpty {
+            ProviderEmptyFilteredRegionCard(
+                regionName: KuroStreamingRegion.localizedName(for: activeRegion, locale: KuroLocale.locale),
+                languageName: selectedLanguage.map { KuroStreamingLanguage.localizedName(for: $0, locale: KuroLocale.locale) },
+                globalMatchCount: globalMatchCountForLanguage,
+                showsGlobalButton: scope != .allCountries && globalMatchCountForLanguage > 0,
+                onShowAllCountries: {
+                    KuroAccessibility.impactHaptic(.light)
+                    scope = .allCountries
+                }
+            )
+        } else {
+            VStack(spacing: KuroSpacing.sm) {
+                ForEach(filteredMatches) { match in
+                    if let sheetItem = resolvedSheetItem(for: match) {
+                        Button {
+                            onSelect(sheetItem)
+                            dismiss()
+                        } label: {
+                            ProviderLanguageMatchCard(
+                                match: match,
+                                languageCode: selectedLanguage,
+                                scope: scope,
+                                preferredRegion: activeRegion
+                            )
+                        }
+                        .buttonStyle(KuroPressStyle())
+                        .accessibilityLabel(sheetItem.accessibilityLabel)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var fallbackLinksSection: some View {
+        VStack(spacing: KuroSpacing.sm) {
+            ForEach(links) { link in
+                Button {
+                    onSelect(link)
+                    dismiss()
+                } label: {
+                    ProviderSelectionLinkCard(link: link)
+                }
+                .buttonStyle(KuroPressStyle())
+                .accessibilityLabel(link.accessibilityLabel)
+            }
+        }
+    }
+
+    private func resolvedSheetItem(for match: ProviderLanguageCountryMatch) -> ProviderSheetItem? {
+        let candidateURL = match.provider.url
+            ?? links.first(where: { providerMatches(site: $0.title, provider: match.provider) })?.url
+        guard let candidateURL,
+              ProviderAvailabilityStore.validatedOutboundURL(candidateURL) != nil else {
+            return nil
+        }
+        let lines = match.detailLines(
+            languageCode: selectedLanguage,
+            scope: scope,
+            preferredRegion: activeRegion,
+            locale: KuroLocale.locale
+        )
+        return ProviderSheetItem(
+            id: "global-\(match.id)",
+            title: match.provider.displayName,
+            url: candidateURL,
+            subtitle: lines.isEmpty ? nil : lines.joined(separator: " · "),
+            isVerified: true
+        )
+    }
+
+    private func loadGlobalAvailability() async {
+        guard isAnimeInteractiveLookup, let mediaId, let availability else { return }
+        isLoadingGlobal = true
+        defer { isLoadingGlobal = false }
+        let loaded = await availability.fetchGlobalProviderAvailability(mediaType: "ANIME", mediaId: mediaId)
+        guard !Task.isCancelled else { return }
+        globalProviders = loaded
+        if !didInitializeFilter {
+            didInitializeFilter = true
+            let regionMatches = ProviderAvailabilityLanguageFilter.matches(
+                providers: loaded,
+                scope: .region(activeRegion),
+                languageCode: nil,
+                originalLanguage: originalLanguage,
+                ranking: providerRanking
+            )
+            scope = regionMatches.isEmpty ? .allCountries : .region(activeRegion)
+        }
+    }
+}
+
+private struct ProviderFilterPill: View {
+    let label: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(label)
+                .font(.kuroCaption(weight: isSelected ? .semibold : .regular))
+                .foregroundColor(isSelected ? .kuroWhite : .kuroInk)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(isSelected ? Color.kuroInk : Color.kuroCanvasQuiet)
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .stroke(isSelected ? Color.kuroInk : Color.kuroHairline, lineWidth: 0.8)
+                        )
+                )
+        }
+        .buttonStyle(KuroPressStyle())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct ProviderLanguageMatchCard: View {
+    let match: ProviderLanguageCountryMatch
+    let languageCode: String?
+    let scope: ProviderAvailabilityScope
+    let preferredRegion: String
+
+    private var lines: [String] {
+        match.detailLines(
+            languageCode: languageCode,
+            scope: scope,
+            preferredRegion: preferredRegion,
+            locale: KuroLocale.locale
+        )
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: KuroSpacing.md) {
+            ProviderBrandMark(
+                providerTitle: match.provider.displayName,
+                fallbackSystemImage: "play.fill",
+                size: 42,
+                isAvailable: true
+            )
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(match.provider.displayName)
+                        .font(.kuroBody(weight: .regular))
+                        .foregroundColor(.kuroBlack)
+                    Spacer(minLength: KuroSpacing.sm)
+                    Text(match.badgeText(languageCode: languageCode))
+                        .font(.kuroCaption(weight: .medium))
+                        .foregroundColor(.kuroBlack)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule()
+                                .fill(Color.kuroBlack08)
+                        )
+                }
+
+                ForEach(lines, id: \.self) { line in
+                    Text(line)
+                        .font(.kuroMicro(weight: .light))
+                        .foregroundColor(.kuroBlack60)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Spacer(minLength: KuroSpacing.md)
+
+            VStack(spacing: 6) {
+                Image(systemName: "arrow.up.right")
+                    .font(.kuroCustom(12, weight: .semibold, maxSize: 19))
+                    .foregroundColor(.kuroInkQuiet)
+                Text(KuroLocale.text("Open", "Öffnen"))
+                    .font(.kuroCaption(weight: .medium))
+                    .foregroundColor(.kuroBlack60)
+            }
+            .padding(.top, 2)
+        }
+        .padding(KuroSpacing.md)
+        .background(
+            RoundedRectangle(cornerRadius: KuroRadius.md, style: .continuous)
+                .fill(Color.kuroBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: KuroRadius.md, style: .continuous)
+                        .stroke(Color.kuroBlack08, lineWidth: 1)
+                )
+        )
+    }
+}
+
+private struct ProviderEmptyFilteredRegionCard: View {
+    let regionName: String
+    let languageName: String?
+    let globalMatchCount: Int
+    let showsGlobalButton: Bool
+    let onShowAllCountries: () -> Void
+
+    private var heading: String {
+        if let languageName {
+            return KuroLocale.text(
+                "No \(languageName) stream in \(regionName)",
+                "Kein \(languageName)-Stream in \(regionName)"
+            )
+        }
+        return KuroLocale.text(
+            "No streams found in \(regionName)",
+            "Keine Streams in \(regionName) gefunden"
+        )
+    }
+
+    private var subtitle: String {
+        if showsGlobalButton {
+            return KuroLocale.text(
+                "Available in other countries. Switch scope to see every provider and region.",
+                "In anderen Ländern verfügbar. Wechsle auf Alle Länder, um alle Anbieter und Regionen zu sehen."
+            )
+        }
+        return KuroLocale.text(
+            "Try clearing the language filter or switching to All countries.",
+            "Entferne den Sprachfilter oder wechsle zu Alle Länder."
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(heading)
+                .font(.kuroMeta(weight: .medium))
+                .foregroundColor(.kuroInk)
+
+            Text(subtitle)
+                .font(.kuroMeta(weight: .light))
+                .foregroundColor(.kuroInkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if showsGlobalButton {
+                Button(action: onShowAllCountries) {
+                    Text(KuroLocale.text(
+                        "Show in all countries (\(globalMatchCount))",
+                        "In allen Ländern anzeigen (\(globalMatchCount))"
+                    ))
+                    .font(.kuroCaption(weight: .semibold))
+                    .foregroundColor(.kuroWhite)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(Color.kuroInk)
+                    )
+                }
+                .buttonStyle(KuroPressStyle())
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(KuroSpacing.md)
+        .background(
+            RoundedRectangle(cornerRadius: KuroRadius.md, style: .continuous)
+                .fill(Color.kuroCanvasQuiet)
+                .overlay(
+                    RoundedRectangle(cornerRadius: KuroRadius.md, style: .continuous)
+                        .stroke(Color.kuroHairline, lineWidth: 0.8)
+                )
+        )
     }
 }
 
@@ -97,6 +503,7 @@ private struct ProviderSelectionExplainerCard: View {
     let linkCount: Int
     let isVerifiedOnly: Bool
     let statusCaption: String?
+    var loadingDetailCaption: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -123,12 +530,12 @@ private struct ProviderSelectionExplainerCard: View {
                 .foregroundColor(.kuroBlack60)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if let statusCaption, !statusCaption.isEmpty {
+            if let caption = loadingDetailCaption ?? statusCaption, !caption.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.kuroCustom(10, weight: .semibold, maxSize: 16))
                         .foregroundColor(.kuroInkQuiet)
-                    Text(statusCaption)
+                    Text(caption)
                         .font(.kuroMicro(weight: .medium))
                         .foregroundColor(.kuroBlack60)
                 }

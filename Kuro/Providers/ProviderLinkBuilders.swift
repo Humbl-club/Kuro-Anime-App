@@ -104,7 +104,7 @@ func providerMatches(site: String?, provider: ProviderAvailabilityProvider) -> B
     return siteKey == displayKey || siteKey == slugKey || siteKey.contains(displayKey) || displayKey.contains(siteKey) || siteKey.contains(slugKey) || slugKey.contains(siteKey)
 }
 
-func providerRankingIndex(for site: String?, slug: String?, ranking: [String]) -> Int {
+nonisolated func providerRankingIndex(for site: String?, slug: String?, ranking: [String]) -> Int {
     let siteKey = normalizedProviderKey(site)
     let slugKey = normalizedProviderKey(slug)
     return ranking.firstIndex(where: { key in
@@ -114,7 +114,7 @@ func providerRankingIndex(for site: String?, slug: String?, ranking: [String]) -
     }) ?? 999
 }
 
-func normalizedProviderKey(_ raw: String?) -> String {
+nonisolated func normalizedProviderKey(_ raw: String?) -> String {
     guard let raw else { return "" }
     let lowered = raw.lowercased()
         .replacingOccurrences(of: "&", with: "and")

@@ -403,7 +403,10 @@ struct AnimeDetailPage: View {
         .sheet(isPresented: $showProviders) {
             ProviderSelectionSheet(title: KuroLocale.text("Watch on", "Ansehen bei"),
                                    links: watchLinks?.all ?? [],
-                                   statusCaption: watchLinks?.statusCaption) { link in
+                                   statusCaption: watchLinks?.statusCaption,
+                                   mediaType: "ANIME",
+                                   mediaId: anime.id,
+                                   originalLanguage: anime.inferredOriginalLanguageCode) { link in
                 if let url = ProviderAvailabilityStore.validatedOutboundURL(link.url) {
                     outboundLinks.recordOutboundLink(mediaType: "ANIME", mediaId: anime.id, linkKind: "provider_sheet", provider: link.title)
                     openURL(url)
@@ -711,7 +714,7 @@ struct AnimeDetailPage: View {
                                      subtitle: nil, actionTitle: nil, onAction: nil))
             return
         }
-        if links.count > 1 {
+        if flags.isStreamingAvailabilityV1Enabled || links.count > 1 {
             showProviders = true
         } else {
             outboundLinks.recordOutboundLink(mediaType: "ANIME", mediaId: anime.id, linkKind: "watch", provider: primary.title)
