@@ -1,10 +1,10 @@
 -- 41_streaming_country_scope_v3.sql
--- Prepared migration: 20261201100000_streaming_availability_country_scope_v3.sql
+-- Migrations: 20261202230000_streaming_availability_country_scope_v3.sql, 20261202233000_streaming_availability_rollout_and_backfill_rpc.sql
 -- Covers: owner RLS/grants on user_streaming_preferences & save_user_streaming_region,
 --         strict per-country isolation & staleness in batch_provider_availability_for_media_v3,
 --         country-scoped get_media_availability_status_v2, 10-min + 7-day herd fence in
---         enqueue_media_availability_refresh_v2, service-only queue protection, and
---         exclusive lease claim + completion fencing.
+--         enqueue_media_availability_refresh_v2, service-only queue & backfill RPC protection,
+--         and exclusive lease claim + completion fencing.
 -- @requires table public.streaming_services
 -- @requires table public.provider_availability
 -- @requires table public.feature_flags
@@ -23,22 +23,29 @@ values
 on conflict (slug) do update set is_active = true;
 
 -- ============================ 1. Grants & RLS posture ============================
-select tests.ok('flag streaming_availability_country_v3 seeded off at 0%',
-  (select enabled = true and rollout_percentage = 0 from public.feature_flags where flag_name = 'streaming_availability_country_v3'));
+select tests.ok('streaming availability flags enabled globally at 100%',
+  (select count(*) = 2
+   from public.feature_flags
+   where flag_name in ('streaming_availability_v1', 'streaming_availability_country_v3')
+     and enabled = true
+     and rollout_percentage = 100));
 
-select tests.ok('anon cannot execute v3/v2 country streaming RPCs or claim/complete queue RPCs',
+select tests.ok('anon cannot execute v3/v2 country streaming RPCs or claim/complete/backfill RPCs',
   not has_function_privilege('anon', 'public.save_user_streaming_region(text)', 'EXECUTE')
   and not has_function_privilege('anon', 'public.batch_provider_availability_for_media_v3(text,text,text,text,boolean)', 'EXECUTE')
   and not has_function_privilege('anon', 'public.get_media_availability_status_v2(text,integer,text)', 'EXECUTE')
   and not has_function_privilege('anon', 'public.enqueue_media_availability_refresh_v2(text,integer,text,text)', 'EXECUTE')
   and not has_function_privilege('anon', 'public.claim_provider_availability_country_jobs(text,integer,integer)', 'EXECUTE')
-  and not has_function_privilege('anon', 'public.complete_provider_availability_country_job(text,integer,text,text,text,integer,text)', 'EXECUTE'));
+  and not has_function_privilege('anon', 'public.complete_provider_availability_country_job(text,integer,text,text,text,integer,text)', 'EXECUTE')
+  and not has_function_privilege('anon', 'public.get_top_anime_availability_candidates(integer,integer)', 'EXECUTE'));
 
-select tests.ok('claim & complete RPCs are service_role only (closed to authenticated)',
+select tests.ok('claim, complete & backfill RPCs are service_role only (closed to authenticated)',
   not has_function_privilege('authenticated', 'public.claim_provider_availability_country_jobs(text,integer,integer)', 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.complete_provider_availability_country_job(text,integer,text,text,text,integer,text)', 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.get_top_anime_availability_candidates(integer,integer)', 'EXECUTE')
   and has_function_privilege('service_role', 'public.claim_provider_availability_country_jobs(text,integer,integer)', 'EXECUTE')
-  and has_function_privilege('service_role', 'public.complete_provider_availability_country_job(text,integer,text,text,text,integer,text)', 'EXECUTE'));
+  and has_function_privilege('service_role', 'public.complete_provider_availability_country_job(text,integer,text,text,text,integer,text)', 'EXECUTE')
+  and has_function_privilege('service_role', 'public.get_top_anime_availability_candidates(integer,integer)', 'EXECUTE'));
 
 -- ============================ 2. user_streaming_preferences ============================
 select tests.as_user(tests.uid(1));

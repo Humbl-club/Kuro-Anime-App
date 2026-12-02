@@ -75,7 +75,6 @@
 # 2026-11-21 Waves 1/3/4 migrations (20261121100000, 20261121110000, 20261121120000): applied 2026-11-21 after explicit owner approval and promoted byte-identically to supabase/migrations/.
 # 2026-11-21 Build 29 live chapters & airing schedule (20261121200000): promoted byte-identically to supabase/migrations/ for approved deploy.
 
-# 2026-12-01 Country-scoped streaming availability v3 (prepared only; owner approval required to deploy).
-20261201100000_streaming_availability_country_scope_v3.sql
+# 2026-12-01 Country-scoped streaming availability v3: promoted 2026-12-02 as 20261202230000_streaming_availability_country_scope_v3.sql for authorized deploy.
 
 # 2026-12-01 v1.1 Waves 1/2/5 migrations (20261201110000, 20261201120000, 20261201130000): promoted to supabase/migrations/ for authorized deploy.
