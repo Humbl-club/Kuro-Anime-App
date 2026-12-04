@@ -32,11 +32,22 @@ export type RagSeedQuery = {
 };
 export type RagSeed = SeedOverride & { entityId: string | null };
 
+export type UserTasteProfileSnapshot = {
+  vector: Record<string, number>;
+  avoidedTags: string[];
+  skippedAnimeIds: number[];
+  skippedMangaIds: number[];
+  topGenres: string[];
+  evidence: number;
+};
+
 export interface CatalogRepository {
   conciergeConfig(): Promise<Row>;
   /** AniList tag ids -> internal tag ids (no query for an empty list). */
   editorialTagBoosts(): Promise<Row[] | null>;
   featureFlagEnabled(flagName: string, userId: string, market: string): Promise<boolean>;
+  /** Single-row taste profile read (when available); falls back to userTopGenres when absent. */
+  userTasteProfile?(userId: string): Promise<UserTasteProfileSnapshot | null>;
   /** The caller's five most frequent list genres (Hentai/Ecchi/Kids ignored). */
   userTopGenres(userId: string): Promise<string[]>;
   loadModeCache(userId: string, promptNorm: string, ttlDays: number): Promise<RouterDecision | null>;
@@ -114,6 +125,73 @@ export function supabaseCatalogRepository(deps: CatalogRepositoryDeps): CatalogR
         return bucket < rollout;
       } catch {
         return false;
+      }
+    },
+
+    async userTasteProfile(userId) {
+      try {
+        let data: Row = null;
+        let err: Row = null;
+        const withSkips = await client
+          .from("user_taste_profiles")
+          .select("vector,skipped_anime_ids,skipped_manga_ids")
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (withSkips.error) {
+          // Graceful fallback before prepared migration M3 adds skipped_* columns.
+          const legacy = await client
+            .from("user_taste_profiles")
+            .select("vector")
+            .eq("user_id", userId)
+            .maybeSingle();
+          data = legacy.data;
+          err = legacy.error;
+        } else {
+          data = withSkips.data;
+          err = withSkips.error;
+        }
+        if (err || !data) return null;
+
+        const envelope = (data.vector && typeof data.vector === "object") ? data.vector : {};
+        const rawVec = (envelope.vector && typeof envelope.vector === "object") ? envelope.vector : envelope;
+        const vector: Record<string, number> = {};
+        const genreWeights: Array<[string, number]> = [];
+        for (const [k, v] of Object.entries(rawVec)) {
+          const num = Number(v);
+          if (!Number.isFinite(num)) continue;
+          vector[k] = num;
+          if (k.startsWith("genre:") && num > 0) {
+            const rawGenre = k.slice("genre:".length);
+            const lower = rawGenre.toLowerCase();
+            const label = lower === "sci-fi"
+              ? "Sci-Fi"
+              : rawGenre.split(/[\s_-]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+            if (label && label !== "Hentai" && label !== "Ecchi" && label !== "Kids") {
+              genreWeights.push([label, num]);
+            }
+          }
+        }
+        genreWeights.sort((a, b) => b[1] - a[1]);
+        const avoidedTags = Array.isArray(envelope.avoided_tags)
+          ? envelope.avoided_tags.map((x: unknown) => String(x).toLowerCase()).filter(Boolean)
+          : [];
+        const skippedAnimeIds = Array.isArray(data.skipped_anime_ids)
+          ? data.skipped_anime_ids.map((x: unknown) => Number(x)).filter((x: number) => Number.isFinite(x) && x > 0)
+          : [];
+        const skippedMangaIds = Array.isArray(data.skipped_manga_ids)
+          ? data.skipped_manga_ids.map((x: unknown) => Number(x)).filter((x: number) => Number.isFinite(x) && x > 0)
+          : [];
+        const evidence = Number(envelope.evidence ?? 0);
+        return {
+          vector,
+          avoidedTags,
+          skippedAnimeIds,
+          skippedMangaIds,
+          topGenres: genreWeights.map(([g]) => g).slice(0, 5),
+          evidence: Number.isFinite(evidence) ? evidence : 0,
+        };
+      } catch {
+        return null;
       }
     },
 

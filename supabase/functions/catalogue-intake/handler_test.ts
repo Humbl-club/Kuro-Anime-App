@@ -5,6 +5,7 @@ import { PoliteLimiter } from "../_shared/polite_fetch.ts";
 import { createSourceClient } from "../_shared/catalogue/source_http.ts";
 import { fakeSupabase, queuedFetch } from "./fake_supabase.ts";
 import { handleRequest, type IntakeDeps } from "./handler.ts";
+import { publishModel } from "./publish_model.ts";
 
 const fast = { sleep: () => Promise.resolve(), now: () => 0, random: () => 0 };
 
@@ -142,4 +143,38 @@ Deno.test("createHandlerDefaultsToReportAndInsertNeedsMinYear", async () => {
   const bad = await handleRequest(request({ handler: "create", medium: "anime", mode: "insert" }), { secret: "s3cret", buildDeps: () => deps });
   assert.equal(bad.status, 500);
   assert.match((await bad.json()).error, /minYear/);
+});
+
+Deno.test("fillEmptyHandlerValidatesInputsAndRunsUnderItsLock", async () => {
+  const db = fakeSupabase({
+    tables: {
+      anime: [{ id: 135336, title_english: null, status: "NOT_YET_RELEASED", episodes: null }],
+      anime_staff: [{ anime_id: 135336, staff_id: 1 }],
+      anime_studios: [{ anime_id: 135336, studio_id: 1 }],
+      anime_characters: [{ anime_id: 135336, character_id: 1 }],
+      character_voice_actors: [{ anime_id: 135336, character_id: 1, staff_id: 1, language: "JAPANESE" }],
+      catalogue_shadow_values: [
+        { medium: "anime", media_id: 135336, field: "episodes", value: 12, source: "ann", computed_at: "2026-12-03T10:00:00Z" },
+      ],
+    },
+    rpcHandlers: publishModel() as never,
+  });
+  const { deps } = build(db);
+
+  const badIds = await handleRequest(request({ handler: "fill_empty", medium: "anime", mediaIds: [-1] }), { secret: "s3cret", buildDeps: () => deps });
+  assert.equal(badIds.status, 400);
+  assert.equal(db.rpcs.length, 0);
+
+  const badGroups = await handleRequest(request({ handler: "fill_empty", medium: "anime", groups: ["adult"] }), { secret: "s3cret", buildDeps: () => deps });
+  assert.equal(badGroups.status, 400);
+  assert.equal(db.rpcs.length, 0);
+
+  const ok = await handleRequest(request({ handler: "fill_empty", medium: "anime", mediaIds: [135336], groups: ["facts"] }), { secret: "s3cret", buildDeps: () => deps });
+  assert.equal(ok.status, 200);
+  const body = await ok.json();
+  assert.equal(body.success, true);
+  assert.equal(body.results.targeted, true);
+  assert.equal(db.tables.anime[0].episodes, 12);
+  assert.deepEqual(db.rpcs.map((r) => r.name), ["acquire_import_lock", "catalogue_fill_empty_batch_v1", "release_import_lock"]);
+  assert.equal(db.rpcs[0].args.p_key, "catalogue-intake:fill_empty");
 });

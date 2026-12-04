@@ -420,7 +420,34 @@ Deno.test("email: notification carries topic, source, reply-to and message, no s
   assert.ok(n.text.includes("Hello,\nthe reminder did not fire."));
   assert.ok(n.text.includes("Topic:       support"));
   assert.ok(n.text.includes(`yes (user ${USER_ID})`));
-  for (const secret of ["test-secret", ANON_KEY, USER_TOKEN]) assert.ok(!n.text.includes(secret));
+  assert.ok(n.html.includes("KURO"));
+  assert.ok(n.html.includes("New Kuro contact message."));
+  assert.ok(n.html.includes("Hello,\nthe reminder did not fire."));
+  assert.ok(!n.html.includes("fonts.googleapis.com"));
+  assert.ok(!n.html.includes("<img"));
+  for (const secret of ["test-secret", ANON_KEY, USER_TOKEN]) {
+    assert.ok(!n.text.includes(secret));
+    assert.ok(!n.html.includes(secret));
+  }
+});
+
+Deno.test("email: html escapes untrusted markup cleanly", async () => {
+  const f = new Fakes();
+  const payload = {
+    ...VALID,
+    topic: "report_content",
+    name: `Aiko <script>alert("x")</script> & 'Co'`,
+    message: `See <img src=x onerror=alert(1)> & "quote" 'single'`,
+  };
+  const res = await call(f, post(payload));
+  assert.equal(res.status, 200);
+  assert.equal(f.notifications.length, 1);
+  const n = f.notifications[0];
+  assert.ok(n.html.includes("Report Content &middot; DSA") || n.html.includes("Report Content · DSA"));
+  assert.ok(n.html.includes("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;Co&#39;"));
+  assert.ok(n.html.includes("&lt;img src=x onerror=alert(1)&gt; &amp; &quot;quote&quot; &#39;single&#39;"));
+  assert.ok(!n.html.includes("<script>"));
+  assert.ok(!n.html.includes("<img"));
 });
 
 Deno.test("email: beyond the hourly notification ceiling the message is stored without an e-mail", async () => {

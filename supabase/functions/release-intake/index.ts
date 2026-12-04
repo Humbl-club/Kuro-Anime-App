@@ -10,6 +10,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { createAniListClient, INTAKE_USER_AGENT, parseRetryAfter } from "../_shared/anilist_client.ts";
 import { createPoliteClient, PoliteLimiter } from "../_shared/polite_fetch.ts";
 import { createMangaDexClient } from "../manga-chapter-enrich/mangadex.ts";
+import { hasValidImportSecret } from "../_shared/secret_auth.ts";
 import { run } from "./handler.ts";
 
 // MangaUpdates, Syoboi and Jikan ask for reasonable spacing between requests (~1.1 s per isolate).
@@ -46,7 +47,7 @@ function createPoliteFetch(limiter: PoliteLimiter, deadlineMs: number): typeof f
 serve(async (req) => {
   const importSecret = Deno.env.get("IMPORT_SECRET");
   if (!importSecret) return json({ error: "Server misconfigured" }, 500);
-  if (req.headers.get("x-import-secret") !== importSecret) return json({ error: "Unauthorized" }, 401);
+  if (!hasValidImportSecret(req, importSecret)) return json({ error: "Unauthorized" }, 401);
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");

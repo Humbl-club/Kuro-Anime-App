@@ -342,3 +342,29 @@ Deno.test("animeComposeDerivesSeasonAndStatusFromDates", async () => {
   assert.equal(shadow(db, "season_year", 9)?.value, 2026);
   assert.equal(shadow(db, "status", 9)?.value, "RELEASING");
 });
+
+Deno.test("composeWritesVoiceActorsInShadowWhenAllowCreateAndIsIdempotent", async () => {
+  const db = fakeSupabase({
+    tables: {
+      anime: [{ id: 9, is_adult: false }],
+      anime_characters: [],
+      catalogue_id_links: [link("anime", 9, "ann", "4658")],
+      catalogue_source_records: [rec("ann", "4658", "anime", annRecord)],
+    },
+  });
+  const first = await compose({ supabase: db.client, allowCreate: true }, "anime", [9]);
+  assert.ok(first.written > 0);
+  const vas = shadow(db, "credits:voice_actors", 9)?.value as { character_id: number; staff_id: number; language: string; sort_order: number }[];
+  assert.ok(Array.isArray(vas) && vas.length > 0);
+  assert.ok(vas.some((v) => v.language === "JAPANESE"));
+  assert.ok(vas.some((v) => v.language === "ENGLISH"));
+  // Once publish/fill_empty materialises anime_characters, a second compose pass is idempotent.
+  const chars = shadow(db, "credits:characters", 9)?.value as { kuro_id: number; role: string | null }[];
+  for (const c of chars) db.tables.anime_characters.push({ anime_id: 9, character_id: c.kuro_id, role: c.role });
+  const charCountBefore = db.tables.characters.length;
+  const opsBefore = db.opsOn("catalogue_shadow_values").length;
+  const second = await compose({ supabase: db.client, allowCreate: true }, "anime", [9]);
+  assert.equal(second.written, 0);
+  assert.equal(db.tables.characters.length, charCountBefore);
+  assert.equal(db.opsOn("catalogue_shadow_values").length, opsBefore);
+});

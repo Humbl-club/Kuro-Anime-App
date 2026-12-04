@@ -194,12 +194,107 @@ Deno.test("composeCreditsListsKuroIdsAndRoles", async () => {
   const byField = Object.fromEntries(out.fields.map((f) => [f.field, f.value]));
   assert.deepEqual(byField["credits:staff"], [{ kuro_id: 8, role: "Music" }]);
   assert.equal(byField["credits:characters"] instanceof Array && (byField["credits:characters"] as unknown[]).length, 1);
-  // Unresolved new people and companies are proposals, never inserts, in shadow mode.
+  // Unresolved new people (staff + cast VAs) and companies are proposals, never inserts, in shadow mode.
   const proposed = byField["credits:proposed_entities"] as { kind: string; name: string }[];
-  assert.deepEqual(proposed.map((p) => [p.kind, p.name]).sort(), [["staff", "Shinichiro Watanabe"], ["studio", "Sunrise"]]);
+  assert.deepEqual(proposed.map((p) => [p.kind, p.name]).sort(), [
+    ["staff", "Koichi Yamadera"],
+    ["staff", "Shinichiro Watanabe"],
+    ["staff", "Steven Blum"],
+    ["studio", "Sunrise"],
+  ]);
   assert.equal(db.opsOn("staff").length, 0);
   assert.equal(db.opsOn("studios").length, 0);
   assert.equal(out.fields.every((f) => f.source === "ann"), true);
+});
+
+Deno.test("composeCreditsWiresVoiceActorsJaAndEnAndDeduplicates", async () => {
+  const db = fakeSupabase({
+    tables: {
+      staff: [
+        staff(11, "Koichi Yamadera", 1101),
+        staff(12, "Steven Blum", 1201),
+        staff(13, "Second English Voice", 1301),
+      ],
+      characters: [{ id: 21, anilist_id: 2101, name_full: "Spike Spiegel", name_native: null, name_alternative: null }],
+      anime_characters: [{ anime_id: 1, character_id: 21 }],
+      catalogue_id_links: [
+        { kind: "staff", kuro_id: 11, source: "ann", source_key: "1", method: "wikidata", status: "accepted" },
+        { kind: "staff", kuro_id: 12, source: "ann", source_key: "2", method: "wikidata", status: "accepted" },
+        { kind: "staff", kuro_id: 13, source: "ann", source_key: "3", method: "wikidata", status: "accepted" },
+      ],
+    },
+  });
+  const annRecord = {
+    staff: [],
+    cast: [
+      { role: "Spike Spiegel", personId: 1, name: "Koichi Yamadera", lang: "JA" },
+      { role: "Spike Spiegel", personId: 2, name: "Steven Blum", lang: "EN" },
+      { role: "Spike Spiegel", personId: 2, name: "Steven Blum", lang: "EN" },
+      { role: "Spike Spiegel", personId: 3, name: "Second English Voice", lang: "EN" },
+    ],
+    companies: [],
+  };
+  const out = await composeCredits({ supabase: db.client, medium: "anime" }, 1, { ann: annRecord as never });
+  const byField = Object.fromEntries(out.fields.map((f) => [f.field, f.value]));
+  assert.deepEqual(byField["credits:characters"], [{ kuro_id: 21, role: null }]);
+  assert.deepEqual(byField["credits:voice_actors"], [
+    { character_id: 21, staff_id: 11, language: "JAPANESE", sort_order: 0 },
+    { character_id: 21, staff_id: 12, language: "ENGLISH", sort_order: 0 },
+    { character_id: 21, staff_id: 13, language: "ENGLISH", sort_order: 1 },
+  ]);
+  assert.equal(byField["credits:proposed_entities"], undefined);
+});
+
+Deno.test("composeCreditsAllowCreateCreatesCharacterAndVoiceActorOnce", async () => {
+  const db = fakeSupabase({ tables: { staff: [], characters: [], anime_characters: [], catalogue_id_links: [] } });
+  const annRecord = {
+    staff: [{ task: "Theme Song Performance", personId: 901, name: "Kana Hanazawa" }],
+    cast: [
+      { role: "Lead A", personId: 901, name: "Kana Hanazawa", lang: "JA" },
+      { role: "Lead A", personId: 902, name: "English VA", lang: "EN" },
+      { role: "Lead B", personId: 901, name: "Kana Hanazawa", lang: "JA" },
+    ],
+    companies: [],
+  };
+  const out = await composeCredits({ supabase: db.client, medium: "anime", allowCreate: true }, 1, { ann: annRecord as never });
+  const byField = Object.fromEntries(out.fields.map((f) => [f.field, f.value]));
+  assert.equal(db.tables.staff.length, 2, "multi-role VA created only once in staff");
+  assert.equal(db.tables.characters.length, 2, "each character created once");
+  const chars = byField["credits:characters"] as { kuro_id: number }[];
+  const vas = byField["credits:voice_actors"] as { character_id: number; staff_id: number; language: string; sort_order: number }[];
+  assert.equal(chars.length, 2);
+  assert.equal(vas.length, 3);
+  assert.deepEqual(vas.map((v) => [v.language, v.sort_order]), [
+    ["JAPANESE", 0],
+    ["ENGLISH", 0],
+    ["JAPANESE", 0],
+  ]);
+});
+
+Deno.test("composeCreditsDropsVoiceActorWhenLinkIsRejected", async () => {
+  // Another staff row already holds accepted link for sourceKey=77, so applyLinks leaves the conflicted link pointing at 99 instead of 8.
+  const db = fakeSupabase({
+    tables: {
+      staff: [staff(8, "First Actor")],
+      anime_staff: [{ anime_id: 1, staff_id: 8 }],
+      characters: [{ id: 21, anilist_id: null, name_full: "Hero", name_native: null, name_alternative: null }],
+      anime_characters: [{ anime_id: 1, character_id: 21 }],
+      catalogue_id_links: [{ kind: "staff", kuro_id: 99, source: "ann", source_key: "77", method: "wikidata", status: "accepted" }],
+    },
+  });
+  // Force resolveEntity down name_match by keeping linkMap empty before composeCredits (bypassing preloaded accepted link).
+  const deps = { supabase: db.client, medium: "anime" as const, linkMap: new Map<string, number | null>([["staff|ann|77", null]]) };
+  const annRecord = {
+    staff: [],
+    cast: [{ role: "Hero", personId: 77, name: "First Actor", lang: "JA" }],
+    companies: [],
+  };
+  const out = await composeCredits(deps, 1, { ann: annRecord as never });
+  const byField = Object.fromEntries(out.fields.map((f) => [f.field, f.value]));
+  assert.equal(byField["credits:voice_actors"], undefined);
+  assert.deepEqual(byField["credits:review"], [
+    { kind: "staff", source: "ann", sourceKey: "77", name: "First Actor", reason: "link_not_accepted" },
+  ]);
 });
 
 Deno.test("entityCrosswalkAsksEachKeyOnceAndAdvancesCursor", async () => {

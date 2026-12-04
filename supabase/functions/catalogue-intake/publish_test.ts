@@ -4,7 +4,7 @@
 import { strict as assert } from "node:assert";
 import { FIELD_GROUP_NAMES, type FieldGroup, type Mode } from "../_shared/catalogue/field_groups.ts";
 import { fakeSupabase, type Row } from "./fake_supabase.ts";
-import { publish, readShadowIds, runPublish } from "./publish.ts";
+import { fillEmpty, publish, readShadowIds, runFillEmpty, runPublish } from "./publish.ts";
 import { publishModel } from "./publish_model.ts";
 
 function cutover(over: Partial<Record<FieldGroup, Mode>>): Row[] {
@@ -205,4 +205,101 @@ Deno.test("creditsPublishOnlyComposedTitlesAndStopAtComposeBudget", async () => 
   }, "anime", [1, 2, 3, 4]);
   assert.deepEqual(log.map((l) => l.args.p_media_ids), [[1, 2]], "only titles the composer finished are published");
   assert.equal(r.stoppedEarly, "budget");
+});
+
+Deno.test("fillEmptyWorksWhileAllCutoverModesAreAnilist", async () => {
+  const { db, log } = setup({}, {
+    anime: [{ id: 135336, title_english: null, format: "ONA", status: "NOT_YET_RELEASED", episodes: null, is_adult: false, data_sources: null }],
+    catalogue_shadow_values: [
+      { medium: "anime", media_id: 135336, field: "title_english", value: "Fool Night", source: "ann", computed_at: "2026-12-03T10:00:00Z" },
+      { medium: "anime", media_id: 135336, field: "episodes", value: 12, source: "ann", computed_at: "2026-12-03T10:00:00Z" },
+      { medium: "anime", media_id: 135336, field: "status", value: "RELEASING", source: "ann", computed_at: "2026-12-03T10:00:00Z" },
+      { medium: "anime", media_id: 135336, field: "data_sources", value: ["ann"], source: "composer", computed_at: "2026-12-03T10:00:00Z" },
+      { medium: "anime", media_id: 135336, field: "credits:staff", value: [{ kuro_id: 201, role: "Director" }], source: "ann", computed_at: "2026-12-03T10:00:00Z" },
+      { medium: "anime", media_id: 135336, field: "credits:studios", value: [{ kuro_id: 301, role: "Animation Production" }], source: "ann", computed_at: "2026-12-03T10:00:00Z" },
+      { medium: "anime", media_id: 135336, field: "credits:characters", value: [{ kuro_id: 401, role: "MAIN" }], source: "ann", computed_at: "2026-12-03T10:00:00Z" },
+      { medium: "anime", media_id: 135336, field: "credits:voice_actors", value: [{ character_id: 401, staff_id: 202, language: "JAPANESE", sort_order: 0 }], source: "ann", computed_at: "2026-12-03T10:00:00Z" },
+      { medium: "anime", media_id: 135336, field: "relations", value: [{ type: "SOURCE", kind: "manga", target_id: 1394, status: "accepted" }], source: "ann", computed_at: "2026-12-03T10:00:00Z" },
+    ],
+  });
+  const res = await fillEmpty({ supabase: db.client, compose: noCompose }, "anime", [135336]);
+  assert.equal(log.length, 1);
+  assert.equal(log[0].name, "catalogue_fill_empty_batch_v1");
+  assert.equal(res.columnsUpdated, 4);
+  assert.equal(res.tablesFilled, 5);
+  assert.equal(db.tables.anime[0].title_english, "Fool Night");
+  assert.equal(db.tables.anime[0].episodes, 12);
+  assert.equal(db.tables.anime[0].status, "RELEASING");
+  assert.equal(db.tables.character_voice_actors.length, 1);
+  assert.equal(db.tables.media_relations[0].source, "kuro");
+});
+
+Deno.test("fillEmptySkipsAllowCreateComposeForAlreadyPopulatedCreditTitles", async () => {
+  const { db } = setup({}, {
+    anime: [{ id: 1 }, { id: 2 }],
+    anime_staff: [{ anime_id: 1, staff_id: 10 }, { anime_id: 2, staff_id: 20 }],
+    anime_studios: [{ anime_id: 1, studio_id: 10 }, { anime_id: 2, studio_id: 20 }],
+    anime_characters: [{ anime_id: 1, character_id: 10 }, { anime_id: 2, character_id: 20 }],
+    // Title 1 already has character_voice_actors; title 2 is missing character_voice_actors.
+    character_voice_actors: [{ anime_id: 1, character_id: 10, staff_id: 10, language: "JAPANESE" }],
+  });
+  const composedArgs: number[][] = [];
+  await fillEmpty({
+    supabase: db.client,
+    compose: (d, _m, ids) => {
+      assert.equal(d.allowCreate, true);
+      composedArgs.push(ids);
+      return noCompose(d, _m, ids);
+    },
+  }, "anime", [1, 2]);
+  assert.deepEqual(composedArgs, [[2]], "only titles missing at least one credit table invoke allowCreate compose");
+});
+
+Deno.test("fillEmptyNeverOverwritesExistingFieldsOrCredits", async () => {
+  const { db } = setup({}, {
+    anime: [{ id: 1, title_english: "Keep English", format: "TV", status: "FINISHED", episodes: 24, data_sources: ["anilist"] }],
+    anime_staff: [{ anime_id: 1, staff_id: 100, role: "Old" }],
+    anime_studios: [{ anime_id: 1, studio_id: 100 }],
+    anime_characters: [{ anime_id: 1, character_id: 100 }],
+    character_voice_actors: [{ anime_id: 1, character_id: 100, staff_id: 100, language: "JAPANESE", sort_order: 0 }],
+    media_relations: [{ from_media_id: 1, relation_type: "SEQUEL", to_media_id: 2, source: "anilist" }],
+    catalogue_shadow_values: [
+      { medium: "anime", media_id: 1, field: "title_english", value: "Overwrite Attempt", source: "wikidata", computed_at: "x" },
+      { medium: "anime", media_id: 1, field: "status", value: "CANCELLED", source: "ann", computed_at: "x" },
+      { medium: "anime", media_id: 1, field: "episodes", value: 99, source: "ann", computed_at: "x" },
+      { medium: "anime", media_id: 1, field: "credits:staff", value: [{ kuro_id: 200, role: "New" }], source: "ann", computed_at: "x" },
+      { medium: "anime", media_id: 1, field: "relations", value: [{ type: "SEQUEL", kind: "anime", target_id: 3, status: "accepted" }], source: "ann", computed_at: "x" },
+    ],
+  });
+  const res = await fillEmpty({ supabase: db.client, compose: () => { throw new Error("must not compose"); } }, "anime", [1]);
+  assert.equal(res.columnsUpdated, 0);
+  assert.equal(res.tablesFilled, 0);
+  assert.equal(db.tables.anime[0].title_english, "Keep English");
+  assert.equal(db.tables.anime[0].episodes, 24);
+  assert.deepEqual(db.tables.anime_staff.map((r) => r.staff_id), [100]);
+  assert.deepEqual(db.tables.media_relations.map((r) => r.source), ["anilist"]);
+});
+
+Deno.test("runFillEmptyTargetedDoesNotMoveCursorAndSweepAdvancesIt", async () => {
+  const { db } = setup({}, {
+    anime: [{ id: 1, title_english: null }, { id: 2, title_english: null }],
+    anime_staff: [{ anime_id: 1, staff_id: 1 }, { anime_id: 2, staff_id: 1 }],
+    anime_studios: [{ anime_id: 1, studio_id: 1 }, { anime_id: 2, studio_id: 1 }],
+    anime_characters: [{ anime_id: 1, character_id: 1 }, { anime_id: 2, character_id: 1 }],
+    character_voice_actors: [{ anime_id: 1, character_id: 1, staff_id: 1, language: "JAPANESE" }, { anime_id: 2, character_id: 1, staff_id: 1, language: "JAPANESE" }],
+    catalogue_shadow_values: [
+      { medium: "anime", media_id: 1, field: "title_english", value: "One", source: "ann", computed_at: "2026-12-03T10:00:00Z" },
+      { medium: "anime", media_id: 2, field: "title_english", value: "Two", source: "ann", computed_at: "2026-12-03T10:00:00Z" },
+    ],
+  });
+  const targeted = await runFillEmpty(ctxFor(db, "2026-12-03T12:00:00Z"), { mediaIds: [2], groups: ["titles"] });
+  assert.equal(targeted.results.targeted, true);
+  assert.equal((db.tables.import_track_state ?? []).some((r) => r.track_key === "catalogue-intake:fill_empty:anime"), false);
+
+  const sweep = await runFillEmpty(ctxFor(db, "2026-12-03T12:05:00Z"));
+  assert.equal(sweep.results.titles, 2);
+  assert.equal(db.tables.anime.find((r) => r.id === 1)?.title_english, "One");
+  assert.ok((db.tables.import_track_state ?? []).some((r) => r.track_key === "catalogue-intake:fill_empty:anime"));
+  const second = await runFillEmpty(ctxFor(db, "2026-12-03T12:10:00Z"));
+  assert.equal(second.results.titles, 0, "incremental sweep respects passStart watermark");
 });

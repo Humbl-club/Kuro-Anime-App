@@ -308,7 +308,10 @@ export async function compose(deps: ComposeDeps, medium: Medium, mediaIds: numbe
   };
   const chunkRecords = [...inputs.values()].map((t) => t.records).filter((r): r is NonNullable<TitleInputs["records"]> => !!r);
   await preloadCreditMaps(creditDeps, {
-    staff: chunkRecords.flatMap((r) => (r.ann?.staff ?? []).map((x) => String(x.personId))),
+    staff: chunkRecords.flatMap((r) => [
+      ...(r.ann?.staff ?? []).map((x) => String(x.personId)),
+      ...(r.ann?.cast ?? []).map((x) => String(x.personId)),
+    ]),
     studio: chunkRecords.flatMap((r) => (r.ann?.companies ?? []).filter((c) => /animation|production/i.test(c.task)).map((x) => String(x.companyId))),
     author: chunkRecords.flatMap((r) => (r.mangaupdates?.authors ?? []).map((a) => String(a.authorId))),
   });
@@ -384,7 +387,7 @@ export async function compose(deps: ComposeDeps, medium: Medium, mediaIds: numbe
 // Handler run (cursor: import_track_state `catalogue-intake:compose:<medium>`, { last_id })
 
 export const COMPOSE_DEFAULT_LIMIT = 500;
-const COMPOSE_CHUNK = 50;
+const COMPOSE_CHUNK = 25;
 
 async function readLinkedIds(supabase: SupabaseLike, medium: Medium, afterId: number, limit: number): Promise<number[]> {
   const ids: number[] = [];

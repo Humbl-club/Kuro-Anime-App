@@ -271,7 +271,7 @@ function recommendRaw(fake: ReturnType<typeof queryFake>, waitUntil?: (p: Promis
 }
 
 const settled = async (p: Promise<unknown>, ms = 200) => {
-  let timer: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([p.then(() => "done", () => "rejected"), new Promise((r) => (timer = setTimeout(() => r("pending"), ms)))]);
   } finally {
@@ -367,4 +367,33 @@ Deno.test("gimmick focus: an isekai prompt focuses Kuro tag 350 directly and nev
   assertEquals(focus.length > 0, true);
   assertEquals(focus.every((f) => JSON.stringify(f) === JSON.stringify([350])), true);
   assertEquals(fake.reads("tags"), 0, "tags.anilist_id is no longer read (catalogue Task 15d revokes it)");
+});
+
+Deno.test("taste profile PK read skips user_lists fan-out, filters skipped titles, and preserves constraints", async () => {
+  const skippedAnimeId = 100;
+  const fake = world({
+    tables: {
+      user_taste_profiles: [{
+        user_id: USER,
+        vector: {
+          vector: { "genre:slice of life": 0.45, "genre:drama": 0.25 },
+          avoided_tags: ["genre:horror"],
+          evidence: 12,
+        },
+        skipped_anime_ids: [skippedAnimeId],
+        skipped_manga_ids: [],
+      }],
+    },
+  });
+  const { res, body } = await recommend(fake, { text: PROMPT });
+  assertEquals(res.status, 200);
+  assertEquals(fake.reads("user_taste_profiles"), 1);
+  assertEquals(fake.reads("user_lists"), 0, "profile top genres eliminate the 3-query user_lists fan-out");
+  const returnedIds = (body.items as Json[]).map((it) => Number(it.mediaId));
+  assertEquals(returnedIds.includes(skippedAnimeId), false, "explicitly skipped titles are excluded");
+  assertEquals(
+    (body.sets[0].items as Json[]).every((it) => Array.isArray(it.genres) && it.genres.includes("Slice of Life")),
+    true,
+    "taste affinity never overrides primary rail genre constraint",
+  );
 });

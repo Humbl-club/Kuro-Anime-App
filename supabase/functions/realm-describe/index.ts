@@ -10,6 +10,7 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { hasValidImportSecret } from "../_shared/secret_auth.ts";
 
 const TONE_VOCAB = new Set([
   "whimsical", "melancholic", "brutal", "cozy", "cerebral", "kinetic",
@@ -438,8 +439,7 @@ serve(async (req) => {
   }
 
   const importSecret = Deno.env.get("IMPORT_SECRET");
-  const reqSecret = req.headers.get("x-import-secret");
-  if (!importSecret || reqSecret !== importSecret) {
+  if (!importSecret || !hasValidImportSecret(req, importSecret)) {
     return json({ error: "Unauthorized" }, 401);
   }
 

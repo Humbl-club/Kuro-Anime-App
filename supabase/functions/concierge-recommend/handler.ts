@@ -24,7 +24,7 @@
  */
 import { limiterIpBucket } from "../_shared/limiter_ip.ts";
 import { interpretRateLimit, rateLimitBlockedResponse } from "../_shared/rate_limit_gate.ts";
-import { type CatalogRepository, type SupabaseLike, supabaseCatalogRepository } from "./catalog_repository.ts";
+import { type CatalogRepository, type SupabaseLike, supabaseCatalogRepository, type UserTasteProfileSnapshot } from "./catalog_repository.ts";
 import { buildCuratorNote, curatedCopyForMode, emptyRecommendationMessage, type Locale } from "./curated_copy.ts";
 import {
   applyBlurbs,
@@ -301,8 +301,13 @@ async function runRecommendInner(r: RecommendRequest, deps: RecommendDeps, defer
   const ragAssistEnabled = await repo.featureFlagEnabled("rag_assist_v1", userId, r.market);
   const promptNorm = normalizePromptForCache(text);
 
-  // Read once, awaited by ranking, rail diversification and the curator note.
-  const userTopGenresPromise: Promise<string[]> = repo.userTopGenres(userId);
+  // Single PK read for taste profile + top genres; only hits user_lists when no profile genres exist.
+  const userTasteProfilePromise: Promise<UserTasteProfileSnapshot | null> = repo.userTasteProfile
+    ? repo.userTasteProfile(userId)
+    : Promise.resolve(null);
+  const userTopGenresPromise: Promise<string[]> = userTasteProfilePromise.then(async (profile) =>
+    profile && profile.topGenres.length > 0 ? profile.topGenres : await repo.userTopGenres(userId)
+  );
 
   const rankSecondary = async (primaryId: string) =>
     rankSecondaryCandidates({
@@ -362,7 +367,9 @@ async function runRecommendInner(r: RecommendRequest, deps: RecommendDeps, defer
   const both = (mt: MediaType) => mediaType === mt || mediaType === "BOTH";
 
   const fetchCurated = async (mode: ConciergeMode, total: number): Promise<RailItem[]> => {
-    const avoidGenres = await userTopGenresPromise;
+    const [avoidGenres, tasteProfile] = await Promise.all([userTopGenresPromise, userTasteProfilePromise]);
+    const skipAnime = new Set<number>(tasteProfile?.skippedAnimeIds ?? []);
+    const skipManga = new Set<number>(tasteProfile?.skippedMangaIds ?? []);
     // Fetch extra to compensate for post-filtering by user constraints.
     const perType = perTypeLimit(mediaType, curatedFetchLimit(total, constraints));
     const animeRid = railIdFor(mode, "ANIME");
@@ -371,8 +378,16 @@ async function runRecommendInner(r: RecommendRequest, deps: RecommendDeps, defer
       both("ANIME") && animeRid ? repo.curatedRailCards(animeRid, perType) : [],
       both("MANGA") && mangaRid ? repo.curatedRailCards(mangaRid, perType) : [],
     ]);
-    const a = diversifyItems(filterByConstraints(Array.isArray(animeRows) ? animeRows.map(mapCuratedRowToItem) : [], constraints), avoidGenres);
-    const m = diversifyItems(filterByConstraints(Array.isArray(mangaRows) ? mangaRows.map(mapCuratedRowToItem) : [], constraints), avoidGenres);
+    const a = diversifyItems(
+      filterByConstraints(Array.isArray(animeRows) ? animeRows.map(mapCuratedRowToItem) : [], constraints)
+        .filter((it: RailItem) => !skipAnime.has(Number(it.mediaId))),
+      avoidGenres,
+    );
+    const m = diversifyItems(
+      filterByConstraints(Array.isArray(mangaRows) ? mangaRows.map(mapCuratedRowToItem) : [], constraints)
+        .filter((it: RailItem) => !skipManga.has(Number(it.mediaId))),
+      avoidGenres,
+    );
     return mergeRail(mediaType, a, m, total);
   };
 
@@ -418,7 +433,7 @@ async function runRecommendInner(r: RecommendRequest, deps: RecommendDeps, defer
       return { title: "Similar", items: [] };
     }
 
-    const avoidGenres = await userTopGenresPromise;
+    const [avoidGenres, tasteProfile] = await Promise.all([userTopGenresPromise, userTasteProfilePromise]);
     const perType = perTypeLimit(mediaType, total);
     const q = compileQuality(quality, null);
     const seedId = effectiveSeed.mediaId;
@@ -430,7 +445,7 @@ async function runRecommendInner(r: RecommendRequest, deps: RecommendDeps, defer
       both("ANIME") ? repo.mediaContext("ANIME", animeRows.map((x) => x.media_id), tagBoostByTag) : emptyMediaContext(),
       both("MANGA") ? repo.mediaContext("MANGA", mangaRows.map((x) => x.media_id), tagBoostByTag) : emptyMediaContext(),
     ]);
-    const opts = { limit: perType, requiredGenres, excludeGenres: userExcludedGenres, avoidGenres, quality: q, constraints };
+    const opts = { limit: perType, requiredGenres, excludeGenres: userExcludedGenres, avoidGenres, quality: q, constraints, tasteProfile };
     const a = both("ANIME") ? buildItemsFromRows("ANIME", animeRows, ctxAnime, opts) : [];
     const m = both("MANGA") ? buildItemsFromRows("MANGA", mangaRows, ctxManga, opts) : [];
 
@@ -439,7 +454,7 @@ async function runRecommendInner(r: RecommendRequest, deps: RecommendDeps, defer
   };
 
   const buildAlgorithmicRail = async (mode: ConciergeMode | null, total: number): Promise<RailItem[]> => {
-    const avoidGenres = await userTopGenresPromise;
+    const [avoidGenres, tasteProfile] = await Promise.all([userTopGenresPromise, userTasteProfilePromise]);
     const perType = perTypeLimit(mediaType, total);
     const modeRequired = uniq([...(mode?.required_genres ?? []), ...requiredGenres]);
     const modeExcluded = uniq([...(mode?.exclude_genres ?? []), ...userExcludedGenres]);
@@ -464,6 +479,7 @@ async function runRecommendInner(r: RecommendRequest, deps: RecommendDeps, defer
       quality: q,
       prioritizeClassicBoost: (mode?.id ?? "").includes("classic"),
       constraints,
+      tasteProfile,
     };
     const a = both("ANIME") ? buildItemsFromRows("ANIME", animeRows, ctxAnime, opts) : [];
     const m = both("MANGA") ? buildItemsFromRows("MANGA", mangaRows, ctxManga, opts) : [];

@@ -117,10 +117,24 @@ Deno.test("passLengthsMatchSpecTable: initial pass and refresh recomputed from t
   // compose / publish: <= 5,000 titles an hour; ~64,000 titles for the first full compose
   const composeRuns = Math.ceil((COUNTS.anime + COUNTS.manga) / PER_RUN.composeTitles);
   assert.ok(within(composeRuns, SPEC.composeFirstRuns), `compose first full pass ${composeRuns} runs vs ${SPEC.composeFirstRuns}`);
-  const minuteOfHour = (h: string) => [...new Set([...jobMinutes(jobs(h, "anime"), 1)].map((m) => m % 60))];
-  assert.deepEqual(minuteOfHour("compose"), [55]);
-  assert.deepEqual(minuteOfHour("publish"), [58]);
+  const minuteOfHour = (h: string, medium: "anime" | "manga" = "anime") => [...new Set([...jobMinutes(jobs(h, medium), 1)].map((m) => m % 60))];
+  assert.deepEqual(minuteOfHour("compose", "anime"), [55]);
+  assert.deepEqual(minuteOfHour("compose", "manga"), [57]);
+  assert.deepEqual(minuteOfHour("publish", "anime"), [58]);
   assert.equal(jobMinutes(jobs("compose", "anime"), 1).size, 24, "hourly");
+  // fill_empty: hourly on odd minutes (:03 anime, :09 manga), 6 min apart for single lock, clear of other non-initial jobs
+  assert.deepEqual(minuteOfHour("fill_empty", "anime"), [3]);
+  assert.deepEqual(minuteOfHour("fill_empty", "manga"), [9]);
+  assert.equal(jobMinutes(jobs("fill_empty", "anime"), 1).size, 24, "fill_empty anime hourly");
+  assert.equal(jobMinutes(jobs("fill_empty", "manga"), 1).size, 24, "fill_empty manga hourly");
+  const fillEmptyMinutes = jobMinutes(jobs("fill_empty"), 1);
+  const otherNonInitialMinutes = jobMinutes(
+    CRON_JOBS.filter((j) => j.phase !== "initial" && j.handler !== "fill_empty"),
+    1,
+  );
+  for (const m of fillEmptyMinutes) {
+    assert.equal(otherNonInitialMinutes.has(m), false, `fill_empty minute ${m} collides with another non-initial job`);
+  }
 });
 
 Deno.test("passLengthsMatchSpecTable: a slower run would fail the check (the guard is live)", () => {
@@ -134,7 +148,7 @@ Deno.test("renderCronSql: every job is scheduled once with its payload, no secre
   for (const j of CRON_JOBS) {
     assert.equal(sql.split(`cron.schedule('${j.name}'`).length - 1, 1, j.name);
     assert.ok(sql.includes(`'${j.schedule}'`));
-    assert.ok(sql.includes(JSON.stringify({ handler: j.handler, medium: j.medium })));
+    assert.ok(sql.includes(JSON.stringify({ handler: j.handler, medium: j.medium, ...(j.extra ?? {}) })));
   }
   assert.ok(sql.includes(":'import_secret'") && sql.includes(":'service_jwt'"));
   assert.equal(/eyJ[A-Za-z0-9_-]{20,}/.test(sql), false, "no JWT literal");

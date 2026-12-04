@@ -3,12 +3,13 @@
 // testable offline. Auth is the shared IMPORT_SECRET header, like bulk-import (pg_cron cannot
 // send JWTs): a missing server secret is 500, a wrong or absent header is 401.
 //
-// Payload: { handler, medium?, limit?, timeBudgetMs? }
-//   handler  'wikidata' | 'ann' | 'mangaupdates' | 'mangaupdates_new' (new series records for create, manga only) | 'pageviews' | 'compose' | 'publish'
+// Payload: { handler, medium?, limit?, timeBudgetMs?, mediaIds?, groups? }
+//   handler  'wikidata' | 'ann' | 'mangaupdates' | 'mangaupdates_new' (new series records for create, manga only) | 'pageviews' | 'compose' | 'publish' | 'fill_empty' | 'restore' | 'create'
 //   medium   'anime' | 'manga' (required; ann is anime only, mangaupdates is manga only)
 //   limit    per-run work cap, each handler clamps it
 //   timeBudgetMs  default 50_000 (5_000..140_000)
 // compose (Task 7) is local-DB only. publish (Task 15) writes the field groups whose mode is 'new'
+// (publish.ts). fill_empty performs non-destructive fill-only publish even before global cutover
 // (publish.ts). restore (Task 15) is the rollback of one group, payload { handler: 'restore', group },
 // medium not needed; it refuses a group that is still 'new' (restore.ts). create (Task 15c) adds titles from allowed
 // sources: report mode (default) writes nothing, insert mode needs minYear (create.ts).
@@ -25,14 +26,15 @@ import { runMangaUpdatesNew } from "./mangaupdates_new.ts";
 import { inMangaUpdatesQuietWindow } from "./cron_schedule.ts";
 import { runPageviews } from "./pageviews.ts";
 import { runCreate } from "./create.ts";
-import { runPublish } from "./publish.ts";
+import { FILL_EMPTY_GROUPS, type FillEmptyGroup, runFillEmpty, runPublish } from "./publish.ts";
 import { restore } from "./restore.ts";
 import type { FieldGroup } from "../_shared/catalogue/field_groups.ts";
+import { hasValidImportSecret } from "../_shared/secret_auth.ts";
 import { runWikidata } from "./wikidata.ts";
 
 export type { IntakeDeps } from "./context.ts";
 
-export const HANDLER_NAMES = ["wikidata", "ann", "mangaupdates", "pageviews", "compose", "publish", "restore", "create", "mangaupdates_new"] as const;
+export const HANDLER_NAMES = ["wikidata", "ann", "mangaupdates", "pageviews", "compose", "publish", "fill_empty", "restore", "create", "mangaupdates_new"] as const;
 export type HandlerName = (typeof HANDLER_NAMES)[number];
 
 /** Handlers with an implementation. Later tasks register theirs here. */
@@ -57,7 +59,7 @@ export async function handleRequest(
   opts: { secret: string | undefined; buildDeps: () => IntakeDeps },
 ): Promise<Response> {
   if (!opts.secret) return json({ error: "Server misconfigured" }, 500);
-  if (req.headers.get("x-import-secret") !== opts.secret) return json({ error: "Unauthorized" }, 401);
+  if (!hasValidImportSecret(req, opts.secret)) return json({ error: "Unauthorized" }, 401);
   // deno-lint-ignore no-explicit-any
   const payload = await req.json().catch(() => ({} as any));
   return run(payload, opts.buildDeps());
@@ -72,12 +74,40 @@ export async function run(payload: any, deps: IntakeDeps): Promise<Response> {
   if (medium !== "anime" && medium !== "manga") return json({ success: false, error: "medium must be 'anime' or 'manga'" }, 400);
   const allowed = MEDIA_FOR[handler];
   if (allowed && !allowed.includes(medium)) return json({ success: false, error: `${handler} serves ${allowed.join(", ")} only` }, 400);
+  let fillMediaIds: number[] | undefined;
+  let fillGroups: FillEmptyGroup[] | undefined;
+  if (handler === "fill_empty") {
+    if (payload?.mediaIds !== undefined) {
+      if (
+        !Array.isArray(payload.mediaIds) ||
+        payload.mediaIds.length === 0 ||
+        payload.mediaIds.length > 5000 ||
+        !payload.mediaIds.every((id: unknown) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)
+      ) {
+        return json({ success: false, error: "mediaIds must be 1..5000 positive integers" }, 400);
+      }
+      fillMediaIds = payload.mediaIds as number[];
+    }
+    if (payload?.groups !== undefined) {
+      const validSet = new Set<string>(FILL_EMPTY_GROUPS);
+      if (
+        !Array.isArray(payload.groups) ||
+        payload.groups.length === 0 ||
+        !payload.groups.every((g: unknown) => typeof g === "string" && validSet.has(g))
+      ) {
+        return json({ success: false, error: `groups must be a non-empty subset of ${FILL_EMPTY_GROUPS.join(", ")}` }, 400);
+      }
+      fillGroups = payload.groups as FillEmptyGroup[];
+    }
+  }
   // create (Task 15c): payload { handler: 'create', medium, mode: 'report' (default) | 'insert', minYear }. Insert needs minYear.
   const impl = handler === "create"
     ? (ctx: RunContext) => runCreate(ctx, { mode: payload?.mode === "insert" ? "insert" : "report", minYear: payload?.minYear === undefined ? undefined : Number(payload.minYear) })
     : handler === "mangaupdates_new"
       ? (ctx: RunContext) => runMangaUpdatesNew(ctx, { minYear: payload?.minYear === undefined ? undefined : Number(payload.minYear) })
-      : HANDLERS[handler];
+      : handler === "fill_empty"
+        ? (ctx: RunContext) => runFillEmpty(ctx, { mediaIds: fillMediaIds, groups: fillGroups })
+        : HANDLERS[handler];
   if (!impl) return json({ success: false, error: `handler '${handler}' is not available yet` }, 501);
 
   const now = deps.now ?? Date.now;

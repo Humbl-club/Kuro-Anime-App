@@ -72,6 +72,17 @@ type Spec = {
   newRow: (name: string) => Record<string, unknown>;
 };
 
+const ENTITY_SELECT_COLUMNS: Record<string, string> = {
+  staff: "id, anilist_id, name_full, name_romaji, name_native",
+  studios: "id, name, name_romaji, name_native",
+  characters: "id, name_full, name_native, name_alternative",
+  authors: "id, name_full, name_romaji, name_native",
+};
+
+function entitySelectColumns(table: string): string {
+  return ENTITY_SELECT_COLUMNS[table] ?? "id";
+}
+
 function spec(kind: EntityKind, medium: Medium): Spec | null {
   if (kind === "staff") {
     const m = medium === "anime" ? "anime" : "manga";
@@ -115,7 +126,7 @@ async function creditedRows(deps: EntityDeps, s: { table: string; creditTable: s
       const credits = await selectAll<Record<string, number>>(() => deps.supabase.from(s.creditTable).select(s.entityColumn).eq(s.titleColumn, titleKuroId), [s.entityColumn], s.creditTable);
       const ids = [...new Set(credits.map((c) => c[s.entityColumn]))];
       const out: Record<string, unknown>[] = [];
-      for (const part of chunk(ids, WRITE_BATCH)) out.push(...(await selectAll<Record<string, unknown>>(() => deps.supabase.from(s.table).select("*").in("id", part), ["id"], s.table)));
+      for (const part of chunk(ids, WRITE_BATCH)) out.push(...(await selectAll<Record<string, unknown>>(() => deps.supabase.from(s.table).select(entitySelectColumns(s.table)).in("id", part), ["id"], s.table)));
       return out;
     })();
     cache.set(key, hit);
@@ -170,7 +181,7 @@ async function resolveEntity(deps: EntityDeps, kind: EntityKind, source: SourceC
       if (kind === "staff" && typeof cw.anilistStaffId === "number") {
         const rows = deps.staffByAnilist?.has(cw.anilistStaffId)
           ? deps.staffByAnilist.get(cw.anilistStaffId)!
-          : await selectAll<Record<string, unknown>>(() => deps.supabase.from("staff").select("*").eq("anilist_id", cw.anilistStaffId), ["id"], "staff");
+          : await selectAll<Record<string, unknown>>(() => deps.supabase.from("staff").select(entitySelectColumns("staff")).eq("anilist_id", cw.anilistStaffId), ["id"], "staff");
         if (rows.length === 1) {
           const target = rows[0];
           const agrees = rowMatches(target, s.nameColumns, wanted);
@@ -235,7 +246,7 @@ export async function preloadCreditedRows(deps: EntityDeps, medium: Medium, titl
     const entityById = new Map<number, Record<string, unknown>>();
     for (const part of chunk(entityIds, WRITE_BATCH)) {
       if (deps.shouldStop?.()) break;
-      for (const r of await selectAll<Record<string, unknown>>(() => deps.supabase.from(s.table).select("*").in("id", part), ["id"], s.table)) {
+      for (const r of await selectAll<Record<string, unknown>>(() => deps.supabase.from(s.table).select(entitySelectColumns(s.table)).in("id", part), ["id"], s.table)) {
         entityById.set(Number(r.id), r);
       }
     }
@@ -289,14 +300,15 @@ export async function resolveCharacter(deps: EntityDeps, titleKuroId: number, na
 
 export type CreditField = { field: string; value: unknown; source: string };
 type Credit = { kuro_id: number; role: string | null };
+type VoiceActorCredit = { character_id: number; staff_id: number; language: "JAPANESE" | "ENGLISH"; sort_order: number };
+const ANN_CAST_LANG: Record<string, "JAPANESE" | "ENGLISH"> = { JA: "JAPANESE", EN: "ENGLISH" };
 
 const PRODUCTION_TASK = /animation|production/i;
 
 /**
- * Shadow fields `credits:staff|studios|characters` (anime, from ANN) and `credits:authors` (manga,
- * from MangaUpdates) as `{kuro_id, role}` lists, plus `credits:proposed_entities` (people, companies and
- * characters that would be created) and `credits:review` (ambiguous names). Nothing is inserted unless
- * `deps.allowCreate`.
+ * Shadow fields `credits:staff|studios|characters|voice_actors` (anime, from ANN) and `credits:authors`
+ * (manga, from MangaUpdates), plus `credits:proposed_entities` (people, companies and characters that
+ * would be created) and `credits:review` (ambiguous names). Nothing is inserted unless `deps.allowCreate`.
  */
 export async function composeCredits(
   baseDeps: EntityDeps,
@@ -316,13 +328,21 @@ export async function composeCredits(
   const review: { kind: string; source: string; sourceKey: string; name: string; reason: string }[] = [];
   // Every resolved credit, so it can be checked against what applyLinks actually persisted.
   const tracked: { list: Credit[]; kuroId: number; role: string | null; p: ProposedNew }[] = [];
+  const pushProposed = (p: ProposedNew) => {
+    if (!proposed.some((x) => x.kind === p.kind && x.source === p.source && x.sourceKey === p.sourceKey)) proposed.push(p);
+  };
+  const pushReview = (p: ProposedNew, reason: string) => {
+    if (!review.some((r) => r.kind === p.kind && r.sourceKey === p.sourceKey && r.name === p.name && r.reason === reason)) {
+      review.push({ kind: p.kind, source: p.source, sourceKey: p.sourceKey, name: p.name, reason });
+    }
+  };
   const absorb = (list: Credit[], r: Resolved, role: string | null, p: ProposedNew) => {
     if ("kuroId" in r) {
       tracked.push({ list, kuroId: r.kuroId, role, p });
       if (!list.some((c) => c.kuro_id === r.kuroId && c.role === role)) list.push({ kuro_id: r.kuroId, role });
     } else if ("proposedNew" in r) {
-      if (!proposed.some((x) => x.kind === p.kind && x.source === p.source && x.sourceKey === p.sourceKey)) proposed.push(r.proposedNew);
-    } else review.push({ kind: p.kind, source: p.source, sourceKey: p.sourceKey, name: p.name, reason: r.reason });
+      pushProposed(r.proposedNew);
+    } else pushReview(p, r.reason);
   };
   // The deadline is checked before every credit, so a title with hundreds of credits cannot overrun it.
   const checkBudget = () => {
@@ -335,24 +355,66 @@ export async function composeCredits(
     const staff: Credit[] = [];
     const studios: Credit[] = [];
     const characters: Credit[] = [];
+    const voiceActors: VoiceActorCredit[] = [];
+    const vaCandidates: { character_id: number; staff_id: number; language: "JAPANESE" | "ENGLISH"; p: ProposedNew }[] = [];
+    const vaSeen = new Set<string>();
     const authors: Credit[] = [];
     if (ann) {
-      await preloadCreditMaps(deps, { staff: ann.staff.map((x) => String(x.personId)), studio: ann.companies.filter((c) => PRODUCTION_TASK.test(c.task)).map((x) => String(x.companyId)), author: [] });
+      await preloadCreditMaps(deps, {
+        staff: [...ann.staff.map((x) => String(x.personId)), ...ann.cast.map((x) => String(x.personId))],
+        studio: ann.companies.filter((c) => PRODUCTION_TASK.test(c.task)).map((x) => String(x.companyId)),
+        author: [],
+      });
+      // Cache per (ANN personId, normalised name) within this title so true duplicates/multi-role VAs
+      // do not insert duplicate rows before flushPendingLinks, while contested names still reach applyLinks.
+      const staffByKey = new Map<string, Resolved>();
+      const resolveAnnPerson = async (personId: number, name: string): Promise<Resolved> => {
+        const key = String(personId);
+        const cacheKey = `${key}|${normaliseName(name)}`;
+        let res = staffByKey.get(cacheKey);
+        if (!res) {
+          res = await resolvePerson(deps, "ann", key, name, titleKuroId);
+          staffByKey.set(cacheKey, res);
+        }
+        return res;
+      };
       for (const p of ann.staff) {
         checkBudget();
-        absorb(staff, await resolvePerson(deps, "ann", String(p.personId), p.name, titleKuroId), p.task || null, { kind: "staff", source: "ann", sourceKey: String(p.personId), name: p.name });
+        absorb(staff, await resolveAnnPerson(p.personId, p.name), p.task || null, { kind: "staff", source: "ann", sourceKey: String(p.personId), name: p.name });
       }
       for (const c of ann.companies.filter((x) => PRODUCTION_TASK.test(x.task))) {
         checkBudget();
         absorb(studios, await resolveStudio(deps, "ann", String(c.companyId), c.name, titleKuroId), c.task || null, { kind: "studio", source: "ann", sourceKey: String(c.companyId), name: c.name });
       }
-      const seen = new Set<string>();
+      const charByRole = new Map<string, Resolved>();
       for (const c of ann.cast) {
         const n = normaliseName(c.role);
-        if (!n || seen.has(n)) continue;
-        seen.add(n);
+        if (!n) continue;
+        let charRes = charByRole.get(n);
+        if (!charRes) {
+          checkBudget();
+          charRes = await resolveCharacter(deps, titleKuroId, c.role);
+          charByRole.set(n, charRes);
+          absorb(characters, charRes, null, { kind: "character", source: "ann", sourceKey: n, name: c.role });
+        }
+        const language = ANN_CAST_LANG[String(c.lang ?? "").toUpperCase()];
+        if (!language || !c.personId || !c.name?.trim()) continue;
         checkBudget();
-        absorb(characters, await resolveCharacter(deps, titleKuroId, c.role), null, { kind: "character", source: "ann", sourceKey: n, name: c.role });
+        const vaRes = await resolveAnnPerson(c.personId, c.name);
+        const vaProposal: ProposedNew = { kind: "staff", source: "ann", sourceKey: String(c.personId), name: c.name };
+        if ("kuroId" in vaRes) {
+          if ("kuroId" in charRes) {
+            const k = `${charRes.kuroId}|${vaRes.kuroId}|${language}`;
+            if (!vaSeen.has(k)) {
+              vaSeen.add(k);
+              vaCandidates.push({ character_id: charRes.kuroId, staff_id: vaRes.kuroId, language, p: vaProposal });
+            }
+          }
+        } else if ("proposedNew" in vaRes) {
+          pushProposed(vaRes.proposedNew);
+        } else {
+          pushReview(vaProposal, vaRes.reason);
+        }
       }
       sources.add("ann");
     }
@@ -374,11 +436,25 @@ export async function composeCredits(
       if (accepted === undefined || accepted === t.kuroId) continue;
       const at = t.list.findIndex((c) => c.kuro_id === t.kuroId && c.role === t.role);
       if (at >= 0) t.list.splice(at, 1);
-      if (!review.some((r) => r.kind === t.p.kind && r.sourceKey === t.p.sourceKey && r.name === t.p.name)) review.push({ kind: t.p.kind, source: t.p.source, sourceKey: t.p.sourceKey, name: t.p.name, reason: "link_not_accepted" });
+      pushReview(t.p, "link_not_accepted");
+    }
+    const vaSortCounts = new Map<string, number>();
+    for (const cand of vaCandidates) {
+      const key = `${cand.p.kind}|${cand.p.source}|${cand.p.sourceKey}`;
+      const accepted = persisted.get(key);
+      if (accepted !== undefined && accepted !== cand.staff_id) {
+        pushReview(cand.p, "link_not_accepted");
+        continue;
+      }
+      const orderKey = `${cand.character_id}|${cand.language}`;
+      const sortOrder = Math.min(999, vaSortCounts.get(orderKey) ?? 0);
+      vaSortCounts.set(orderKey, sortOrder + 1);
+      voiceActors.push({ character_id: cand.character_id, staff_id: cand.staff_id, language: cand.language, sort_order: sortOrder });
     }
     if (staff.length) fields.push({ field: "credits:staff", value: staff, source: "ann" });
     if (studios.length) fields.push({ field: "credits:studios", value: studios, source: "ann" });
     if (characters.length) fields.push({ field: "credits:characters", value: characters, source: "ann" });
+    if (voiceActors.length) fields.push({ field: "credits:voice_actors", value: voiceActors, source: "ann" });
     if (authors.length) fields.push({ field: "credits:authors", value: authors, source: "mangaupdates" });
     const src = [...sources].join(",");
     if (proposed.length) fields.push({ field: "credits:proposed_entities", value: proposed, source: src });
@@ -445,7 +521,7 @@ export async function preloadCreditMaps(deps: EntityDeps, keys: { staff: string[
     if (cw && !cw.conflict && typeof cw.anilistStaffId === "number" && !deps.staffByAnilist.has(cw.anilistStaffId)) wanted.add(cw.anilistStaffId);
   }
   for (const part of chunk([...wanted], WRITE_BATCH)) {
-    const rows = await selectAll<Record<string, unknown>>(() => deps.supabase.from("staff").select("*").in("anilist_id", part), ["id"], "staff");
+    const rows = await selectAll<Record<string, unknown>>(() => deps.supabase.from("staff").select(entitySelectColumns("staff")).in("anilist_id", part), ["id"], "staff");
     for (const id of part) deps.staffByAnilist.set(id, []);
     for (const r of rows) deps.staffByAnilist.get(Number(r.anilist_id))?.push(r);
   }

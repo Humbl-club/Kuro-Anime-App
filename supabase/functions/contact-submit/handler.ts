@@ -298,11 +298,30 @@ export async function hashIp(ip: string, secret: string): Promise<string> {
   return Array.from(sig.slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** The notification e-mail (plain text). Subject is built from enums only (no header injection). */
+/** The notification e-mail (plain text + branded gallery-white HTML). Subject is built from enums only (no header injection). */
 export interface ContactNotification {
   subject: string;
   text: string;
+  html: string;
   replyTo: string;
+}
+
+const TOPIC_LABELS: Record<Topic, string> = {
+  general: "General",
+  support: "Support",
+  privacy: "Privacy",
+  legal_notice: "Legal Notice",
+  report_content: "Report Content · DSA",
+  other: "Other",
+};
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 export function buildNotification(
@@ -328,9 +347,74 @@ export function buildNotification(
     ``,
     `Reply to this email to answer the sender. Stored in public.contact_messages (purged after 12 months).`,
   ];
+
+  const serif = "Georgia, 'Times New Roman', Times, serif";
+  const sans = "-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif";
+  const signedInValue = userId ? `yes (${userId})` : "no";
+  const metaRows: [string, string][] = [
+    ["Message ID", id],
+    ["Topic", submission.topic],
+    ["Channel", source],
+    ["Signed in", signedInValue],
+    ["Name", submission.name ?? "-"],
+    ["Email", submission.email],
+    ["Locale", submission.locale ?? "-"],
+    ["App version", submission.appVersion ?? "-"],
+  ];
+  const metaRowsHtml = metaRows
+    .map(([label, raw]) =>
+      `<tr>` +
+      `<td style="padding:8px 12px;border-bottom:1px solid #EAEAE7;font-family:${sans};font-size:11px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#6B6B6B;width:128px;vertical-align:top;">${escapeHtml(label)}</td>` +
+      `<td style="padding:8px 12px;border-bottom:1px solid #EAEAE7;font-family:${sans};font-size:13px;color:#181818;word-break:break-word;vertical-align:top;">${escapeHtml(raw)}</td>` +
+      `</tr>`
+    )
+    .join("");
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>${escapeHtml(`[Kuro contact] ${submission.topic} (${source})`)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F6F6F4;-webkit-text-size-adjust:100%;font-family:${sans};">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#F6F6F4;">
+  <tr>
+    <td align="center" style="padding:32px 16px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background-color:#FFFFFF;border:1px solid #E5E5E3;border-radius:12px;">
+        <tr>
+          <td style="padding:32px 32px 26px;">
+            <p style="margin:0;font-family:${serif};font-size:20px;font-weight:700;letter-spacing:0.24em;color:#181818;">KURO</p>
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0 22px;">
+              <tr><td width="46" height="2" style="width:46px;height:2px;background-color:#181818;font-size:0;line-height:0;">&nbsp;</td></tr>
+            </table>
+            <p style="margin:0 0 8px;font-family:${sans};font-size:11px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:#6B6B6B;">${escapeHtml(TOPIC_LABELS[submission.topic])} &middot; ${escapeHtml(source)}</p>
+            <h1 style="margin:0 0 18px;font-family:${serif};font-size:24px;font-weight:400;line-height:1.25;color:#181818;">New Kuro contact message.</h1>
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px;background-color:#FAFAF8;border:1px solid #EAEAE7;border-radius:8px;border-collapse:separate;">
+              ${metaRowsHtml}
+            </table>
+            <p style="margin:0 0 8px;font-family:${sans};font-size:11px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;color:#6B6B6B;">Message</p>
+            <div style="margin:0;padding:16px;background-color:#FAFAF8;border:1px solid #EAEAE7;border-radius:8px;font-family:${sans};font-size:14px;line-height:1.6;color:#181818;white-space:pre-wrap;word-break:break-word;">${escapeHtml(submission.message)}</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:16px 32px 22px;border-top:1px solid #EAEAE7;background-color:#FAFAF8;border-bottom-left-radius:12px;border-bottom-right-radius:12px;">
+            <p style="margin:0;font-family:${sans};font-size:12px;line-height:1.55;color:#6B6B6B;">Reply to this email to answer the sender. Stored in public.contact_messages (purged after 12 months).</p>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+</body>
+</html>`;
+
   return {
     subject: `[Kuro contact] ${submission.topic} (${source})`,
     text: lines.join("\n"),
+    html,
     replyTo: submission.email,
   };
 }
