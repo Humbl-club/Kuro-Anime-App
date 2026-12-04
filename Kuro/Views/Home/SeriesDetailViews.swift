@@ -76,34 +76,20 @@ private struct SeriesSeasonPanel: View {
     let isSelected: Bool
 
     var body: some View {
-        Group {
-            if let imageURL {
-                KuroCachedAsyncImage(url: imageURL, maxPixelSize: 480) { phase in
-                    if case .success(let image) = phase {
-                        face(image: image, title: .white, scrim: true)
-                    } else {
-                        face(image: nil, title: Color.kuroInk, scrim: false)
-                    }
-                }
-            } else {
-                face(image: nil, title: Color.kuroInk, scrim: false)
-            }
-        }
-    }
-
-    private func face(image: Image?, title: Color, scrim: Bool) -> some View {
+        let hasArt = imageURL != nil
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             Spacer(minLength: 0)
             Text(name)
                 .font(.kuroCaption())
-                .foregroundStyle(title)
+                .foregroundStyle(hasArt ? Color.white : Color.kuroInk)
                 .multilineTextAlignment(.leading)
                 .padding(.horizontal, 8)
                 .padding(.top, 12)
                 .padding(.bottom, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(alignment: .bottomLeading) {
-                    if scrim {
+                    if hasArt {
                         LinearGradient(
                             stops: [
                                 .init(color: Color.kuroBlack25, location: 0),
@@ -117,14 +103,11 @@ private struct SeriesSeasonPanel: View {
         }
         .frame(minWidth: 132, maxWidth: 132, minHeight: 88, alignment: .bottom)
         .background {
-            if let image {
-                image.resizable().scaledToFill()
-            } else {
+            KuroMediaFrame(url: imageURL, maxPixelSize: 480, shape: shape) {
                 Color.kuroMissingArt
             }
         }
-        .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .clipShape(shape)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(isSelected ? Color.kuroInk : Color.clear)
@@ -139,11 +122,14 @@ private struct SeriesDiscussionHeading: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var body: some View {
         HStack(spacing: 19) {
-            KuroCachedAsyncImage(url: SeriesArtwork.verified(imageURL), maxPixelSize: 240) { phase in
-                if case .success(let image) = phase { image.resizable().scaledToFill() }
-                else { Color.kuroMissingArt }
-            }.frame(width: dynamicTypeSize.isAccessibilitySize ? 44 : 105, height: dynamicTypeSize.isAccessibilitySize ? 66 : 145)
-                .clipped().clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous)).accessibilityHidden(true)
+            KuroMediaFrame(
+                url: SeriesArtwork.verified(imageURL),
+                maxPixelSize: 240,
+                shape: RoundedRectangle(cornerRadius: 3, style: .continuous)
+            ) {
+                Color.kuroMissingArt
+            }
+            .frame(width: dynamicTypeSize.isAccessibilitySize ? 44 : 105, height: dynamicTypeSize.isAccessibilitySize ? 66 : 145)
             VStack(alignment: .leading, spacing: KuroDesignSpacing.xs) {
                 Text(KuroLocale.text("Your clubs · private", "Deine Clubs · privat")).font(.kuroMeta()).foregroundStyle(Color.kuroInkSecondary)
                 Text(KuroLocale.text("Between us.", "Unter uns.")).font(.kuroHeadline()).fixedSize(horizontal: false, vertical: true)

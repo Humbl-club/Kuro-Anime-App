@@ -490,17 +490,10 @@ struct CustomListJourneyPage: View {
             let slotW = max(1, (proxy.size.width - 6) / 4)
             HStack(spacing: 2) {
                 ForEach(0..<4, id: \.self) { index in
-                    KuroCachedAsyncImage(url: URL(string: slice[index] ?? ""), maxPixelSize: 280) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image.resizable().aspectRatio(contentMode: .fill)
-                                .frame(width: slotW, height: 104)
-                                .clipped()
-                        default:
-                            Rectangle().fill(Color.kuroMissingArt)
-                                .frame(width: slotW, height: 104)
-                        }
+                    KuroMediaFrame(url: URL(string: slice[index] ?? ""), maxPixelSize: 280) {
+                        Color.kuroMissingArt
                     }
+                    .frame(width: slotW, height: 104)
                 }
             }
         }
@@ -681,23 +674,19 @@ struct CustomListJourneyPage: View {
                     routes.openMedia(MediaRoute(key))
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
-                        Color.clear
-                            .aspectRatio(KuroCardMetrics.imageAspectRatio, contentMode: .fit)
-                            .overlay {
-                                KuroCachedAsyncImage(url: URL(string: media?.imageURL ?? ""), maxPixelSize: 400) { phase in
-                                    switch phase {
-                                    case .success(let image):
-                                        image.resizable().aspectRatio(contentMode: .fill)
-                                    default:
-                                        Rectangle().fill(Color.kuroMissingArt)
-                                    }
-                                }
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(Color.kuroHairline, lineWidth: 0.5)
-                            )
+                        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        KuroMediaFrame(
+                            url: URL(string: media?.imageURL ?? ""),
+                            maxPixelSize: 400,
+                            aspectRatio: KuroCardMetrics.imageAspectRatio,
+                            shape: shape
+                        ) {
+                            Color.kuroMissingArt
+                        }
+                        .overlay(
+                            shape
+                                .strokeBorder(Color.kuroHairline, lineWidth: 0.5)
+                        )
                             .overlay(alignment: .topLeading) {
                                 if isRanked {
                                     Text(String(format: "%02d", index + 1))

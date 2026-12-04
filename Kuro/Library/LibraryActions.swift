@@ -1,9 +1,11 @@
 import Foundation
 import KuroCore
 import KuroLibrary
+import KuroSupabase
 import Observation
 
 #if canImport(Supabase)
+import Supabase
 
 // MARK: - Library actions (E6c2)
 // The Library writer mapping and refresh paths of the former service facade (E3,
@@ -44,6 +46,7 @@ final class LibraryActions: AccountScopedState {
     @ObservationIgnored private let imports: ImportsService
     /// The toggles' result banners.
     @ObservationIgnored private let banner: BannerCenter
+    @ObservationIgnored private let client: SupabaseClient?
 
     /// Last write or refresh failure of the current account (legacy channel).
     var errorMessage: String?
@@ -56,19 +59,23 @@ final class LibraryActions: AccountScopedState {
     @ObservationIgnored var libraryRefreshTask: Task<Void, Never>? = nil
     /// Double-tap guard of the collection toggle ("<kind>-<id>").
     @ObservationIgnored var togglingMediaKeys: Set<String> = []
+    @ObservationIgnored var lastLibrarySyncedAt: Date? = nil
+    @ObservationIgnored private var deltaUndeployedAt: Date? = nil
 
     init(
         library: LibraryStore,
         accountSession: AccountSessionCoordinator,
         collection: CollectionStore,
         imports: ImportsService,
-        banner: BannerCenter
+        banner: BannerCenter,
+        client: SupabaseClient? = nil
     ) {
         self.library = library
         self.accountSession = accountSession
         self.collection = collection
         self.imports = imports
         self.banner = banner
+        self.client = client
     }
 
     // MARK: AccountScopedState
@@ -83,6 +90,7 @@ final class LibraryActions: AccountScopedState {
     func clearPrivateState() {
         errorMessage = nil
         togglingMediaKeys.removeAll()
+        lastLibrarySyncedAt = nil
     }
 
     // MARK: Title identity
@@ -201,11 +209,92 @@ final class LibraryActions: AccountScopedState {
     private func refreshLibrary(for context: AccountContext) async {
         do {
             try await library.refresh()
+            if accountSession.isCurrent(context) {
+                lastLibrarySyncedAt = Date()
+            }
         } catch {
             guard accountSession.isCurrent(context) else { return }
             errorMessage = "Failed to fetch lists: \(Self.libraryErrorDescription(error))"
             #if DEBUG
             print("❌ Library refresh failed: \(error)")
+            #endif
+        }
+    }
+
+    /// Incremental foreground Library sync via `library_sync_delta_v1`, falling back gracefully to a full
+    /// refresh if prepared migration M4 is not yet deployed (`PGRST202`) or the window expired (`full_resync_required`).
+    func syncDeltaIfNeeded(for context: AccountContext? = nil, force: Bool = false) async {
+        guard let account = context ?? accountSession.current, accountSession.isCurrent(account) else { return }
+        guard let since = lastLibrarySyncedAt else {
+            await startLibraryRefresh(for: account).value
+            return
+        }
+        let now = Date()
+        if !force, now.timeIntervalSince(since) < 60 { return }
+
+        if let undeployed = deltaUndeployedAt, now.timeIntervalSince(undeployed) < 300 {
+            if now.timeIntervalSince(since) >= 300 {
+                await startLibraryRefresh(for: account).value
+            }
+            return
+        }
+
+        guard let client else {
+            if now.timeIntervalSince(since) >= 300 {
+                await startLibraryRefresh(for: account).value
+            }
+            return
+        }
+
+        nonisolated struct RPCLibrarySyncDeltaParams: Encodable, Sendable {
+            let p_since: String
+        }
+        nonisolated struct LibrarySyncDeltaResponse: Decodable, Sendable {
+            let server_now: Date?
+            let full_resync_required: Bool?
+            let anime_upserts: [LibraryRow]?
+            let manga_upserts: [LibraryRow]?
+            let deleted_anime_ids: [Int]?
+            let deleted_manga_ids: [Int]?
+        }
+
+        let startedAtSequence = library.beginDeltaSyncSequence()
+        let sinceISO = ISO8601DateFormatter().string(from: since)
+        do {
+            let delta: LibrarySyncDeltaResponse = try await accountSession.withCredentialLease(for: account) {
+                try await client
+                    .rpc("library_sync_delta_v1", params: RPCLibrarySyncDeltaParams(p_since: sinceISO))
+                    .execute()
+                    .value
+            }
+            guard accountSession.isCurrent(account) else { return }
+            if delta.full_resync_required == true {
+                await startLibraryRefresh(for: account, fresh: true).value
+                return
+            }
+            let upserts = try SupabaseLibraryBackend.decodeDeltaEntries(
+                animeRows: delta.anime_upserts ?? [],
+                mangaRows: delta.manga_upserts ?? []
+            )
+            let deleted = (delta.deleted_anime_ids ?? []).map { MediaKey(kind: .anime, id: $0) }
+                + (delta.deleted_manga_ids ?? []).map { MediaKey(kind: .manga, id: $0) }
+            if !upserts.isEmpty || !deleted.isEmpty {
+                library.applyDelta(
+                    upserts: upserts,
+                    deletedKeys: deleted,
+                    startedAtSequence: startedAtSequence,
+                    for: account
+                )
+            }
+            lastLibrarySyncedAt = delta.server_now ?? Date()
+        } catch let error as PostgrestError where error.code == "PGRST202" {
+            deltaUndeployedAt = Date()
+            if Date().timeIntervalSince(since) >= 300, accountSession.isCurrent(account) {
+                await startLibraryRefresh(for: account).value
+            }
+        } catch {
+            #if DEBUG
+            print("⚠️ library_sync_delta_v1 failed: \(error)")
             #endif
         }
     }

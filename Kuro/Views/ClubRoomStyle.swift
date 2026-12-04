@@ -102,17 +102,9 @@ private struct ClubRoomSurface<S: InsettableShape>: View {
                 if !backdropURLs.isEmpty {
                     HStack(spacing: 0) {
                         ForEach(Array(backdropURLs.enumerated()), id: \.offset) { _, url in
-                            Color.clear
-                                .overlay {
-                                    KuroCachedAsyncImage(url: url, maxPixelSize: 180) { phase in
-                                        if case .success(let image) = phase {
-                                            image.resizable().scaledToFill()
-                                        } else {
-                                            Color.clear
-                                        }
-                                    }
-                                }
-                                .clipped()
+                            KuroMediaFrame(url: url, maxPixelSize: 180) {
+                                Color.clear
+                            }
                         }
                     }
                     .opacity(0.55)

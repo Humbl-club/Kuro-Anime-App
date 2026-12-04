@@ -566,14 +566,26 @@ final class CollectionStore: AccountScopedState {
         invalidateCachedFeeds(for: change)
         // Profile's "Your lists" covers are re-read on its next open.
         listPreviewLoadedAt = nil
-        if change.kind == .removed {
-            dropFromCollectionPages(change.key)
-        }
+        applyOptimisticChange(change)
         if collectionRefreshDeferrals > 0 {
             collectionRefreshDeferred = true
             return
         }
         refreshCollectionPages()
+    }
+
+    /// Patches the visible feed in-place without clearing existing items or flashing a skeleton.
+    func applyOptimisticChange(_ change: LibraryChange) {
+        if change.kind == .removed {
+            dropFromCollectionPages(change.key)
+            return
+        }
+        guard let current = change.current,
+              let filter = currentCollectionStatusFilter else { return }
+        let matchesFilter = current.status == filter || (filter == .current && current.status == .repeating)
+        if !matchesFilter {
+            collectionFeedItems.removeAll { $0.kind == change.key.kind && $0.id == change.key.id }
+        }
     }
 
     private func invalidateCachedFeeds(for change: LibraryChange) {
@@ -690,12 +702,19 @@ final class CollectionStore: AccountScopedState {
         let context = accountSession.current
         collectionChangeTask?.cancel()
         let task = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
             guard let self, !Task.isCancelled, self.accountSession.isCurrent(context) else { return }
             let filter = self.currentCollectionStatusFilter
             let activeSeries = self.seriesScope
             if let activeSeries {
                 await self.fetchSeriesPage(medium: activeSeries.medium, status: activeSeries.status, query: activeSeries.query, reset: true)
-            } else { await self.fetchCollectionFeed(status: filter, invalidateSiblingCaches: false) }
+            } else {
+                await self.fetchCollectionFeed(
+                    status: filter,
+                    preserveExisting: true,
+                    invalidateSiblingCaches: false
+                )
+            }
         }
         collectionChangeTask = task
         return task

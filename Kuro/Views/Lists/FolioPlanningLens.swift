@@ -79,6 +79,34 @@ enum FolioTonightShortlist {
             .map(\.key)
     }
 
+    /// Deterministic IIA (Independence of Irrelevant Alternatives) per-item rank hash.
+    /// Removing one started item leaves the relative order of every remaining item unchanged.
+    private static func itemRankHash(seedPrefix: String, item: FolioItem) -> UInt64 {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in seedPrefix.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        for byte in item.key.kind.rawValue.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        var id = UInt64(bitPattern: Int64(item.key.id))
+        for _ in 0..<8 {
+            hash ^= (id & 0xFF)
+            hash &*= 1_099_511_628_211
+            id >>= 8
+        }
+        return hash
+    }
+
+    private static func qualityTier(for item: FolioItem) -> Int {
+        let score = item.media.rating ?? 0
+        if score >= 8.0 { return 2 }
+        if score >= 7.0 { return 1 }
+        return 0
+    }
+
     /// Deterministic daily shortlist of up to 3 Planned items blending quick finishes, finished binge picks, and acclaimed titles.
     static func picks(
         from items: [FolioItem],
@@ -88,42 +116,35 @@ enum FolioTonightShortlist {
         limit: Int = 3
     ) -> [FolioItem] {
         guard !items.isEmpty, limit > 0 else { return [] }
-        let sorted = items.sorted { lhs, rhs in
-            let lScore = lhs.media.rating ?? 0
-            let rScore = rhs.media.rating ?? 0
-            if abs(lScore - rScore) > 0.05 { return lScore > rScore }
-            return lhs.key.id < rhs.key.id
-        }
-
-        let seedInput = "\(accountId?.lowercased() ?? "anon")-\(dayOrdinal)-\(reshuffleSeed)"
-        var hash: UInt64 = 14_695_981_039_346_656_037
-        for byte in seedInput.utf8 {
-            hash ^= UInt64(byte)
-            hash &*= 1_099_511_628_211
-        }
-        let step = max(1, sorted.count)
-        let offset = Int(hash % UInt64(step))
+        let seedPrefix = "\(accountId?.lowercased() ?? "anon")-\(dayOrdinal)-\(reshuffleSeed)-"
+        let prioritized = items
+            .map { item in
+                (item: item, tier: qualityTier(for: item), rank: itemRankHash(seedPrefix: seedPrefix, item: item))
+            }
+            .sorted { lhs, rhs in
+                if lhs.tier != rhs.tier { return lhs.tier > rhs.tier }
+                if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
+                return lhs.item.key.id < rhs.item.key.id
+            }
+            .map(\.item)
 
         var chosen: [FolioItem] = []
         var chosenIds: Set<String> = []
         func takeFirst(matching predicate: (FolioItem) -> Bool) {
-            for idx in 0..<sorted.count where chosen.count < limit {
-                let candidate = sorted[(idx + offset) % sorted.count]
-                if !chosenIds.contains(candidate.id), predicate(candidate) {
-                    chosen.append(candidate)
-                    chosenIds.insert(candidate.id)
-                    return
-                }
+            guard chosen.count < limit else { return }
+            if let match = prioritized.first(where: { !chosenIds.contains($0.id) && predicate($0) }) {
+                chosen.append(match)
+                chosenIds.insert(match.id)
             }
         }
 
         takeFirst { FolioPlanningFilter.weekendFinish.matches($0) }
         takeFirst { FolioPlanningFilter.bingeReady.matches($0) }
         takeFirst { FolioPlanningFilter.acclaimed.matches($0) }
-        while chosen.count < min(limit, sorted.count) {
-            let before = chosen.count
-            takeFirst { _ in true }
-            if chosen.count == before { break }
+        for item in prioritized where chosen.count < min(limit, prioritized.count) {
+            if chosenIds.insert(item.id).inserted {
+                chosen.append(item)
+            }
         }
         return chosen
     }
@@ -229,10 +250,14 @@ struct FolioPlanningTrayView: View {
                         .buttonStyle(KuroPressStyle())
                     }
 
-                    HStack(alignment: .top, spacing: 10) {
-                        ForEach(shortlist) { item in
-                            tonightCard(item)
+                    KuroMotionAllowance { plays in
+                        HStack(alignment: .top, spacing: 10) {
+                            ForEach(shortlist) { item in
+                                tonightCard(item)
+                                    .transition(plays ? .opacity.combined(with: .scale(scale: 0.96)) : .opacity)
+                            }
                         }
+                        .animation(plays ? KuroMotion.settle : nil, value: shortlist.map(\.id))
                     }
                 }
                 .padding(13)
@@ -251,24 +276,24 @@ struct FolioPlanningTrayView: View {
                 Button {
                     onOpen(item)
                 } label: {
-                    Color.clear
-                        .aspectRatio(KuroCardMetrics.imageAspectRatio, contentMode: .fit)
-                        .overlay {
-                            KuroCachedAsyncImage(url: URL(string: item.media.imageURL ?? ""), maxPixelSize: 360) { phase in
-                                switch phase {
-                                case .success(let image):
-                                    image.resizable().aspectRatio(contentMode: .fill)
-                                default:
-                                    Rectangle().fill(Color.kuroMissingArt)
-                                }
-                            }
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .strokeBorder(Color.kuroHairline, lineWidth: 0.5)
-                        )
-                        .shadow(color: Color.black.opacity(0.08), radius: 6, x: 0, y: 2)
+                    let cardShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    KuroMediaFrame(
+                        url: URL(string: item.media.imageURL ?? ""),
+                        maxPixelSize: 360,
+                        aspectRatio: KuroCardMetrics.imageAspectRatio,
+                        shape: cardShape
+                    ) {
+                        Color.kuroMissingArt
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        KuroCardRatingBadge(rating: item.media.rating)
+                            .padding(5)
+                    }
+                    .overlay(
+                        cardShape
+                            .strokeBorder(Color.kuroHairline, lineWidth: 0.5)
+                    )
+                    .shadow(color: Color.black.opacity(0.08), radius: 6, x: 0, y: 2)
                 }
                 .buttonStyle(HomeArtworkPressStyle())
                 .accessibilityLabel(item.media.title)
@@ -278,21 +303,23 @@ struct FolioPlanningTrayView: View {
                     KuroAccessibility.impactHaptic(.light)
                     onStart(item)
                 } label: {
-                    Group {
-                        if starting {
-                            KuroBusyMark(width: 20, tint: .white, track: Color.white.opacity(0.28))
-                        } else {
-                            Text(german ? "+ Start" : "+ Start")
-                                .font(.kuroCustom(10, weight: .semibold, relativeTo: .caption2, maxSize: 16))
-                                .foregroundStyle(Color.white)
-                                .lineLimit(1)
+                    Text(german ? "+ Start" : "+ Start")
+                        .font(.kuroCustom(10, weight: .semibold, relativeTo: .caption2, maxSize: 16))
+                        .foregroundStyle(Color.white)
+                        .lineLimit(1)
+                        .opacity(starting ? 0 : 1)
+                        .overlay {
+                            if starting {
+                                KuroBusyMark(width: 20, tint: .white, track: Color.white.opacity(0.28))
+                                    .transition(.opacity)
+                            }
                         }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.kuroControlInk.opacity(0.9), in: Capsule(style: .continuous))
-                    .frame(minWidth: 44, minHeight: 44, alignment: .bottomTrailing)
-                    .contentShape(Rectangle())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Color.kuroControlInk.opacity(0.9), in: Capsule(style: .continuous))
+                        .kuroAnimation(KuroMotion.contact, value: starting)
+                        .frame(minWidth: 44, minHeight: 44, alignment: .bottomTrailing)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(KuroPressStyle())
                 .disabled(starting)

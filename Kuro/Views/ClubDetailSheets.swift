@@ -344,20 +344,14 @@ struct RailSearchResultRow: View {
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: KuroDesignSpacing.md) {
-                Color.kuroMissingArt
-                    .frame(width: 40, height: 57)
-                    .overlay {
-                        KuroCachedAsyncImage(url: URL(string: imageURL ?? ""), maxPixelSize: 120) { phase in
-                            switch phase {
-                            case .success(let image):
-                                image.resizable().scaledToFill()
-                            default:
-                                Color.kuroMissingArt
-                            }
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: KuroRadius.xs, style: .continuous))
-                    .accessibilityHidden(true)
+                KuroMediaFrame(
+                    url: URL(string: imageURL ?? ""),
+                    maxPixelSize: 120,
+                    shape: RoundedRectangle(cornerRadius: KuroRadius.xs, style: .continuous)
+                ) {
+                    Color.kuroMissingArt
+                }
+                .frame(width: 40, height: 57)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -411,6 +405,7 @@ struct ClubSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(IdentityStore.self) private var identity
     @Environment(ClubsStore.self) private var clubs
+    @Environment(SocialActivityStore.self) private var social: SocialActivityStore?
     @State private var actionScope = AccountActionScope()
 
     @State private var liveBundle: ClubBundle
@@ -423,8 +418,13 @@ struct ClubSettingsSheet: View {
     @State private var settingsSavedBanner = false
     @State private var showArchiveConfirm = false
     @State private var isUpdatingRole = false
+    @State private var isRemovingMember = false
     @State private var roleError: String? = nil
     @State private var transferCandidate: ClubMember? = nil
+    @State private var removeCandidate: ClubMember? = nil
+    @State private var blockCandidate: ClubMember? = nil
+    @State private var reportContext: String? = nil
+    @State private var showReportSheet = false
     @State private var confirmDiscard = false
 
     @State private var isLeaving = false
@@ -639,17 +639,28 @@ struct ClubSettingsSheet: View {
 
                     hairline
 
-                    // Leave
+                    // Leave & Report
                     VStack(alignment: .leading, spacing: KuroDesignSpacing.sm) {
                         if let leaveErrorText {
                             ClubInlineError(text: leaveErrorText)
+                        }
+
+                        if !isOwner {
+                            KuroInkButton(
+                                KuroLocale.text("Report club", "Club melden"),
+                                role: .secondary
+                            ) {
+                                reportContext = Self.clubReportContext(bundle: liveBundle, german: german)
+                                showReportSheet = true
+                            }
+                            .disabled(isLeaving || isSavingSettings || isUpdatingRole || isRemovingMember)
                         }
 
                         KuroInkButton(KuroLocale.text("Leave club", "Club verlassen"), role: .destructive, isLoading: isLeaving) {
                             leaveConfirmMessage = computeLeaveMessage()
                             showLeaveConfirm = true
                         }
-                        .disabled(isLeaving || isSavingSettings || isUpdatingRole)
+                        .disabled(isLeaving || isSavingSettings || isUpdatingRole || isRemovingMember)
                         .alert(KuroLocale.text("Leave this club?", "Club verlassen?"), isPresented: $showLeaveConfirm) {
                             Button(KuroLocale.text("Leave", "Verlassen"), role: .destructive) { leaveClub(origin: origin) }
                             Button(KuroLocale.text("Cancel", "Abbrechen"), role: .cancel) { }
@@ -702,6 +713,53 @@ struct ClubSettingsSheet: View {
                 ))
             }
             .alert(
+                KuroLocale.text("Remove member from club?", "Mitglied aus Club entfernen?"),
+                isPresented: Binding(
+                    get: { removeCandidate != nil },
+                    set: { if !$0 { removeCandidate = nil } }
+                ),
+                presenting: removeCandidate
+            ) { candidate in
+                Button(KuroLocale.text("Remove", "Entfernen"), role: .destructive) {
+                    removeMember(candidate, origin: origin)
+                }
+                Button(KuroLocale.text("Cancel", "Abbrechen"), role: .cancel) {
+                    removeCandidate = nil
+                }
+            } message: { candidate in
+                let name = memberDisplayName(candidate)
+                Text(KuroLocale.text(
+                    "\(name) will be removed and prevented from rejoining this club.",
+                    "\(name) wird entfernt und kann diesem Club vorerst nicht wieder beitreten."
+                ))
+            }
+            .alert(
+                KuroLocale.text("Block user?", "Nutzer blockieren?"),
+                isPresented: Binding(
+                    get: { blockCandidate != nil },
+                    set: { if !$0 { blockCandidate = nil } }
+                ),
+                presenting: blockCandidate
+            ) { candidate in
+                Button(KuroLocale.text("Block", "Blockieren"), role: .destructive) {
+                    blockMember(candidate, origin: origin)
+                }
+                Button(KuroLocale.text("Cancel", "Abbrechen"), role: .cancel) {
+                    blockCandidate = nil
+                }
+            } message: { candidate in
+                let name = memberDisplayName(candidate)
+                Text(KuroLocale.text(
+                    "You will no longer see thoughts or activity from \(name).",
+                    "Kommentare und Aktivitäten von \(name) werden für dich ausgeblendet."
+                ))
+            }
+            .sheet(isPresented: $showReportSheet) {
+                ContactSheet(reportContext: reportContext)
+                    .environment(\.shellPageLifetime, nil)
+            }
+            .kuroNavigationLayer("club.report", isPresented: $showReportSheet)
+            .alert(
                 liveBundle.club.is_archived
                     ? KuroLocale.text("Unarchive club?", "Club reaktivieren?")
                     : KuroLocale.text("Archive club?", "Club archivieren?"),
@@ -728,14 +786,14 @@ struct ClubSettingsSheet: View {
         .presentationDragIndicator(.visible)
         .kuroDiscardGuard(
             isDirty: isSettingsDirty,
-            isBusy: isLeaving || isSavingSettings || isUpdatingRole,
+            isBusy: isLeaving || isSavingSettings || isUpdatingRole || isRemovingMember,
             isConfirming: $confirmDiscard
         ) {
             onDismiss()
             dismiss()
         }
         .onAppear { actionScope.activate(session: clubs.accountSession) }
-        .onDisappear { actionScope.deactivate(); isLeaving = false; isSavingSettings = false; isUpdatingRole = false }
+        .onDisappear { actionScope.deactivate(); isLeaving = false; isSavingSettings = false; isUpdatingRole = false; isRemovingMember = false }
     }
 
     private var hairline: some View {
@@ -746,7 +804,10 @@ struct ClubSettingsSheet: View {
         let label = memberDisplayName(member)
         let isYou = member.user_id == identity.currentUserId
         let role = roleLabel(member.role)
-        let canManage = isOwner && !isYou && !isUpdatingRole
+        let busy = isUpdatingRole || isRemovingMember
+        let canManageRoles = isOwner && !isYou && !busy
+        let canRemove = !isYou && !busy && ((isOwner && member.role != "owner") || (liveBundle.my_role == "admin" && member.role == "member"))
+        let isBlocked = social?.isBlocked(member.user_id) == true
         let summary = HStack(spacing: KuroDesignSpacing.md) {
             Text(String(label.prefix(1)).uppercased())
                 .font(.kuroCustom(13, weight: .semibold, relativeTo: .footnote, maxSize: 22))
@@ -777,19 +838,54 @@ struct ClubSettingsSheet: View {
 
         return HStack(spacing: KuroDesignSpacing.xs) {
             summary
-            if canManage {
+            if !isYou && !busy {
                 Menu {
-                    if member.role == "member" {
-                        Button(KuroLocale.text("Promote to Admin", "Zum Admin ernennen")) {
-                            changeRole(member, to: "admin", origin: origin)
+                    if canManageRoles {
+                        if member.role == "member" {
+                            Button(KuroLocale.text("Promote to Admin", "Zum Admin ernennen")) {
+                                changeRole(member, to: "admin", origin: origin)
+                            }
+                        } else if member.role == "admin" {
+                            Button(KuroLocale.text("Demote to Member", "Zu Mitglied herabstufen")) {
+                                changeRole(member, to: "member", origin: origin)
+                            }
                         }
-                    } else if member.role == "admin" {
-                        Button(KuroLocale.text("Demote to Member", "Zu Mitglied herabstufen")) {
-                            changeRole(member, to: "member", origin: origin)
+                        Button(KuroLocale.text("Transfer Ownership", "Inhaberschaft übertragen"), role: .destructive) {
+                            transferCandidate = member
                         }
+                        Divider()
                     }
-                    Button(KuroLocale.text("Transfer Ownership", "Inhaberschaft übertragen"), role: .destructive) {
-                        transferCandidate = member
+                    if canRemove {
+                        Button(KuroLocale.text("Remove from club", "Aus Club entfernen"), role: .destructive) {
+                            removeCandidate = member
+                        }
+                        Divider()
+                    }
+                    Button {
+                        reportContext = Self.memberReportContext(
+                            bundle: liveBundle,
+                            member: member,
+                            displayName: label,
+                            german: KuroLocale.isGerman
+                        )
+                        showReportSheet = true
+                    } label: {
+                        Label(KuroLocale.text("Report member", "Mitglied melden"), systemImage: "flag")
+                    }
+                    if social != nil {
+                        if isBlocked {
+                            Button {
+                                unblockMember(member, origin: origin)
+                            } label: {
+                                Label(KuroLocale.text("Unblock user", "Blockierung aufheben"), systemImage: "hand.raised.slash")
+                            }
+                        } else {
+                            Button(role: .destructive) {
+                                blockCandidate = member
+                            } label: {
+                                Label(KuroLocale.text("Block user", "Nutzer blockieren"), systemImage: "hand.raised")
+                            }
+                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis")
@@ -1069,6 +1165,94 @@ struct ClubSettingsSheet: View {
                 isUpdatingRole = false
             }
         }
+    }
+
+    private func removeMember(_ member: ClubMember, origin: AccountActionScope.Ticket?) {
+        removeCandidate = nil
+        guard actionScope.isCurrent(origin, session: clubs.accountSession), !isRemovingMember else { return }
+        isRemovingMember = true
+        roleError = nil
+        actionScope.launch(origin: origin, session: clubs.accountSession) { ticket in
+            do {
+                try await clubs.removeClubMember(clubId: clubId, userId: member.user_id)
+                let refreshed = try? await clubs.refreshClubBundle(clubId: clubId)
+                guard actionScope.isCurrent(ticket, session: clubs.accountSession) else { return }
+                if let refreshed {
+                    liveBundle = refreshed
+                }
+                KuroAccessibility.successHaptic()
+                onUpdated?()
+            } catch {
+                guard actionScope.isCurrent(ticket, session: clubs.accountSession) else { return }
+                guard !(error is CancellationError) else { return }
+                roleError = KuroLocale.text(
+                    "Couldn't remove member. Try again.",
+                    "Mitglied konnte nicht entfernt werden. Versuch es noch einmal."
+                )
+                KuroAccessibility.errorHaptic()
+            }
+            if actionScope.isCurrent(ticket, session: clubs.accountSession) {
+                isRemovingMember = false
+            }
+        }
+    }
+
+    private func blockMember(_ member: ClubMember, origin: AccountActionScope.Ticket?) {
+        blockCandidate = nil
+        guard let social, actionScope.isCurrent(origin, session: clubs.accountSession) else { return }
+        roleError = nil
+        actionScope.launch(origin: origin, session: clubs.accountSession) { ticket in
+            do {
+                try await social.blockUser(userId: member.user_id, displayName: member.display_name)
+                guard actionScope.isCurrent(ticket, session: clubs.accountSession) else { return }
+                KuroAccessibility.successHaptic()
+            } catch {
+                guard actionScope.isCurrent(ticket, session: clubs.accountSession), !(error is CancellationError) else { return }
+                roleError = KuroLocale.text(
+                    "Couldn't block user. Try again.",
+                    "Nutzer konnte nicht blockiert werden. Versuch es noch einmal."
+                )
+                KuroAccessibility.errorHaptic()
+            }
+        }
+    }
+
+    private func unblockMember(_ member: ClubMember, origin: AccountActionScope.Ticket?) {
+        guard let social, actionScope.isCurrent(origin, session: clubs.accountSession) else { return }
+        roleError = nil
+        actionScope.launch(origin: origin, session: clubs.accountSession) { ticket in
+            do {
+                try await social.unblockUser(userId: member.user_id)
+                guard actionScope.isCurrent(ticket, session: clubs.accountSession) else { return }
+                KuroAccessibility.successHaptic()
+            } catch {
+                guard actionScope.isCurrent(ticket, session: clubs.accountSession), !(error is CancellationError) else { return }
+                roleError = KuroLocale.text(
+                    "Couldn't unblock user. Try again.",
+                    "Blockierung konnte nicht aufgehoben werden. Versuch es noch einmal."
+                )
+                KuroAccessibility.errorHaptic()
+            }
+        }
+    }
+
+    private static func memberReportContext(
+        bundle: ClubBundle,
+        member: ClubMember,
+        displayName: String,
+        german: Bool
+    ) -> String {
+        if german {
+            return "Meldung zu einem Club-Mitglied:\nClub: \(bundle.club.name) (\(bundle.club.id))\nMitglied: \(displayName) (\(member.user_id))\n\nGrund:"
+        }
+        return "Report about a club member:\nClub: \(bundle.club.name) (\(bundle.club.id))\nMember: \(displayName) (\(member.user_id))\n\nReason:"
+    }
+
+    private static func clubReportContext(bundle: ClubBundle, german: Bool) -> String {
+        if german {
+            return "Meldung zu einem Club:\nClub: \(bundle.club.name) (\(bundle.club.id))\n\nGrund:"
+        }
+        return "Report about a club:\nClub: \(bundle.club.name) (\(bundle.club.id))\n\nReason:"
     }
 
     private func roleLabel(_ role: String) -> String? {

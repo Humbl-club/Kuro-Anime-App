@@ -126,6 +126,7 @@ struct KuroIPadShell<DetailContent: View>: View {
                 backgroundCanvas.ignoresSafeArea()
                 detail(selection)
                     .environment(\.kuroPagerSection, selection)
+                    .environment(\.kuroIsCurrentPagerSection, true)
             }
         }
         .navigationSplitViewStyle(.balanced)

@@ -261,7 +261,7 @@ struct CompositionGraphTests {
     static func expectedAccountScopedStates(_ g: AppGraph) -> [ObjectIdentifier] {
         let owners: [any AccountScopedState] = [
             g.libraryActions, g.home, g.collection, g.libraryTags, g.customLists, g.upNext, g.discovery, g.recommendations, g.releases, g.social, g.availability,
-            g.clubs, g.imports, g.concierge, g.taste, g.support, g.libraryExport, g.widgets, g.pushTokens, g.spotlight, g.songPreview, g.interactionTelemetry,
+            g.clubs, g.imports, g.concierge, g.taste, g.support, g.libraryExport, g.widgets, g.pushTokens, g.spotlight, g.songPreview, g.freshness, g.interactionTelemetry,
         ]
         return owners.map { ObjectIdentifier($0) }
     }

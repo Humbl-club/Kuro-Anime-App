@@ -130,7 +130,7 @@ struct TasteLeaningsSheet: View {
         .task {
             guard !didLoad else { return }
             async let metaFetch = taste.fetchRealmMeta()
-            profile = await taste.fetchMyTasteProfile()
+            profile = await taste.refreshMyTasteProfileIfDirty()
             realmMeta = Dictionary(uniqueKeysWithValues: await metaFetch.map { ($0.realm, $0) })
             didLoad = true
         }
@@ -151,7 +151,7 @@ struct TasteLeaningsSheet: View {
         if !profile.avoidedTags.isEmpty {
             VStack(alignment: .leading, spacing: KuroDesignSpacing.sm) {
                 sectionEyebrow(TasteLeaningsCopy.avoidedEyebrow(german: german))
-                Text(profile.avoidedTags.joined(separator: " · "))
+                Text(profile.avoidedTags.map(TasteProfileVector.humanizeTagKey).joined(separator: " · "))
                     .font(.kuroBody(weight: .light))
                     .foregroundColor(.kuroTextSecondary)
             }
@@ -266,7 +266,7 @@ struct TasteLeaningsSheet: View {
             }
         }
         .onAppear {
-            withAnimation(KuroMotion.resolve(KuroAnimation.editorial)) {
+            withAnimation(KuroMotion.resolve(KuroMotion.settle)) {
                 realmBarsVisible = true
             }
         }

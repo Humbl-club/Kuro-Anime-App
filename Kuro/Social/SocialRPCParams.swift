@@ -66,3 +66,14 @@ struct RPCCountFriendsTrackingParams: Encodable, Sendable {
         try c.encode(p_items, forKey: .p_items)
     }
 }
+
+struct RPCBlockUserParams: Encodable, Sendable {
+    let p_blocked_user_id: String
+
+    enum CodingKeys: String, CodingKey { case p_blocked_user_id }
+
+    nonisolated func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(p_blocked_user_id, forKey: .p_blocked_user_id)
+    }
+}

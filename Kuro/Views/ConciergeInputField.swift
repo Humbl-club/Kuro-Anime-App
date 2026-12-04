@@ -360,7 +360,7 @@ struct ConciergeInputField: View {
         case .importList(let count):
             if count != detectedCount || !showDetectedChip {
                 detectedCount = count
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
+                withAnimation(KuroMotion.resolve(KuroMotion.settle)) {
                     showDetectedChip = true
                 }
                 scheduleDetectedChipDismiss()

@@ -49,6 +49,9 @@ struct FriendsActivitySection: View {
     @State private var revealed: Set<String> = []
     @State private var loadingMore = false
     @State private var actionScope = AccountActionScope()
+    @State private var blockCandidate: SocialActivityStore.TitleComment?
+    @State private var reportContext: String?
+    @State private var showReportSheet = false
     /// Prototype card only: the "Who's watching" roster and the compose field start folded.
     @State private var showsRoster = false
     @State private var composing = false
@@ -138,19 +141,22 @@ struct FriendsActivitySection: View {
                             .foregroundColor(.kuroInkQuiet)
                     }
                 } else if let activity {
+                    let visibleFriends = activity.friends_tracking.filter { !social.isBlocked($0.user_id) }
+                    let visibleComments = activity.comments.filter { $0.is_own || !social.isBlocked($0.user_id) }
+
                     // Friend tracking pills
-                    if !activity.friends_tracking.isEmpty {
+                    if !visibleFriends.isEmpty {
                         if prototypeStyle {
-                            rosterDisclosure(activity.friends_tracking)
+                            rosterDisclosure(visibleFriends)
                                 .padding(.bottom, 3)
                         } else {
-                            friendTrackingPills(activity.friends_tracking)
+                            friendTrackingPills(visibleFriends)
                         }
                     }
 
                     // Comments list
-                    if !activity.comments.isEmpty {
-                        commentsSection(activity.comments)
+                    if !visibleComments.isEmpty {
+                        commentsSection(visibleComments)
                     }
                     if activity.comments_next != nil || activity.friends_next != nil {
                         Button(loadingMore
@@ -160,8 +166,8 @@ struct FriendsActivitySection: View {
                     }
 
                     // Comment input (own comment)
-                    if let own = activity.own_comment, !activity.comments.contains(where: { $0.id == own.id }) { commentRow(own) }
-                    commentInput(existing: activity.own_comment ?? activity.comments.first(where: { $0.is_own }))
+                    if let own = activity.own_comment, !visibleComments.contains(where: { $0.id == own.id }) { commentRow(own) }
+                    commentInput(existing: activity.own_comment ?? visibleComments.first(where: { $0.is_own }))
 
                     if let errorText {
                         Text(errorText)
@@ -200,6 +206,33 @@ struct FriendsActivitySection: View {
                 }
                 Button(KuroLocale.text("Cancel", "Abbrechen"), role: .cancel) {}
             }
+            .alert(
+                KuroLocale.text("Block user?", "Nutzer blockieren?"),
+                isPresented: Binding(
+                    get: { blockCandidate != nil },
+                    set: { if !$0 { blockCandidate = nil } }
+                ),
+                presenting: blockCandidate
+            ) { candidate in
+                Button(KuroLocale.text("Block", "Blockieren"), role: .destructive) {
+                    launchAction(origin: origin, permission: permission) { ticket in
+                        await blockCommentAuthor(candidate, origin: ticket, permission: permission)
+                    }
+                }
+                Button(KuroLocale.text("Cancel", "Abbrechen"), role: .cancel) {
+                    blockCandidate = nil
+                }
+            } message: { candidate in
+                let name = candidate.display_name ?? String(candidate.user_id.prefix(6))
+                Text(KuroLocale.text(
+                    "You will no longer see comments or tracking activity from \(name).",
+                    "Kommentare und Aktivitäten von \(name) werden für dich ausgeblendet."
+                ))
+            }
+            .sheet(isPresented: $showReportSheet) {
+                ContactSheet(reportContext: reportContext)
+                    .environment(\.shellPageLifetime, nil)
+            }
             .onAppear { actionScope.activate(session: social.accountSession) }
             .onDisappear {
                 actionScope.deactivate()
@@ -213,10 +246,12 @@ struct FriendsActivitySection: View {
                     isLoading = false
                     return
                 }
+                await social.loadBlockedUsersIfNeeded()
                 await loadActivity()
             }
-            .onChange(of: activity?.friends_tracking.map(\.user_id) ?? [], initial: true) { _, _ in
-                onRoster?(activity?.friends_tracking ?? [])
+            .onChange(of: (activity?.friends_tracking ?? []).filter { !social.isBlocked($0.user_id) }.map(\.user_id), initial: true) { _, _ in
+                let visible = (activity?.friends_tracking ?? []).filter { !social.isBlocked($0.user_id) }
+                onRoster?(visible)
             }
         }
     }
@@ -345,7 +380,7 @@ struct FriendsActivitySection: View {
                     // The reactions' VoiceOver actions sit on the author's name, one element that is
                     // always there (on the note's container they would repeat on every child).
                     .modifier(NoteReactionsModifier(enabled: prototypeStyle && !comment.is_own, part: .accessibility,
-                                                    actions: noteReactionActions(comment)))
+                                                    actions: noteContextActions(comment)))
 
                 // Prototype byline: the shared club's name (`.note-byline span`) when it is provable;
                 // otherwise the note's age. The age stays in the VoiceOver label either way.
@@ -389,13 +424,46 @@ struct FriendsActivitySection: View {
                     .buttonStyle(.plain)
                     .frame(minWidth: 44, minHeight: 44)
                     .accessibilityLabel(KuroLocale.text("Delete comment", "Kommentar löschen"))
+                } else {
+                    if prototypeStyle {
+                        reactionTally(comment)
+                    }
+                    Menu {
+                        if prototypeStyle {
+                            ForEach(noteReactionActions(comment).indices, id: \.self) { index in
+                                let action = noteReactionActions(comment)[index]
+                                Button(action: action.run) {
+                                    Label(action.title, systemImage: action.systemImage)
+                                }
+                            }
+                            Divider()
+                        }
+                        Button {
+                            reportContext = Self.commentReportContext(
+                                comment: comment,
+                                mediaType: mediaType,
+                                mediaId: mediaId,
+                                german: KuroLocale.isGerman
+                            )
+                            showReportSheet = true
+                        } label: {
+                            Label(KuroLocale.text("Report comment", "Kommentar melden"), systemImage: "flag")
+                        }
+                        Button(role: .destructive) {
+                            blockCandidate = comment
+                        } label: {
+                            Label(KuroLocale.text("Block user", "Nutzer blockieren"), systemImage: "hand.raised")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.kuroCustom(11, weight: .semibold, maxSize: 16))
+                            .foregroundColor(prototypeStyle ? Color(hex: "6B7B6D") : .kuroInkQuiet)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(KuroLocale.text("Comment options", "Kommentar-Optionen"))
                 }
-            }
-            // Prototype card: the note carries no keys. The live reactions (same writes) sit behind
-            // touch-and-hold on the note and in its VoiceOver actions (`noteReactions`); a quiet tally
-            // shows only when the note has reactions, so nothing the server holds is hidden.
-            .overlay(alignment: .trailing) {
-                if prototypeStyle && !comment.is_own { reactionTally(comment) }
             }
 
             let evaluation = Self.commentMaskReason(
@@ -497,7 +565,7 @@ struct FriendsActivitySection: View {
             if prototypeStyle { Rectangle().fill(Color(hex: "6F8671", opacity: Double(0x20) / 255)).frame(height: 1) }
         }
         .modifier(NoteReactionsModifier(enabled: prototypeStyle && !comment.is_own, part: .menu,
-                                        actions: noteReactionActions(comment)))
+                                        actions: noteContextActions(comment)))
     }
 
     /// The note's two reactions as menu items / VoiceOver actions.
@@ -506,8 +574,34 @@ struct FriendsActivitySection: View {
             NoteReactionsModifier.Action(
                 title: NoteReaction.title(reaction, count: reaction.count(in: comment), german: KuroLocale.isGerman),
                 systemImage: reaction.icon(active: comment.my_reaction == reaction.rawValue),
+                role: nil,
                 run: noteReactionRunner(comment: comment, type: reaction.rawValue))
         }
+    }
+
+    private func noteContextActions(_ comment: SocialActivityStore.TitleComment) -> [NoteReactionsModifier.Action] {
+        noteReactionActions(comment) + [
+            NoteReactionsModifier.Action(
+                title: KuroLocale.text("Report comment", "Kommentar melden"),
+                systemImage: "flag",
+                role: nil
+            ) {
+                reportContext = Self.commentReportContext(
+                    comment: comment,
+                    mediaType: mediaType,
+                    mediaId: mediaId,
+                    german: KuroLocale.isGerman
+                )
+                showReportSheet = true
+            },
+            NoteReactionsModifier.Action(
+                title: KuroLocale.text("Block user", "Nutzer blockieren"),
+                systemImage: "hand.raised",
+                role: .destructive
+            ) {
+                blockCandidate = comment
+            }
+        ]
     }
 
     /// The quiet tally on a prototype note: shown only when the note has reactions (counts and the
@@ -841,6 +935,44 @@ struct FriendsActivitySection: View {
         }
     }
 
+    private func blockCommentAuthor(
+        _ comment: SocialActivityStore.TitleComment,
+        origin: AccountActionScope.Ticket,
+        permission: Int
+    ) async {
+        blockCandidate = nil
+        guard mayPublish(origin, permission: permission) else { return }
+        errorText = nil
+        do {
+            try await social.blockUser(userId: comment.user_id, displayName: comment.display_name)
+            guard actionScope.isCurrent(origin, session: social.accountSession) else { return }
+            KuroAccessibility.successHaptic()
+        } catch is CancellationError {
+            return
+        } catch {
+            guard actionScope.isCurrent(origin, session: social.accountSession) else { return }
+            errorText = KuroLocale.text(
+                "Couldn't block user. Try again.",
+                "Nutzer konnte nicht blockiert werden. Versuch es noch einmal."
+            )
+            KuroAccessibility.errorHaptic()
+        }
+    }
+
+    private static func commentReportContext(
+        comment: SocialActivityStore.TitleComment,
+        mediaType: String,
+        mediaId: Int,
+        german: Bool
+    ) -> String {
+        let author = comment.display_name ?? String(comment.user_id.prefix(6))
+        let excerpt = String(comment.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+        if german {
+            return "Meldung zu einem Kommentar:\nTitel: \(mediaType.uppercased()) #\(mediaId)\nVerfasser: \(author) (\(comment.user_id))\nKommentar-ID: \(comment.id)\nAuszug: „\(excerpt)“\n\nGrund:"
+        }
+        return "Report about a comment:\nTitle: \(mediaType.uppercased()) #\(mediaId)\nAuthor: \(author) (\(comment.user_id))\nComment ID: \(comment.id)\nExcerpt: \"\(excerpt)\"\n\nReason:"
+    }
+
     // MARK: - Helpers
 
     private func relativeTime(_ isoString: String) -> String {
@@ -899,6 +1031,7 @@ private struct NoteReactionsModifier: ViewModifier {
     struct Action {
         let title: String
         let systemImage: String
+        let role: ButtonRole?
         let run: () -> Void
     }
 
@@ -917,7 +1050,7 @@ private struct NoteReactionsModifier: ViewModifier {
                 .contentShape(.contextMenuPreview, Rectangle())
                 .contextMenu {
                     ForEach(actions.indices, id: \.self) { index in
-                        Button(action: actions[index].run) {
+                        Button(role: actions[index].role, action: actions[index].run) {
                             Label(actions[index].title, systemImage: actions[index].systemImage)
                         }
                     }
@@ -926,10 +1059,10 @@ private struct NoteReactionsModifier: ViewModifier {
             content
                 .accessibilityActions {
                     ForEach(actions.indices, id: \.self) { index in
-                        Button(actions[index].title, action: actions[index].run)
+                        Button(actions[index].title, role: actions[index].role, action: actions[index].run)
                     }
                 }
-                .accessibilityHint(KuroLocale.text("Touch and hold to react.", "Gedrückt halten, um zu reagieren."))
+                .accessibilityHint(KuroLocale.text("Touch and hold to react or report.", "Gedrückt halten, um zu reagieren oder zu melden."))
         }
     }
 }

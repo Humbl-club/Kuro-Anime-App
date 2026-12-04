@@ -39,6 +39,13 @@ struct TasteDeckCard: Identifiable, Codable, Sendable {
     /// Tri-state: true/false from availability rows, nil when unknown. Unknown ≠ false.
     let hasDub: Bool?
     let hasSub: Bool?
+    // Deck v3 metadata (optional: absent on v1/v2 RPC payloads).
+    let cluster: String?
+    let stratum: String?
+    let franchiseId: Int?
+    let topTags: [String]?
+    let slot: String?
+    let rankScore: Double?
 
     enum CodingKeys: String, CodingKey {
         case mediaType = "media_type"
@@ -58,6 +65,89 @@ struct TasteDeckCard: Identifiable, Codable, Sendable {
         case seasonsCount = "seasons_count"
         case hasDub = "has_dub"
         case hasSub = "has_sub"
+        case cluster
+        case stratum
+        case franchiseId = "franchise_id"
+        case topTags = "top_tags"
+        case slot
+        case rankScore = "rank_score"
+    }
+
+    init(
+        mediaType: String,
+        mediaId: Int,
+        title: String,
+        coverImageLarge: String? = nil,
+        coverImageMedium: String? = nil,
+        coverImageColor: String? = nil,
+        genres: [String]? = nil,
+        averageScore: Int? = nil,
+        format: String? = nil,
+        year: Int? = nil,
+        synopsis: String? = nil,
+        episodes: Int? = nil,
+        chapters: Int? = nil,
+        volumes: Int? = nil,
+        seasonsCount: Int? = nil,
+        hasDub: Bool? = nil,
+        hasSub: Bool? = nil,
+        cluster: String? = nil,
+        stratum: String? = nil,
+        franchiseId: Int? = nil,
+        topTags: [String]? = nil,
+        slot: String? = nil,
+        rankScore: Double? = nil
+    ) {
+        self.mediaType = mediaType
+        self.mediaId = mediaId
+        self.title = title
+        self.coverImageLarge = coverImageLarge
+        self.coverImageMedium = coverImageMedium
+        self.coverImageColor = coverImageColor
+        self.genres = genres
+        self.averageScore = averageScore
+        self.format = format
+        self.year = year
+        self.synopsis = synopsis
+        self.episodes = episodes
+        self.chapters = chapters
+        self.volumes = volumes
+        self.seasonsCount = seasonsCount
+        self.hasDub = hasDub
+        self.hasSub = hasSub
+        self.cluster = cluster
+        self.stratum = stratum
+        self.franchiseId = franchiseId
+        self.topTags = topTags
+        self.slot = slot
+        self.rankScore = rankScore
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mediaType = try c.decode(String.self, forKey: .mediaType)
+        mediaId = try c.decode(Int.self, forKey: .mediaId)
+        title = try c.decode(String.self, forKey: .title)
+        coverImageLarge = try c.decodeIfPresent(String.self, forKey: .coverImageLarge)
+        coverImageMedium = try c.decodeIfPresent(String.self, forKey: .coverImageMedium)
+        coverImageColor = try c.decodeIfPresent(String.self, forKey: .coverImageColor)
+        genres = try c.decodeIfPresent([String].self, forKey: .genres)
+        averageScore = try c.decodeIfPresent(Int.self, forKey: .averageScore)
+        format = try c.decodeIfPresent(String.self, forKey: .format)
+        year = try c.decodeIfPresent(Int.self, forKey: .year)
+        synopsis = try c.decodeIfPresent(String.self, forKey: .synopsis)
+        episodes = try c.decodeIfPresent(Int.self, forKey: .episodes)
+        chapters = try c.decodeIfPresent(Int.self, forKey: .chapters)
+        volumes = try c.decodeIfPresent(Int.self, forKey: .volumes)
+        seasonsCount = try c.decodeIfPresent(Int.self, forKey: .seasonsCount)
+        hasDub = try c.decodeIfPresent(Bool.self, forKey: .hasDub)
+        hasSub = try c.decodeIfPresent(Bool.self, forKey: .hasSub)
+        cluster = try c.decodeIfPresent(String.self, forKey: .cluster)
+        stratum = try c.decodeIfPresent(String.self, forKey: .stratum)
+        franchiseId = try c.decodeIfPresent(Int.self, forKey: .franchiseId)
+        topTags = try c.decodeIfPresent([String].self, forKey: .topTags)
+        slot = try c.decodeIfPresent(String.self, forKey: .slot)
+        rankScore = try c.decodeIfPresent(Double.self, forKey: .rankScore)
     }
 
     var id: String { stableKey }
@@ -171,15 +261,18 @@ struct TasteProfileVector: Decodable, Sendable {
     var avoidedTags: [String]
     var realms: [TasteRealm]
     var confidence: Double
+    var evidence: Double
     var eventCount: Int
     var computedAt: Date?
 
     enum CodingKeys: String, CodingKey {
         case genres
         case tags
+        case vector
         case avoidedTags = "avoided_tags"
         case realms
         case confidence
+        case evidence
         case eventCount = "event_count"
         case computedAt = "computed_at"
     }
@@ -190,6 +283,7 @@ struct TasteProfileVector: Decodable, Sendable {
         avoidedTags: [String] = [],
         realms: [TasteRealm] = [],
         confidence: Double = 0,
+        evidence: Double = 0,
         eventCount: Int = 0,
         computedAt: Date? = nil
     ) {
@@ -198,19 +292,64 @@ struct TasteProfileVector: Decodable, Sendable {
         self.avoidedTags = avoidedTags
         self.realms = realms
         self.confidence = confidence
+        self.evidence = evidence
         self.eventCount = eventCount
         self.computedAt = computedAt
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        genres = (try? container.decodeIfPresent([String: Double].self, forKey: .genres)) ?? [:]
-        tags = (try? container.decodeIfPresent([String: Double].self, forKey: .tags)) ?? [:]
+        var decodedGenres = (try? container.decodeIfPresent([String: Double].self, forKey: .genres)) ?? [:]
+        var decodedTags = (try? container.decodeIfPresent([String: Double].self, forKey: .tags)) ?? [:]
+        let rawVector = (try? container.decodeIfPresent([String: Double].self, forKey: .vector)) ?? [:]
+
+        if !rawVector.isEmpty {
+            let needsGenres = decodedGenres.isEmpty
+            let needsTags = decodedTags.isEmpty
+            for (rawKey, weight) in rawVector where weight > 0 {
+                if rawKey.lowercased().hasPrefix("genre:") {
+                    if needsGenres {
+                        let name = Self.humanizeTagKey(rawKey)
+                        decodedGenres[name] = max(decodedGenres[name] ?? 0, weight)
+                    }
+                } else if needsTags {
+                    let name = Self.humanizeTagKey(rawKey)
+                    decodedTags[name] = max(decodedTags[name] ?? 0, weight)
+                }
+            }
+        }
+
+        genres = decodedGenres
+        tags = decodedTags
         avoidedTags = (try? container.decodeIfPresent([String].self, forKey: .avoidedTags)) ?? []
         realms = (try? container.decodeIfPresent([TasteRealm].self, forKey: .realms)) ?? []
         confidence = (try? container.decodeIfPresent(Double.self, forKey: .confidence)) ?? 0
+        evidence = (try? container.decodeIfPresent(Double.self, forKey: .evidence)) ?? 0
         eventCount = (try? container.decodeIfPresent(Int.self, forKey: .eventCount)) ?? 0
         computedAt = try? container.decodeIfPresent(Date.self, forKey: .computedAt)
+    }
+
+    /// Formats stored tag keys such as `"genre:sci-fi"` or `"psychological_thriller"` for UI display.
+    nonisolated static func humanizeTagKey(_ raw: String) -> String {
+        var key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.lowercased().hasPrefix("genre:") {
+            key = String(key.dropFirst(6))
+        }
+        let lower = key.lowercased()
+        if lower == "sci-fi" || lower == "sci_fi" || lower == "sci fi" {
+            return "Sci-Fi"
+        }
+        let smallWords: Set<String> = ["of", "and", "the", "in", "a", "to", "on", "for", "with"]
+        let parts = lower
+            .replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+            .split(whereSeparator: { $0.isWhitespace })
+        guard !parts.isEmpty else { return key }
+        return parts.enumerated().map { index, part in
+            let s = String(part)
+            if index > 0 && smallWords.contains(s) { return s }
+            return s.prefix(1).uppercased() + s.dropFirst()
+        }.joined(separator: " ")
     }
 }
 
@@ -220,6 +359,7 @@ struct TasteProfile: Sendable {
     var avoidedTags: [String]
     var realms: [TasteRealm]
     var confidence: Double
+    var evidence: Double
     var eventCount: Int
     var computedAt: Date?
     var updatedAt: Date?
@@ -230,6 +370,7 @@ struct TasteProfile: Sendable {
         avoidedTags = vector?.avoidedTags ?? []
         realms = vector?.realms ?? []
         confidence = vector?.confidence ?? 0
+        evidence = vector?.evidence ?? 0
         eventCount = vector?.eventCount ?? 0
         computedAt = vector?.computedAt ?? nil
         self.updatedAt = updatedAt
@@ -270,6 +411,25 @@ struct RPCFetchTasteDeckBatchParams: Encodable, Sendable {
     let p_limit: Int
 }
 
+struct RPCFetchTasteDeckBatchV3Params: Encodable, Sendable {
+    let p_medium: String
+    let p_limit: Int
+    let p_exclude_ids: [Int]
+
+    enum CodingKeys: String, CodingKey {
+        case p_medium
+        case p_limit
+        case p_exclude_ids
+    }
+
+    nonisolated func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(p_medium, forKey: .p_medium)
+        try c.encode(p_limit, forKey: .p_limit)
+        try c.encode(p_exclude_ids, forKey: .p_exclude_ids)
+    }
+}
+
 struct RPCRecordTasteDeckSignalParams: Encodable, Sendable {
     let p_media_type: String
     let p_media_id: Int
@@ -281,11 +441,230 @@ struct RPCFetchPersonalizedNewToYouParams: Encodable, Sendable {
     let p_media_type: String
 }
 
+struct RPCDiscoverPersonalDeltaParams: Encodable, Sendable {
+    let p_anime_limit: Int
+    let p_manga_limit: Int
+    let p_because_limit: Int
+
+    enum CodingKeys: String, CodingKey {
+        case p_anime_limit
+        case p_manga_limit
+        case p_because_limit
+    }
+
+    nonisolated func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(p_anime_limit, forKey: .p_anime_limit)
+        try c.encode(p_manga_limit, forKey: .p_manga_limit)
+        try c.encode(p_because_limit, forKey: .p_because_limit)
+    }
+}
+
+struct DiscoverPersonalDeltaAnimeCard: Decodable, Sendable {
+    let id: Int
+    let titleEnglish: String?
+    let titleRomaji: String?
+    let titleNative: String?
+    let coverImageLarge: String?
+    let coverImageMedium: String?
+    let bannerImage: String?
+    let format: String?
+    let status: String?
+    let episodeCount: Int?
+    let seasonYear: Int?
+    let startDateYear: Int?
+    let averageScore: Int?
+    let popularity: Int?
+    let trending: Int?
+    let favourites: Int?
+    let genres: [String]?
+    let createdAt: Date?
+    let coverImageColor: String?
+    let synopsis: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case titleEnglish = "title_english"
+        case titleRomaji = "title_romaji"
+        case titleNative = "title_native"
+        case coverImageLarge = "cover_image_large"
+        case coverImageMedium = "cover_image_medium"
+        case bannerImage = "banner_image"
+        case format, status
+        case episodeCount = "episode_count"
+        case seasonYear = "season_year"
+        case startDateYear = "start_date_year"
+        case averageScore = "average_score"
+        case popularity, trending, favourites, genres
+        case createdAt = "created_at"
+        case coverImageColor = "cover_image_color"
+        case synopsis
+    }
+
+    func toAnimeCard() -> AnimeCard {
+        AnimeCard(
+            id: id,
+            titleEnglish: titleEnglish,
+            titleRomaji: titleRomaji,
+            titleNative: titleNative,
+            coverImageLarge: coverImageLarge,
+            coverImageMedium: coverImageMedium,
+            bannerImage: bannerImage,
+            format: format,
+            status: status,
+            episodeCount: episodeCount,
+            seasonYear: seasonYear,
+            startDateYear: startDateYear,
+            averageScore: averageScore,
+            popularity: popularity,
+            trending: trending,
+            favourites: favourites,
+            genreList: genres,
+            createdAt: createdAt,
+            rank: nil,
+            coverImageColor: coverImageColor
+        )
+    }
+}
+
+struct DiscoverPersonalDeltaMangaCard: Decodable, Sendable {
+    let id: Int
+    let titleEnglish: String?
+    let titleRomaji: String?
+    let titleNative: String?
+    let coverImageLarge: String?
+    let coverImageMedium: String?
+    let bannerImage: String?
+    let format: String?
+    let status: String?
+    let chapterCount: Int?
+    let volumes: Int?
+    let startDateYear: Int?
+    let averageScore: Int?
+    let popularity: Int?
+    let trending: Int?
+    let favourites: Int?
+    let genres: [String]?
+    let createdAt: Date?
+    let coverImageColor: String?
+    let synopsis: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case titleEnglish = "title_english"
+        case titleRomaji = "title_romaji"
+        case titleNative = "title_native"
+        case coverImageLarge = "cover_image_large"
+        case coverImageMedium = "cover_image_medium"
+        case bannerImage = "banner_image"
+        case format, status
+        case chapterCount = "chapter_count"
+        case volumes
+        case startDateYear = "start_date_year"
+        case averageScore = "average_score"
+        case popularity, trending, favourites, genres
+        case createdAt = "created_at"
+        case coverImageColor = "cover_image_color"
+        case synopsis
+    }
+
+    func toMangaCard() -> MangaCard {
+        MangaCard(
+            id: id,
+            titleEnglish: titleEnglish,
+            titleRomaji: titleRomaji,
+            titleNative: titleNative,
+            coverImageLarge: coverImageLarge,
+            coverImageMedium: coverImageMedium,
+            format: format,
+            status: status,
+            chapterCount: chapterCount,
+            startDateYear: startDateYear,
+            averageScore: averageScore,
+            popularity: popularity,
+            trending: trending,
+            favourites: favourites,
+            genreList: genres,
+            createdAt: createdAt,
+            rank: nil,
+            coverImageColor: coverImageColor
+        )
+    }
+}
+
+struct DiscoverPersonalDeltaBecauseCard: Decodable, Sendable {
+    let mediaType: String
+    let mediaId: Int
+    let title: String
+    let coverImageLarge: String?
+    let coverImageMedium: String?
+    let coverImageColor: String?
+    let bannerImage: String?
+    let genres: [String]?
+    let averageScore: Int?
+    let format: String?
+    let year: Int?
+    let synopsis: String?
+    let episodes: Int?
+    let chapters: Int?
+    let volumes: Int?
+    let reasonTitle: String?
+
+    enum CodingKeys: String, CodingKey {
+        case mediaType = "media_type"
+        case mediaId = "media_id"
+        case title
+        case coverImageLarge = "cover_image_large"
+        case coverImageMedium = "cover_image_medium"
+        case coverImageColor = "cover_image_color"
+        case bannerImage = "banner_image"
+        case genres
+        case averageScore = "average_score"
+        case format, year, synopsis, episodes, chapters, volumes
+        case reasonTitle = "reason_title"
+    }
+
+    func toBecauseYouCard() -> BecauseYouCard {
+        BecauseYouCard(
+            mediaType: mediaType,
+            mediaId: mediaId,
+            title: title,
+            coverImageLarge: coverImageLarge,
+            coverImageMedium: coverImageMedium,
+            coverImageColor: coverImageColor,
+            genres: genres,
+            averageScore: averageScore,
+            format: format,
+            year: year,
+            synopsis: synopsis,
+            episodes: episodes,
+            chapters: chapters,
+            volumes: volumes,
+            reasonTitle: reasonTitle
+        )
+    }
+}
+
+struct DiscoverPersonalDelta: Decodable, Sendable {
+    let animeNewToYou: [DiscoverPersonalDeltaAnimeCard]
+    let mangaNewToYou: [DiscoverPersonalDeltaMangaCard]
+    let becauseYou: [DiscoverPersonalDeltaBecauseCard]
+    let hiddenKeys: [String]
+    let profileUpdatedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case animeNewToYou = "anime_new_to_you"
+        case mangaNewToYou = "manga_new_to_you"
+        case becauseYou = "because_you"
+        case hiddenKeys = "hidden_keys"
+        case profileUpdatedAt = "profile_updated_at"
+    }
+}
+
 // MARK: - Adapters
 
 extension TasteDeckCard {
-    /// Maps a personalized row onto the card model the Discover rails render.
-    /// Only meaningful for ANIME rows (the rail is anime-only).
+    /// Maps a personalized row onto the anime card model the Discover rails render.
     func toAnimeCard() -> AnimeCard {
         AnimeCard(
             id: mediaId,
@@ -297,9 +676,33 @@ extension TasteDeckCard {
             bannerImage: nil,
             format: format,
             status: nil,
-            episodeCount: nil,
+            episodeCount: episodes,
             seasonYear: year,
             startDateYear: nil,
+            averageScore: averageScore,
+            popularity: nil,
+            trending: nil,
+            favourites: nil,
+            genreList: genres,
+            createdAt: nil,
+            rank: nil,
+            coverImageColor: coverImageColor
+        )
+    }
+
+    /// Maps a personalized row onto the manga card model the Discover rails render.
+    func toMangaCard() -> MangaCard {
+        MangaCard(
+            id: mediaId,
+            titleEnglish: title,
+            titleRomaji: nil,
+            titleNative: nil,
+            coverImageLarge: coverImageLarge,
+            coverImageMedium: coverImageMedium,
+            format: format,
+            status: nil,
+            chapterCount: chapters,
+            startDateYear: year,
             averageScore: averageScore,
             popularity: nil,
             trending: nil,

@@ -107,13 +107,12 @@ struct ClubRoomCard: View {
         let coverH = compact ? ClubRoomLayout.fanCover.height : 52
         return HStack(spacing: -8) {
             ForEach(Array(covers.enumerated()), id: \.offset) { _, url in
-                KuroCachedAsyncImage(url: url, maxPixelSize: 180) { phase in
-                    if case .success(let image) = phase { image.resizable().scaledToFill() }
-                    else { HomeInk.posterFill }
+                let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+                KuroMediaFrame(url: url, maxPixelSize: 180, shape: shape) {
+                    HomeInk.posterFill
                 }
                 .frame(width: coverW, height: coverH)
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(ClubRoomPalette.memberRim, lineWidth: 1.5))
+                .overlay(shape.strokeBorder(ClubRoomPalette.memberRim, lineWidth: 1.5))
             }
         }
         .padding(.leading, 8)

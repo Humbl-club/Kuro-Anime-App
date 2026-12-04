@@ -183,12 +183,12 @@ enum EntityPageCollapse {
 }
 
 private extension View {
-    /// The journey page frame every entity page shares: paper, scroll-tied shrinking header, the chrome.
-    func entityJourneyPage(title: String, collapse: Binding<CGFloat>, start: CGFloat) -> some View {
+    /// The journey page frame every entity page shares: paper, leaf-isolated shrinking header, chrome.
+    func entityJourneyPage(title: String, collapse: DetailCollapseState, start: CGFloat) -> some View {
         self
             .kuroCollapseTracking(collapse, start: start, distance: EntityPageCollapse.distance)
             .background(Color.kuroPaper)
-            .kuroJourneyChrome(title: title, collapseProgress: collapse.wrappedValue)
+            .kuroJourneyChrome(title: title, collapse: collapse)
     }
 
     /// The page column: measured (rails take their card width from it), the readable column on iPad,
@@ -267,7 +267,7 @@ struct CharacterDetailSheet: View {
     @State private var voiceRoleCounts: [Int: Int] = [:]
     @State private var sortMode: EntitySortMode = .rating
     @State private var mediaFilter: CharacterMediaFilter = .all
-    @State private var collapse: CGFloat = 0
+    @State private var collapse = DetailCollapseState()
     @State private var column: CGFloat = 0
 
     private var name: String { character.nameFull ?? DetailCopy.unknown(german: KuroLocale.isGerman) }
@@ -344,7 +344,7 @@ struct CharacterDetailSheet: View {
                 }
                 .entityColumn($column)
             }
-            .entityJourneyPage(title: name, collapse: $collapse, start: EntityPageCollapse.portraitStart)
+            .entityJourneyPage(title: name, collapse: collapse, start: EntityPageCollapse.portraitStart)
         }
         .task {
             // Back to this page keeps what it loaded (no skeleton flash, no second read).
@@ -395,7 +395,7 @@ struct StaffDetailSheet: View {
     @State private var sortMode: EntitySortMode = .rating
     @State private var roleFilter: StaffRoleFilter = .all
     @State private var mediaFilter: CharacterMediaFilter = .all
-    @State private var collapse: CGFloat = 0
+    @State private var collapse = DetailCollapseState()
     @State private var column: CGFloat = 0
     @State private var showsAllRoles = false
     @State private var showsAllWorks = false
@@ -500,7 +500,7 @@ struct StaffDetailSheet: View {
                 }
                 .entityColumn($column)
             }
-            .entityJourneyPage(title: name, collapse: $collapse, start: EntityPageCollapse.portraitStart)
+            .entityJourneyPage(title: name, collapse: collapse, start: EntityPageCollapse.portraitStart)
         }
         .task {
             guard isLoading else { return }
@@ -596,7 +596,7 @@ struct AuthorDetailSheet: View {
     @State private var isLoading = true
     @State private var sortMode: EntitySortMode = .rating
     @State private var roleFilter: AuthorRoleFilter = .all
-    @State private var collapse: CGFloat = 0
+    @State private var collapse = DetailCollapseState()
     @State private var column: CGFloat = 0
     @State private var showsAllWorks = false
 
@@ -657,7 +657,7 @@ struct AuthorDetailSheet: View {
                 }
                 .entityColumn($column)
             }
-            .entityJourneyPage(title: name, collapse: $collapse, start: EntityPageCollapse.portraitStart)
+            .entityJourneyPage(title: name, collapse: collapse, start: EntityPageCollapse.portraitStart)
         }
         .task {
             guard isLoading else { return }
@@ -677,7 +677,7 @@ struct StudioDetailSheet: View {
     @State private var works: [Media] = []
     @State private var isLoading = true
     @State private var sortMode: EntitySortMode = .rating
-    @State private var collapse: CGFloat = 0
+    @State private var collapse = DetailCollapseState()
     @State private var column: CGFloat = 0
 
     /// "Most loved." shows the studio's best-rated works; "By year." indexes all of them.
@@ -738,7 +738,7 @@ struct StudioDetailSheet: View {
                 }
                 .entityColumn($column)
             }
-            .entityJourneyPage(title: name, collapse: $collapse, start: EntityPageCollapse.nameOnlyStart)
+            .entityJourneyPage(title: name, collapse: collapse, start: EntityPageCollapse.nameOnlyStart)
         }
         .task {
             guard isLoading else { return }

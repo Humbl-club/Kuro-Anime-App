@@ -90,21 +90,21 @@ final class SupabaseClubChannel: ClubRealtimeChannel {
     /// Legacy content table streams. Off: activity/membership signals are the live source of truth.
     static let listensToLegacyContentTables = false
 
-    private let channel: RealtimeChannelV2
+    private let channel: RealtimeChannelV2?
     private let activityChannel: RealtimeChannelV2
     private let membershipChannel: RealtimeChannelV2
     private let joinsLegacyContentChannel: Bool
     private var listenTasks: [Task<Void, Never>] = []
 
     init(client: SupabaseClient, clubId: String, userId: String?, onEvent: @escaping @MainActor () -> Void) {
-        let channel = client.channel("kuro.club.\(clubId)")
+        joinsLegacyContentChannel = Self.listensToLegacyContentTables
+        let channel: RealtimeChannelV2? = Self.listensToLegacyContentTables ? client.channel("kuro.club.\(clubId)") : nil
         self.channel = channel
         // Own topics: an unpublished signal table must not fail the join of the other streams.
         let activityChannel = client.channel("kuro.club.\(clubId).activity")
         self.activityChannel = activityChannel
         let membershipChannel = client.channel("kuro.club.\(clubId).membership")
         self.membershipChannel = membershipChannel
-        joinsLegacyContentChannel = Self.listensToLegacyContentTables
 
         var streams: [AsyncStream<AnyAction>] = [
             activityChannel.postgresChange(
@@ -114,7 +114,7 @@ final class SupabaseClubChannel: ClubRealtimeChannel {
                 filter: .eq("club_id", value: clubId)
             ),
         ]
-        if Self.listensToLegacyContentTables {
+        if let channel {
             streams.append(channel.postgresChange(AnyAction.self, schema: "public", table: "club_rail_items"))
             streams.append(channel.postgresChange(AnyAction.self, schema: "public", table: "club_votes"))
             streams.append(channel.postgresChange(AnyAction.self, schema: "public", table: "club_rail_item_reactions"))
@@ -144,7 +144,7 @@ final class SupabaseClubChannel: ClubRealtimeChannel {
     }
 
     func subscribe() async {
-        if joinsLegacyContentChannel {
+        if let channel, joinsLegacyContentChannel {
             do {
                 _ = try await channel.subscribeWithError()
             } catch {
@@ -175,7 +175,7 @@ final class SupabaseClubChannel: ClubRealtimeChannel {
     }
 
     func unsubscribe() async {
-        await channel.unsubscribe()
+        if let channel { await channel.unsubscribe() }
         await activityChannel.unsubscribe()
         await membershipChannel.unsubscribe()
     }

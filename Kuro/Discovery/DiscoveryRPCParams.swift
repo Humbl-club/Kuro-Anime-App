@@ -68,6 +68,61 @@ struct RPCBrowseAnimePageParams: Encodable, Sendable {
     }
 }
 
+struct RPCBrowseAnimePageV2Params: Encodable, Sendable {
+    let p_genre: String?
+    let p_status: String?
+    let p_min_episodes: Int?
+    let p_max_episodes: Int?
+    let p_sort: String
+    let p_cursor_int: Int?
+    let p_cursor_ts: Date?
+    let p_cursor_id: Int?
+    let p_min_year: Int?
+    let p_max_year: Int?
+    let p_format: String?
+    let p_limit: Int
+    let p_watch_language: String?
+    let p_watch_country: String?
+    let p_watch_track: String?
+
+    enum CodingKeys: String, CodingKey {
+        case p_genre
+        case p_status
+        case p_min_episodes
+        case p_max_episodes
+        case p_sort
+        case p_cursor_int
+        case p_cursor_ts
+        case p_cursor_id
+        case p_min_year
+        case p_max_year
+        case p_format
+        case p_limit
+        case p_watch_language
+        case p_watch_country
+        case p_watch_track
+    }
+
+    nonisolated func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(p_genre, forKey: .p_genre)
+        try c.encodeIfPresent(p_status, forKey: .p_status)
+        try c.encodeIfPresent(p_min_episodes, forKey: .p_min_episodes)
+        try c.encodeIfPresent(p_max_episodes, forKey: .p_max_episodes)
+        try c.encode(p_sort, forKey: .p_sort)
+        try c.encodeIfPresent(p_cursor_int, forKey: .p_cursor_int)
+        try c.encodeIfPresent(p_cursor_ts, forKey: .p_cursor_ts)
+        try c.encodeIfPresent(p_cursor_id, forKey: .p_cursor_id)
+        try c.encodeIfPresent(p_min_year, forKey: .p_min_year)
+        try c.encodeIfPresent(p_max_year, forKey: .p_max_year)
+        try c.encodeIfPresent(p_format, forKey: .p_format)
+        try c.encode(p_limit, forKey: .p_limit)
+        try c.encodeIfPresent(p_watch_language, forKey: .p_watch_language)
+        try c.encodeIfPresent(p_watch_country, forKey: .p_watch_country)
+        try c.encodeIfPresent(p_watch_track, forKey: .p_watch_track)
+    }
+}
+
 struct RPCBrowseMangaPageParams: Encodable, Sendable {
     let p_genre: String?
     let p_status: String?

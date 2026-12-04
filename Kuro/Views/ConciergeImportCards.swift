@@ -93,40 +93,19 @@ struct ImportPosterView: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                Rectangle()
-                    .fill(Color.kuroSecondaryBackground)
-
-                KuroCachedAsyncImage(
-                    url: url,
-                    transaction: Transaction(animation: .easeInOut(duration: 0.2))
-                ) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFill()
-                            .offset(y: parallaxOffset)
-                            .onAppear {
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    imageLoaded = true
-                                }
-                            }
-                    default:
-                        Color.clear
-                    }
-                }
-                .opacity(imageLoaded ? 1 : 0)
-            }
-            .clipped()
-            .overlay(
-                Rectangle()
-                    .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
-            )
+        KuroMediaFrame(
+            url: url,
+            maxPixelSize: 240,
+            imageOffset: CGSize(width: 0, height: parallaxOffset),
+            transaction: Transaction(animation: .easeInOut(duration: 0.2))
+        ) {
+            Color.kuroSecondaryBackground
         }
+        .overlay(
+            Rectangle()
+                .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
+        )
         .frame(width: 80, height: 114)
-        .clipped()
     }
 }
 

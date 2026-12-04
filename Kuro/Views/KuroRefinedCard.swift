@@ -38,6 +38,41 @@ struct KuroScoreBadge: View {
     }
 }
 
+/// Tiny monochrome rating pill for poster/cover corners across Discover, Browse, Collection, and Detail rails.
+struct KuroCardRatingBadge: View {
+    let rating: Double?
+
+    nonisolated static func formatted(_ rating: Double?, locale: Locale = KuroLocale.locale) -> String? {
+        guard let rating, rating.isFinite, rating > 0 else { return nil }
+        return rating.formatted(.number.precision(.fractionLength(1)).locale(locale))
+    }
+
+    var body: some View {
+        if let text = Self.formatted(rating) {
+            HStack(spacing: 2.5) {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 6.5, weight: .bold))
+                Text(text)
+                    .font(.kuroCustom(9, weight: .semibold, relativeTo: .caption2, maxSize: 13))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(Color.white.opacity(0.96))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2.5)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(Color.black.opacity(0.56))
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+            )
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
 // MARK: - Refined Compact Card (Horizontal Scroll)
 struct KuroCompactCard: View {
     let media: any MediaDisplayable
@@ -91,24 +126,14 @@ struct KuroCompactCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .top) {
-                KuroCachedAsyncImage(url: URL(string: media.imageURL ?? ""), maxPixelSize: 300) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: width, height: height)
-                            .clipped()
-                    case .failure, .empty:
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.black.opacity(0.06))
-                            .frame(width: width, height: height)
-                    @unknown default:
-                        EmptyView()
-                    }
+                KuroMediaFrame(
+                    url: URL(string: media.imageURL ?? ""),
+                    maxPixelSize: 300,
+                    shape: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                ) {
+                    Color.black.opacity(0.06)
                 }
                 .frame(width: width, height: height)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                 HStack(alignment: .top) {
                     Spacer()
@@ -238,22 +263,14 @@ struct KuroHeroCard: View {
     
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            KuroCachedAsyncImage(url: URL(string: media.imageURL ?? ""), maxPixelSize: 700) { phase in
-                switch phase {
-                case .success(let image):
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: width, height: height)
-                        .clipped()
-                default:
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.black.opacity(0.08))
-                        .frame(width: width, height: height)
-                }
+            KuroMediaFrame(
+                url: URL(string: media.imageURL ?? ""),
+                maxPixelSize: 700,
+                shape: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            ) {
+                Color.black.opacity(0.08)
             }
             .frame(width: width, height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             
             // Gradient overlay
             LinearGradient(

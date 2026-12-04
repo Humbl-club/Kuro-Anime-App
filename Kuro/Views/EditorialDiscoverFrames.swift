@@ -1,7 +1,7 @@
 // Discover issue frames (spec D8, rulebook §14.5)
 // The shared issue frame (Browse, Search, Taste, Detail and Discover's See all page): the picture
-// first, then the title, then at most one line. No glass, no score chips, no genre pills inside a
-// frame. Every text sits on the ink tokens. Since the Discover + Clubs redesign (2026-11-03) the
+// first (with an optional tiny monochrome rating pill when available), then the title, then at most
+// one line. Every text sits on the ink tokens. Since the Discover + Clubs redesign (2026-11-03) the
 // Discover page itself draws its own blocks (`Kuro/Views/Discover/`); the shared types here keep their
 // API and pixels, and the Discover-only lead frame, rails, grids, heading and skeleton were retired.
 //
@@ -256,6 +256,10 @@ struct DiscoverFrame: View {
                 DiscoverPicture(url: URL(string: media.imageURL ?? ""), maxPixelSize: 210)
                     .frame(width: width, height: floor(width / KuroCardMetrics.imageAspectRatio))
                     .clipShape(RoundedRectangle(cornerRadius: KuroRadius.xs, style: .continuous))
+                    .overlay(alignment: .topTrailing) {
+                        KuroCardRatingBadge(rating: media.rating)
+                            .padding(6)
+                    }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(KuroCardText.sanitizeTitleForCard(media.title))
@@ -344,21 +348,9 @@ struct DiscoverPicture: View {
     @Environment(\.discoverMissingArt) private var missingArt
 
     var body: some View {
-        missingArt
-            .overlay(alignment: .top) {
-                KuroCachedAsyncImage(url: url, maxPixelSize: maxPixelSize) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFill()
-                    default:
-                        missingArt
-                    }
-                }
-            }
-            .clipped()
-            .accessibilityHidden(true)
+        KuroMediaFrame(url: url, maxPixelSize: maxPixelSize, alignment: .top) {
+            missingArt
+        }
     }
 }
 

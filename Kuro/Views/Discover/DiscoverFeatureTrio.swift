@@ -234,6 +234,7 @@ struct DiscoverCoverTile: View {
                         .shadow(color: Color.black.opacity(0.10), radius: 6, y: 3)
                         .kuroZoomSource(zoomID)
                         .overlay(alignment: .topLeading) { if isNew { DiscoverNewTab() } }
+                        .overlay(alignment: .topTrailing) { KuroCardRatingBadge(rating: card.media.rating).padding(6) }
                         .overlay(alignment: .bottomLeading) {
                             if needsLiveMinuteTick {
                                 TimelineView(.everyMinute) { context in

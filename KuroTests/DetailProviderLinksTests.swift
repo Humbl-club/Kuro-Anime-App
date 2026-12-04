@@ -166,6 +166,7 @@ struct DetailProviderLinksTests {
             default: return .emptyArray
             }
         }
+        _ = harness.service.accountSession.begin(userId: "Test-User-Verified")
         let snapshot = try #require(await harness.availability.resolveWatchLinks(
             animeId: Self.animeId, originalLanguage: "ja", progress: nil, locale: "en_US"))
 
@@ -240,6 +241,7 @@ struct DetailProviderLinksTests {
             default: return .emptyArray
             }
         }
+        _ = harness.service.accountSession.begin(userId: "Test-User-Refresh")
         let first = try #require(await harness.availability.resolveReadLinks(mangaId: Self.mangaId, locale: "en_US"))
 
         let writes = harness.requests(to: "rpc/enqueue_media_availability_refresh")
@@ -281,6 +283,7 @@ struct DetailProviderLinksTests {
             default: return .emptyArray
             }
         }
+        _ = harness.service.accountSession.begin(userId: "Test-User-Refresh")
         let first = try #require(await harness.availability.resolveReadLinks(mangaId: Self.mangaId, locale: "en_US"))
         let second = try #require(await harness.availability.resolveReadLinks(mangaId: Self.mangaId, locale: "en_US"))
 
@@ -300,6 +303,7 @@ struct DetailProviderLinksTests {
             default: return .emptyArray
             }
         }
+        _ = harness.service.accountSession.begin(userId: "Test-User-Fresh")
         let snapshot = try #require(await harness.availability.resolveReadLinks(mangaId: Self.mangaId, locale: "en_US"))
         #expect(harness.requests(to: "rpc/enqueue_media_availability_refresh").isEmpty)
         #expect(snapshot.statusCaption != DetailLinkCopy.checkingNow)
@@ -322,6 +326,7 @@ struct DetailProviderLinksTests {
             default: return .emptyArray
             }
         }
+        _ = harness.service.accountSession.begin(userId: "Test-User-Progress")
         _ = try #require(await harness.availability.resolveWatchLinks(
             animeId: Self.animeId, originalLanguage: "ja", progress: 2, locale: "en_US"))
         let atThree = try #require(await harness.availability.resolveWatchLinks(
@@ -486,6 +491,7 @@ struct DetailProviderLinksTests {
             default: return .emptyArray
             }
         }
+        _ = harness.service.accountSession.begin(userId: "Test-User-Verified")
         let snapshot = try #require(await harness.availability.resolveWatchLinks(
             animeId: Self.animeId, originalLanguage: nil, progress: nil, locale: "en_US"))
         #expect(snapshot.all.map(\.url) == [Self.crunchyrollURL])
@@ -643,6 +649,247 @@ struct DetailProviderLinksTests {
         let second = await harness.availability.fetchGlobalProviderAvailability(mediaType: "ANIME", mediaId: Self.animeId)
         #expect(second == first)
         #expect(harness.requests(to: "rpc/batch_provider_availability_for_media_v3").count == 1)
+
+        await harness.tearDown()
+    }
+
+    @Test("Default watch resolution sends nil p_audio_lang so sub-only region offers (e.g. JA audio + DE sub) are preserved")
+    func defaultWatchLinksDoNotDropSubOnlyRegionOffers() async throws {
+        let harness = try DetailLinksHarness(streamingAvailability: true, countryV3: true) { request in
+            switch request.resource {
+            case "external_links":
+                return Self.animeCatalog
+            case "rpc/get_media_availability_status_v2":
+                return Self.freshStatus
+            case "rpc/batch_provider_availability_for_media_v3":
+                return .json("""
+                    [{"media_type":"ANIME","media_id":\(Self.animeId),"providers":[
+                      {"slug":"netflix","display_name":"Netflix","url":"\(Self.netflixURL)",
+                       "languages":["ja","de","en"],"audio_languages":["ja"],"subtitle_languages":["de","en"],
+                       "countries_by_audio_lang":{"ja":["DE"]},"countries_by_sub_lang":{"de":["DE"],"en":["DE"]},"is_stale":false}
+                    ]}]
+                    """)
+            default:
+                return .emptyArray
+            }
+        }
+
+        _ = harness.service.accountSession.begin(userId: "Default-SubOnly-User")
+        #expect(await harness.availability.saveUserStreamingRegion("de") == true)
+
+        let snapshot = try #require(await harness.availability.resolveWatchLinks(
+            animeId: Self.animeId,
+            originalLanguage: "ja",
+            progress: nil,
+            locale: "de_DE"
+        ))
+        let v3Req = try #require(harness.requests(to: "rpc/batch_provider_availability_for_media_v3").first?.jsonObject)
+        #expect(v3Req["p_audio_lang"] == nil)
+        #expect(snapshot.all.map(\.title) == ["Netflix"])
+        #expect(snapshot.all.allSatisfy { $0.isVerified })
+
+        await harness.tearDown()
+    }
+
+    @Test("Decodes realistic batch_provider_availability_for_media_v3 payload including unknown track keys and compactDetailLine")
+    func decodesLiveV3PayloadWithUnknownLanguageMaps() throws {
+        let json = """
+        [{"media_type":"ANIME","media_id":4,"providers":[
+          {"slug":"netflix","display_name":"Netflix","url":"https://www.netflix.com/title/70204970",
+           "languages":["ja","de","en","unknown"],
+           "audio_languages":["ja","en","unknown"],
+           "subtitle_languages":["de","en","unknown"],
+           "countries_by_audio_lang":{"ja":["DE","FR","JP"],"en":["US","GB"],"unknown":["AT"]},
+           "countries_by_sub_lang":{"de":["DE"],"en":["DE","US","GB"],"unknown":["AT"]},
+           "is_stale":false}
+        ]}]
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode([ProviderAvailabilityBatchItem].self, from: json)
+        #expect(decoded.count == 1)
+        let provider = try #require(decoded.first?.providers.first)
+        #expect(provider.slug == "netflix")
+        #expect(provider.countriesByAudioLang["unknown"] == ["AT"])
+
+        let matches = ProviderAvailabilityLanguageFilter.matches(
+            providers: [provider],
+            scope: .region("DE"),
+            languageCode: "de",
+            originalLanguage: "ja",
+            ranking: ["crunchyroll", "netflix"]
+        )
+        #expect(matches.count == 1)
+        let match = try #require(matches.first)
+        let line = match.compactDetailLine(
+            languageCode: "de",
+            scope: .region("DE"),
+            preferredRegion: "DE",
+            locale: Locale(identifier: "en_US")
+        )
+        #expect(line == "DE subtitles · Germany")
+    }
+
+    @Test("Watchboard language helpers: defaultLanguage, languageSummary, and Dub/Sub partitionMatches")
+    func watchboardLanguageHelpers() throws {
+        let crunchy = ProviderAvailabilityProvider(
+            slug: "crunchyroll",
+            displayName: "Crunchyroll",
+            url: "https://www.crunchyroll.com/series/test",
+            languages: ["ja", "de"],
+            audioLanguages: ["ja"],
+            subtitleLanguages: ["de"],
+            countriesByAudioLang: ["ja": ["DE", "US"]],
+            countriesBySubtitleLang: ["de": ["DE", "AT"]],
+            isStale: false
+        )
+        let disney = ProviderAvailabilityProvider(
+            slug: "disney",
+            displayName: "Disney+",
+            url: "https://www.disneyplus.com/series/test",
+            languages: ["de", "en", "ja"],
+            audioLanguages: ["de", "en", "ja"],
+            subtitleLanguages: ["de", "en"],
+            countriesByAudioLang: ["de": ["DE", "AT"], "en": ["US"], "ja": ["DE"]],
+            countriesBySubtitleLang: ["de": ["DE", "AT"], "en": ["US"]],
+            isStale: false
+        )
+        let enLocale = Locale(identifier: "en_US")
+        let providers = [crunchy, disney]
+
+        // Apple device locale drives default country (with US fallback when regionless)
+        #expect(KuroStreamingRegion.deviceCountryCode(locale: Locale(identifier: "en_US")) == "US")
+        #expect(KuroStreamingRegion.deviceCountryCode(locale: Locale(identifier: "en_GB")) == "GB")
+        #expect(KuroStreamingRegion.deviceCountryCode(locale: Locale(identifier: "de_DE")) == "DE")
+        #expect(KuroStreamingRegion.deviceCountryCode(locale: Locale(identifier: "en")) == "US")
+
+        // Automatic country resolution prioritizes device time zone, then App Store storefront alpha-3,
+        // then Locale region (so an en_GB iPhone in Germany defaults to "DE", not "GB").
+        let berlin = try #require(TimeZone(identifier: "Europe/Berlin"))
+        let london = try #require(TimeZone(identifier: "Europe/London"))
+        let utc = try #require(TimeZone(identifier: "UTC"))
+        #expect(KuroStreamingRegion.countryCode(forTimeZone: berlin) == "DE")
+        #expect(KuroStreamingRegion.countryCode(forTimeZone: london) == "GB")
+        #expect(KuroStreamingRegion.countryCode(forTimeZone: utc) == nil)
+        #expect(KuroStreamingRegion.countryCode(forStorefrontAlpha3: "DEU") == "DE")
+        #expect(KuroStreamingRegion.countryCode(forStorefrontAlpha3: "GBR") == "GB")
+        #expect(KuroStreamingRegion.countryCode(forStorefrontAlpha3: "USA") == "US")
+        #expect(KuroStreamingRegion.countryCode(forStorefrontAlpha3: "de") == "DE")
+        #expect(KuroStreamingRegion.automaticCountryCode(timeZone: berlin, storefrontCountryCode: "GBR", locale: Locale(identifier: "en_GB")) == "DE")
+        #expect(KuroStreamingRegion.automaticCountryCode(timeZone: london, storefrontCountryCode: "DEU", locale: Locale(identifier: "de_DE")) == "GB")
+        #expect(KuroStreamingRegion.automaticCountryCode(timeZone: utc, storefrontCountryCode: "DEU", locale: Locale(identifier: "en_GB")) == "DE")
+        #expect(KuroStreamingRegion.automaticCountryCode(timeZone: utc, storefrontCountryCode: nil, locale: Locale(identifier: "en_GB")) == "GB")
+        #expect(KuroStreamingRegion.resolve(override: "FR", timeZone: berlin, storefrontCountryCode: "DEU", locale: Locale(identifier: "en_GB")) == "FR")
+
+        // Region-inferred language: DE -> "de", US/IE -> "en", JP -> "ja", fallback to available.first when absent
+        #expect(ProviderAvailabilityLanguageFilter.defaultLanguage(from: providers, activeRegion: "DE", locale: enLocale) == "de")
+        #expect(ProviderAvailabilityLanguageFilter.defaultLanguage(from: providers, activeRegion: "US", locale: enLocale) == "en")
+        #expect(ProviderAvailabilityLanguageFilter.defaultLanguage(from: providers, activeRegion: "IE", locale: enLocale) == "en")
+        #expect(ProviderAvailabilityLanguageFilter.defaultLanguage(from: providers, activeRegion: "JP", locale: enLocale) == "ja")
+        #expect(ProviderAvailabilityLanguageFilter.defaultLanguage(from: [crunchy], activeRegion: "FR", locale: Locale(identifier: "fr_FR")) == "de")
+        let jaOnly = ProviderAvailabilityProvider(
+            slug: "wakanim",
+            displayName: "Wakanim",
+            url: "https://www.wakanim.tv/test",
+            languages: ["ja"],
+            audioLanguages: ["ja"],
+            subtitleLanguages: [],
+            countriesByAudioLang: ["ja": ["JP", "FR"]],
+            countriesBySubtitleLang: [:],
+            isStale: false
+        )
+        #expect(ProviderAvailabilityLanguageFilter.defaultLanguage(from: [jaOnly], activeRegion: "FR", locale: Locale(identifier: "fr_FR")) == "ja")
+
+        // Inline 5-language cap places the user's region/device language first across core languages
+        let rich = ProviderAvailabilityProvider(
+            slug: "netflix",
+            displayName: "Netflix",
+            url: "https://www.netflix.com/title/test",
+            languages: ["en", "de", "es", "fr", "ja", "it", "pt"],
+            audioLanguages: ["en", "de", "ja"],
+            subtitleLanguages: ["en", "de", "es", "fr", "ja", "it", "pt"],
+            countriesByAudioLang: ["en": ["US"], "de": ["DE"], "ja": ["JP"]],
+            countriesBySubtitleLang: ["en": ["US"], "de": ["DE"], "es": ["ES"], "fr": ["FR"], "ja": ["JP"], "it": ["IT"], "pt": ["BR"]],
+            isStale: false
+        )
+        let inlineUS = ProviderAvailabilityLanguageFilter.inlineLanguages(from: [rich], activeRegion: "US", originalLanguage: "ja", locale: enLocale)
+        #expect(inlineUS == ["en", "de", "es", "fr", "ja"])
+        let inlineDE = ProviderAvailabilityLanguageFilter.inlineLanguages(from: [rich], activeRegion: "DE", originalLanguage: "ja", locale: Locale(identifier: "de_DE"))
+        #expect(inlineDE == ["de", "en", "es", "fr", "ja"])
+
+        // Language summary separates original audio ("ja") from dub languages ("de") in DE
+        let summaryDE = ProviderAvailabilityLanguageFilter.languageSummary(
+            providers: providers,
+            scope: .region("DE"),
+            originalLanguage: "ja",
+            locale: enLocale
+        )
+        #expect(summaryDE.dubLanguages == ["de"])
+        #expect(summaryDE.hasOriginalAudio == true)
+        #expect(summaryDE.subtitleLanguages == ["de"])
+
+        // Partition matches in DE for "de": Disney+ has DE Dub & Sub (in audioMatches once); Crunchyroll has DE Sub only (in subtitleOnlyMatches)
+        let matchesDE = ProviderAvailabilityLanguageFilter.matches(
+            providers: providers,
+            scope: .region("DE"),
+            languageCode: "de",
+            originalLanguage: "ja",
+            ranking: ["crunchyroll", "disney"]
+        )
+        let partitioned = ProviderAvailabilityLanguageFilter.partitionMatches(matchesDE, languageCode: "de")
+        #expect(partitioned.audioMatches.map(\.provider.slug) == ["disney"])
+        #expect(partitioned.subtitleOnlyMatches.map(\.provider.slug) == ["crunchyroll"])
+    }
+
+    @Test("Signed-out guest Watchboard uses v3 RPC only (no auth status/enqueue), honors rtlplus, and exposes Browse language catalog")
+    func guestWatchboardAndBrowseLanguageCatalog() async throws {
+        let rtlURL = "https://plus.rtl.de/video-tv/serien/attack-on-titan-1"
+        let harness = try DetailLinksHarness(streamingAvailability: true, countryV3: true) { request in
+            let country = KuroStreamingRegion.automaticCountryCode()
+            switch request.resource {
+            case "rpc/batch_provider_availability_for_media_v3":
+                return .json("""
+                    [{"media_type":"ANIME","media_id":\(Self.animeId),"providers":[
+                      {"slug":"rtlplus","display_name":"RTL+","url":"\(rtlURL)",
+                       "languages":["ja","de"],"audio_languages":["de"],"subtitle_languages":["de"],
+                       "countries_by_audio_lang":{"de":["\(country)"]},"countries_by_sub_lang":{"de":["\(country)"]},"is_stale":false}
+                    ]}]
+                    """)
+            default:
+                return .emptyArray
+            }
+        }
+        #expect(harness.availability.effectiveStreamingCountryCode == KuroStreamingRegion.automaticCountryCode())
+
+        // Confirm signed-out guest state (`accountSession.current == nil`).
+        #expect(harness.service.accountSession.current == nil)
+        let snap = try #require(await harness.availability.resolveWatchLinks(
+            animeId: Self.animeId,
+            originalLanguage: "ja",
+            progress: nil,
+            locale: "en_US"
+        ))
+        let global = await harness.availability.fetchGlobalProviderAvailability(
+            mediaType: "ANIME",
+            mediaId: Self.animeId
+        )
+
+        // Guests must read batch_provider_availability_for_media_v3 only and never touch auth-only status/enqueue RPCs.
+        #expect(harness.requests(to: "rpc/batch_provider_availability_for_media_v3").count == 2)
+        #expect(harness.requests(to: "rpc/get_media_availability_status_v2").isEmpty)
+        #expect(harness.requests(to: "rpc/enqueue_media_availability_refresh_v2").isEmpty)
+        #expect(snap.all.map(\.title) == ["RTL+"])
+        #expect(global.map(\.slug) == ["rtlplus"])
+
+        // Browse watch language catalog order & RTL+ allowlist/ranking
+        #expect(KuroStreamingLanguage.browseCoreLanguages == ["en", "de", "fr", "es"])
+        #expect(KuroStreamingLanguage.browseAllLanguages.prefix(4).map { $0 } == ["en", "de", "fr", "es"])
+        #expect(KuroStreamingLanguage.browseAllLanguages.contains("it"))
+        #expect(KuroStreamingLanguage.browseAllLanguages.contains("pl"))
+        #expect(KuroStreamingLanguage.browseAllLanguages.last == "ja")
+        #expect(harness.availability.animeProviderRanking.contains("rtlplus"))
+        #expect(harness.availability.animeLegalProviderAllowlist.contains("rtl+"))
+        #expect(GuestReadAllowlist.permits(resource: "rpc/batch_provider_availability_for_media_v3"))
+        #expect(GuestReadAllowlist.permits(resource: "rpc/browse_anime_page_v2"))
 
         await harness.tearDown()
     }

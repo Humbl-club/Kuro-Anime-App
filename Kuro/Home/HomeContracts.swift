@@ -295,11 +295,15 @@ struct HomeBundle: Decodable, Equatable, Sendable {
     var eventsCursor:String? = nil
     var pendingTotal: Int? = nil
     var pendingCursor: String? = nil
+    var clubDisclosureVersion: Int64? = nil
+    var unreadClubActivityCount: Int? = nil
 
     func withoutClubContent() -> HomeBundle {
         HomeBundle(medium: medium, windowDays: windowDays, homeRevision: homeRevision,
                    active: active, upcoming: upcoming, pending: pending, scheduleState: scheduleState,
-                   nextCursor: nextCursor, club: HomeClubSlice(state: "reauthorizing", label: "Between us.", items: []),upcomingTotal:upcomingTotal,eventsCursor:eventsCursor,pendingTotal:pendingTotal,pendingCursor:pendingCursor)
+                   nextCursor: nextCursor, club: HomeClubSlice(state: "reauthorizing", label: "Between us.", items: []),
+                   upcomingTotal:upcomingTotal,eventsCursor:eventsCursor,pendingTotal:pendingTotal,pendingCursor:pendingCursor,
+                   clubDisclosureVersion: clubDisclosureVersion, unreadClubActivityCount: unreadClubActivityCount)
     }
 
     func appendingActive(_ more: [HomeCard], cursor: String?) -> HomeBundle {
@@ -312,7 +316,8 @@ struct HomeBundle: Decodable, Equatable, Sendable {
             pending: pending,
             scheduleState: scheduleState,
             nextCursor: cursor,
-            club: club,upcomingTotal:upcomingTotal,eventsCursor:eventsCursor,pendingTotal:pendingTotal,pendingCursor:pendingCursor
+            club: club,upcomingTotal:upcomingTotal,eventsCursor:eventsCursor,pendingTotal:pendingTotal,pendingCursor:pendingCursor,
+            clubDisclosureVersion: clubDisclosureVersion, unreadClubActivityCount: unreadClubActivityCount
         )
     }
 
@@ -386,7 +391,9 @@ struct HomeBundle: Decodable, Equatable, Sendable {
             upcomingTotal: upcomingTotal,
             eventsCursor: eventsCursor,
             pendingTotal: pendingTotal,
-            pendingCursor: pendingCursor
+            pendingCursor: pendingCursor,
+            clubDisclosureVersion: clubDisclosureVersion,
+            unreadClubActivityCount: unreadClubActivityCount
         )
     }
 
@@ -400,6 +407,8 @@ struct HomeBundle: Decodable, Equatable, Sendable {
         case club
         case upcomingTotal="upcoming_total",eventsCursor="events_cursor"
         case pendingTotal="pending_total",pendingCursor="pending_cursor"
+        case clubDisclosureVersion = "club_disclosure_version"
+        case unreadClubActivityCount = "unread_club_activity_count"
     }
 }
 

@@ -189,19 +189,11 @@ struct DetailSongShelf: View {
         let tileWord = veiled ? SongShelfCopy.spoilerArt(german: german) : SongShelfCopy.tileWord(row.song)
         let tile = KuroBrandedTile(kind: tileWord, style: .onMaterial(material), cornerRadius: 4)
         // A veiled row never asks for its artwork (spec §8.3).
-        if !veiled, let url = SongShelfGrouping.artworkURL(row.matched?.apple?.artworkURL, side: 132) {
-            KuroCachedAsyncImage(url: url, maxPixelSize: 44) { phase in
-                switch phase {
-                case .success(let image): image.resizable().scaledToFill()
-                default: tile
-                }
-            }
-            .frame(width: 44, height: 44)
-            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .accessibilityHidden(true)
-        } else {
-            tile.frame(width: 44, height: 44)
+        let url: URL? = veiled ? nil : SongShelfGrouping.artworkURL(row.matched?.apple?.artworkURL, side: 132)
+        KuroMediaFrame(url: url, maxPixelSize: 44, shape: RoundedRectangle(cornerRadius: 4, style: .continuous)) {
+            tile
         }
+        .frame(width: 44, height: 44)
     }
 
     private func text(_ row: SongShelfRow, veiled: Bool, singlePart: Bool) -> some View {

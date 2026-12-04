@@ -65,9 +65,11 @@ final class TasteStore: AccountScopedState {
         var notBefore: Date
         let durable: Bool
         let createdAt: Date
+        /// True once a delivery attempt for this entry has left the store.
+        var hasAttemptedDelivery: Bool
 
         init(token: Int, card: MediaKey, action: TasteDeckAction, failures: Int, notBefore: Date,
-             durable: Bool = false, createdAt: Date = Date()) {
+             durable: Bool = false, createdAt: Date = Date(), hasAttemptedDelivery: Bool = false) {
             self.token = token
             self.card = card
             self.action = action
@@ -75,6 +77,7 @@ final class TasteStore: AccountScopedState {
             self.notBefore = notBefore
             self.durable = durable
             self.createdAt = createdAt
+            self.hasAttemptedDelivery = hasAttemptedDelivery
         }
     }
 
@@ -168,10 +171,16 @@ final class TasteStore: AccountScopedState {
     /// Raised when an entry failed `attentionAfterFailures` times or was dropped; lowered when a
     /// delivery empties the queue and on account transitions.
     private(set) var signalsNeedAttention = false
+    /// Monotonically advances on score-bearing signals and profile recomputes for downstream cache invalidation.
+    private(set) var tasteProfileEpoch: Int = 0
     /// The running delivery loop (awaitable in tests); nil when idle.
     @ObservationIgnored private(set) var drainTask: Task<Void, Never>? = nil
     @ObservationIgnored private var drainToken = 0
     @ObservationIgnored private var nextSignalToken = 0
+    @ObservationIgnored private var inFlightSignalToken: Int? = nil
+    @ObservationIgnored private var sessionAttemptedCards: Set<MediaKey> = []
+    @ObservationIgnored private var undeployedV3RPCs: [String: Date] = [:]
+    @ObservationIgnored private var lastObservedProfileUpdatedAt: Date? = nil
     /// The one foreground observer of this store (replaced by a new install, removed with the store).
     @ObservationIgnored private var foregroundDrain: TasteForegroundDrain? = nil
     /// Foreground notifications handled so far (each forces one drain).
@@ -203,6 +212,10 @@ final class TasteStore: AccountScopedState {
         pendingSignals = []
         outboxAccount = nil
         signalsNeedAttention = false
+        tasteProfileEpoch = 0
+        inFlightSignalToken = nil
+        sessionAttemptedCards.removeAll()
+        lastObservedProfileUpdatedAt = nil
         // Discover answers: the in-memory copy only. The device copy of each account survives
         // sign-out (like recent searches) and is removed by `removeDeletedAccountData`.
         discoverHidden = [:]
@@ -255,6 +268,64 @@ final class TasteStore: AccountScopedState {
         }
     }
 
+    /// Precomputed candidate pool + live session delta deck batch (`fetch_taste_deck_batch_v3`) with client MMR
+    /// diversity reranking, transparently falling back to `fetch_taste_deck_batch` while M3 is undeployed.
+    func fetchTasteDeckBatchV3(
+        medium: MediaKind,
+        limit: Int = 24,
+        excludeIds: [Int] = []
+    ) async -> [TasteDeckCard]? {
+        let context = accountSession.current
+        let clampedFetch = min(48, max(limit, 12))
+        if let at = undeployedV3RPCs["fetch_taste_deck_batch_v3"],
+           currentDate.timeIntervalSince(at) < 300 {
+            return await fetchLegacyDeckFallback(medium: medium, limit: limit, excludeIds: excludeIds)
+        }
+        do {
+            let client = try requiredClient()
+            let params = RPCFetchTasteDeckBatchV3Params(
+                p_medium: medium.rawValue.uppercased(),
+                p_limit: clampedFetch,
+                p_exclude_ids: Array(excludeIds.prefix(100))
+            )
+            let rows: [TasteDeckCard] = try await client
+                .rpc("fetch_taste_deck_batch_v3", params: params)
+                .execute()
+                .value
+            guard accountSession.isCurrent(context) else { return nil }
+            if rows.isEmpty {
+                if let fallback = await fetchLegacyDeckFallback(medium: medium, limit: limit, excludeIds: excludeIds),
+                   !fallback.isEmpty {
+                    return fallback
+                }
+                return []
+            }
+            return TasteDeckMMR.rerank(rows, limit: limit)
+        } catch {
+            if ReleaseFailure.classify(error) == .notDeployed {
+                undeployedV3RPCs["fetch_taste_deck_batch_v3"] = currentDate
+                return await fetchLegacyDeckFallback(medium: medium, limit: limit, excludeIds: excludeIds)
+            }
+            #if DEBUG
+            print("❌ fetchTasteDeckBatchV3 error: \(error)")
+            #endif
+            return nil
+        }
+    }
+
+    private func fetchLegacyDeckFallback(
+        medium: MediaKind,
+        limit: Int,
+        excludeIds: [Int]
+    ) async -> [TasteDeckCard]? {
+        guard let legacy = await fetchTasteDeckBatch(limit: min(24, max(limit, 12))) else { return nil }
+        let excluded = Set(excludeIds)
+        let filtered = legacy.filter { card in
+            card.mediaType.lowercased() == medium.rawValue && !excluded.contains(card.mediaId)
+        }
+        return TasteDeckMMR.rerank(filtered, limit: limit)
+    }
+
     /// Zero rows means the profile hasn't been computed yet -> nil. Personalised: a profile read for
     /// an account that is no longer current is not handed out (nil).
     func fetchMyTasteProfile() async -> TasteProfile? {
@@ -267,12 +338,57 @@ final class TasteStore: AccountScopedState {
                 .value
             guard accountSession.isCurrent(context) else { return nil }
             guard let row = rows.first else { return nil }
-            return TasteProfile(vector: row.vector, updatedAt: row.updatedAt)
+            let profile = TasteProfile(vector: row.vector, updatedAt: row.updatedAt)
+            recordObservedProfileTimestamp(profile.updatedAt ?? profile.computedAt)
+            return profile
         } catch {
             #if DEBUG
             print("❌ fetchMyTasteProfile error: \(error)")
             #endif
             return nil
+        }
+    }
+
+    /// Recomputes on-demand if dirty (server 30s rate-limit enforced in `refresh_my_taste_profile_if_dirty`),
+    /// falling back to `fetchMyTasteProfile()` while M3 is undeployed.
+    func refreshMyTasteProfileIfDirty() async -> TasteProfile? {
+        let context = accountSession.current
+        if let at = undeployedV3RPCs["refresh_my_taste_profile_if_dirty"],
+           currentDate.timeIntervalSince(at) < 300 {
+            return await fetchMyTasteProfile()
+        }
+        do {
+            let client = try requiredClient()
+            let rows: [TasteProfileRow] = try await client
+                .rpc("refresh_my_taste_profile_if_dirty")
+                .execute()
+                .value
+            guard accountSession.isCurrent(context) else { return nil }
+            guard let row = rows.first else { return nil }
+            let profile = TasteProfile(vector: row.vector, updatedAt: row.updatedAt)
+            recordObservedProfileTimestamp(profile.updatedAt ?? profile.computedAt)
+            return profile
+        } catch {
+            if ReleaseFailure.classify(error) == .notDeployed {
+                undeployedV3RPCs["refresh_my_taste_profile_if_dirty"] = currentDate
+                return await fetchMyTasteProfile()
+            }
+            #if DEBUG
+            print("❌ refreshMyTasteProfileIfDirty error: \(error)")
+            #endif
+            return await fetchMyTasteProfile()
+        }
+    }
+
+    private func recordObservedProfileTimestamp(_ updatedAt: Date?) {
+        guard let updatedAt else { return }
+        if let previous = lastObservedProfileUpdatedAt {
+            if updatedAt > previous {
+                lastObservedProfileUpdatedAt = updatedAt
+                tasteProfileEpoch += 1
+            }
+        } else {
+            lastObservedProfileUpdatedAt = updatedAt
         }
     }
 
@@ -365,6 +481,20 @@ final class TasteStore: AccountScopedState {
             return nil
         }
         restoreSignalOutbox()
+        if action != .pass {
+            tasteProfileEpoch += 1
+        }
+        let matching = pendingSignals.filter { $0.card == card }
+        // Cancel an unsent, non-durable entry locally before any attempt ever left the device,
+        // without wasting a `retract` RPC. If in-flight or previously attempted, queue `.retract` in FIFO.
+        if action == .retract && !durable,
+           !matching.isEmpty,
+           !sessionAttemptedCards.contains(card),
+           matching.allSatisfy({ !$0.durable && !$0.hasAttemptedDelivery && $0.token != inFlightSignalToken }) {
+            pendingSignals.removeAll { $0.card == card }
+            persistSignalOutbox()
+            return nil
+        }
         pendingSignals.removeAll { $0.card == card }
         let capacity = durable ? Self.maxDurableSignals : Self.maxPendingSignals
         if pendingSignals.filter({ $0.durable == durable }).count >= capacity,
@@ -431,14 +561,25 @@ final class TasteStore: AccountScopedState {
 
     private func deliverPendingSignals(for context: AccountContext, token: Int) async {
         defer {
+            inFlightSignalToken = nil
             if drainToken == token { drainTask = nil }
         }
         while !Task.isCancelled, accountSession.isCurrent(context), let signal = nextDueSignal() {
+            if let idx = pendingSignals.firstIndex(where: { $0.token == signal.token }) {
+                pendingSignals[idx].hasAttemptedDelivery = true
+            }
+            if signal.action != .retract {
+                sessionAttemptedCards.insert(signal.card)
+            }
+            inFlightSignalToken = signal.token
             let delivered = await recordTasteDeckSignal(
                 mediaType: signal.card.kind.rawValue,
                 mediaId: signal.card.id,
                 action: signal.action
             )
+            if inFlightSignalToken == signal.token {
+                inFlightSignalToken = nil
+            }
             // A result of an ended account never touches the next account's queue.
             guard !Task.isCancelled, accountSession.isCurrent(context) else { return }
             settle(signal.token, delivered: delivered)

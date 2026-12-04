@@ -11,6 +11,8 @@ import Foundation
 
 /// The email-link flows this device can start.
 nonisolated enum PendingAuthFlowKind: String, Codable, Sendable {
+    /// Email sign-up confirmation (`redirectTo: kuro://auth/callback`).
+    case signUp
     /// "Forgot password": the link leads to the set-new-password screen.
     case recovery
     /// Passwordless sign-in (reserved; the app offers no magic-link request yet).
@@ -20,6 +22,7 @@ nonisolated enum PendingAuthFlowKind: String, Codable, Sendable {
     func matches(linkType: String?) -> Bool {
         guard let linkType = linkType?.lowercased(), !linkType.isEmpty else { return true }
         switch self {
+        case .signUp: return linkType == "signup"
         case .recovery: return linkType == "recovery"
         case .magicLink: return linkType == "magiclink"
         }

@@ -101,18 +101,13 @@ struct FolioCoverFanView: View {
                         default: return (44, 3, 6, 2)
                         }
                     }()
-                    KuroCachedAsyncImage(url: URL(string: rawURL ?? ""), maxPixelSize: 180) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image.resizable().aspectRatio(contentMode: .fill)
-                        default:
-                            Rectangle().fill(Color.kuroMissingArt)
-                        }
+                    let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    KuroMediaFrame(url: URL(string: rawURL ?? ""), maxPixelSize: 180, shape: shape) {
+                        Color.kuroMissingArt
                     }
                     .frame(width: 36, height: 52)
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        shape
                             .strokeBorder(Color.kuroCanvasPage, lineWidth: 1.5)
                     )
                     .shadow(color: Color.black.opacity(0.14), radius: 4, x: 0, y: 2)
@@ -157,17 +152,10 @@ struct FolioCoverMosaic2x2: View {
     }
 
     private func slotImage(_ rawURL: String?, size: CGFloat) -> some View {
-        KuroCachedAsyncImage(url: URL(string: rawURL ?? ""), maxPixelSize: 240) { phase in
-            switch phase {
-            case .success(let image):
-                image.resizable().aspectRatio(contentMode: .fill)
-                    .frame(width: size, height: size)
-                    .clipped()
-            default:
-                Rectangle().fill(Color.kuroMissingArt.opacity(0.75))
-                    .frame(width: size, height: size)
-            }
+        KuroMediaFrame(url: URL(string: rawURL ?? ""), maxPixelSize: 240) {
+            Color.kuroMissingArt.opacity(0.75)
         }
+        .frame(width: size, height: size)
     }
 }
 

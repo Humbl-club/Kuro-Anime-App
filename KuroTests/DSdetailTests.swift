@@ -97,12 +97,24 @@ struct DSdetailTests {
         #expect(!DetailNextRelease.showsMark(Self.item(9, at: nil, basis: .announced, precision: nil)))
     }
 
-    @Test("Next row VoiceOver value: the basis word and the source")
+    @Test("Next row VoiceOver value: the basis word and the source (omitting AniList)")
     func nextRowSpoken() {
         let now = Date(timeIntervalSince1970: 1_793_000_000)
         let copy = ReleaseCopy(now: now, german: false, locale: Self.en, timeZone: Self.berlin)
         let row = Self.item(8, at: now.addingTimeInterval(3 * 86_400), basis: .confirmed)
-        #expect(DetailNextRelease.spokenValue(row, copy: copy) == "Confirmed, via AniList")
+        #expect(DetailNextRelease.spokenValue(row, copy: copy) == "Confirmed")
+        let muRow = ReleaseScheduleItem(
+            medium: .manga,
+            mediaId: 1,
+            title: "T",
+            unitKind: .chapter,
+            unitNumber: 10,
+            releaseAt: now.addingTimeInterval(3 * 86_400),
+            basis: .confirmed,
+            source: "mangaupdates",
+            precision: .instant
+        )
+        #expect(DetailNextRelease.spokenValue(muRow, copy: copy) == "Confirmed, via MangaUpdates")
     }
 
     // MARK: §11.2 D14 bell

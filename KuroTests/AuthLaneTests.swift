@@ -40,6 +40,10 @@ private enum AuthLaneFixtures {
     static func recovery(email: String = "a@example.com", createdAt: Date = now) -> PendingAuthFlow {
         PendingAuthFlow(kind: .recovery, email: email, createdAt: createdAt)
     }
+
+    static func signUp(email: String = "a@example.com", createdAt: Date = now) -> PendingAuthFlow {
+        PendingAuthFlow(kind: .signUp, email: email, createdAt: createdAt)
+    }
 }
 
 // MARK: - Deep link parsing
@@ -176,6 +180,11 @@ struct PendingAuthFlowTests {
 
     @Test("A link type must belong to the flow; a link without a type is allowed")
     func linkTypes() {
+        #expect(PendingAuthFlowKind.signUp.matches(linkType: nil))
+        #expect(PendingAuthFlowKind.signUp.matches(linkType: "signup"))
+        #expect(PendingAuthFlowKind.signUp.matches(linkType: "SIGNUP"))
+        #expect(!PendingAuthFlowKind.signUp.matches(linkType: "recovery"))
+        #expect(!PendingAuthFlowKind.signUp.matches(linkType: "magiclink"))
         #expect(PendingAuthFlowKind.recovery.matches(linkType: nil))
         #expect(PendingAuthFlowKind.recovery.matches(linkType: "RECOVERY"))
         #expect(!PendingAuthFlowKind.recovery.matches(linkType: "magiclink"))
@@ -223,6 +232,7 @@ struct PendingCallbackGuardTests {
     static let now = AuthLaneFixtures.now
     static let future = now.timeIntervalSince1970 + 3_600
     static let live = AuthLaneFixtures.recovery(createdAt: now.addingTimeInterval(-120))
+    static let liveSignUp = AuthLaneFixtures.signUp(createdAt: now.addingTimeInterval(-120))
     static let expired = AuthLaneFixtures.recovery(createdAt: now.addingTimeInterval(-3_700))
 
     static func tokens(_ token: String, type: String? = "recovery") -> AuthCallbackPayload {
@@ -277,6 +287,12 @@ struct PendingCallbackGuardTests {
              currentUserEmail: "a@example.com", pending: expired, expected: .rejectCodeWhileSignedIn),
         Case(name: "signed out: sign-up confirmation nobody here started -> email confirmed, nothing adopted",
              payload: AuthCallbackPayload(code: "c", type: "signup"), currentUserId: nil, pending: nil, expected: .emailConfirmed),
+        Case(name: "signed out: sign-up code (untyped) + live signUp flow -> exchange",
+             payload: AuthCallbackPayload(code: "c"), currentUserId: nil, pending: liveSignUp, expected: .exchangeCode(.signUp)),
+        Case(name: "signed out: sign-up code (type=signup) + live signUp flow -> exchange",
+             payload: AuthCallbackPayload(code: "c", type: "signup"), currentUserId: nil, pending: liveSignUp, expected: .exchangeCode(.signUp)),
+        Case(name: "signed out: sign-up code while recovery flow pending -> email confirmed",
+             payload: AuthCallbackPayload(code: "c", type: "signup"), currentUserId: nil, pending: live, expected: .emailConfirmed),
         Case(name: "signed out: email-change confirmation with a recovery flow pending -> email confirmed",
              payload: tokens(AuthLaneFixtures.token(sub: AuthLaneFixtures.a, email: "a@example.com", exp: future), type: "email_change"),
              currentUserId: nil, pending: live, expected: .emailConfirmed),

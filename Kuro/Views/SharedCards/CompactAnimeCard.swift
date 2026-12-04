@@ -31,24 +31,14 @@ struct CompactAnimeCard: View {
         VStack(alignment: .leading, spacing: 7) {
                 // Image with score badge
                 ZStack(alignment: .topTrailing) {
-                    KuroCachedAsyncImage(url: URL(string: media.imageURL ?? ""), maxPixelSize: 420) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: cardWidth, height: imageHeight)
-                                .clipped()
-                        case .failure, .empty:
-                            Rectangle()
-                                .fill(Color.black.opacity(0.05))
-                                .frame(width: cardWidth, height: imageHeight)
-                        @unknown default:
-                            EmptyView()
-                        }
+                    KuroMediaFrame(
+                        url: URL(string: media.imageURL ?? ""),
+                        maxPixelSize: 420,
+                        shape: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    ) {
+                        Color.black.opacity(0.05)
                     }
                     .frame(width: cardWidth, height: imageHeight)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                     if let rating = media.rating, rating > 0 {
                         KuroScoreBadge(score: rating)

@@ -285,12 +285,7 @@ private struct HomeLeafCover: View {
     let raw: String?
 
     var body: some View {
-        if let raw, let url = URL(string: raw) {
-            KuroCachedAsyncImage(url: url, maxPixelSize: 160) { phase in
-                if case .success(let image) = phase { image.resizable().scaledToFill() }
-                else { Color.kuroMissingArt }
-            }
-        } else {
+        KuroMediaFrame(url: raw.flatMap(URL.init(string:)), maxPixelSize: 160) {
             Color.kuroMissingArt
         }
     }

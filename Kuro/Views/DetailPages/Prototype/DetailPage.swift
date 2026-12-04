@@ -217,34 +217,20 @@ struct DetailHero<Mark: View>: View {
     }
 
     private var artwork: some View {
-        Color.clear
-            .aspectRatio(354.0 / 150.6, contentMode: .fit)
-            .overlay {
-                if let artworkURL {
-                    KuroCachedAsyncImage(url: artworkURL, maxPixelSize: 1400) { phase in
-                        if case .success(let image) = phase {
-                            // The prototype's `object-position: 50% 18%`: a portrait cover shows its upper
-                            // part (faces), not the middle.
-                            GeometryReader { frame in
-                                Color.clear.overlay(alignment: .top) {
-                                    image.resizable().scaledToFill()
-                                        .alignmentGuide(.top) { d in max(0, d.height - frame.size.height) * 0.18 }
-                                }
-                            }
-                        } else {
-                            Color.clear
-                        }
-                    }
-                }
-            }
-            .overlay {
-                // The prototype's ::after: transparent for the top half, then into `deep`.
-                LinearGradient(stops: [.init(color: .clear, location: 0.5),
-                                       .init(color: material.deep.color, location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-            }
-            .clipped()
-            .accessibilityHidden(true)
+        KuroMediaFrame(
+            url: artworkURL,
+            maxPixelSize: 1400,
+            aspectRatio: 354.0 / 150.6,
+            verticalCropFraction: 0.18
+        ) {
+            Color.clear
+        }
+        .overlay {
+            // The prototype's ::after: transparent for the top half, then into `deep`.
+            LinearGradient(stops: [.init(color: .clear, location: 0.5),
+                                   .init(color: material.deep.color, location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+        }
     }
 
     private var heading: some View {

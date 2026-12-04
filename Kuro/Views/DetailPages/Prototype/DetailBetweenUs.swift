@@ -142,19 +142,11 @@ struct DetailBetweenUs: View {
         let names = Self.headingNames(roster, socialEnabled: socialEnabled)
         return HStack(alignment: .center, spacing: 19) {
             if !compact {
-                Color.clear
-                    .frame(width: 105)
-                    .frame(minHeight: 154)
-                    .overlay {
-                        if let coverURL {
-                            KuroCachedAsyncImage(url: coverURL, maxPixelSize: 400) { phase in
-                                if case .success(let image) = phase { image.resizable().scaledToFill() }
-                                else { Color.clear }
-                            }
-                        }
-                    }
-                    .clipped()
-                    .accessibilityHidden(true)
+                KuroMediaFrame(url: coverURL, maxPixelSize: 400) {
+                    Color.clear
+                }
+                .frame(width: 105)
+                .frame(minHeight: 154)
             }
             VStack(alignment: .leading, spacing: 0) {
                 DetailEyebrow(text: KuroLocale.text("Your clubs · private", "Deine Clubs · privat"), size: 7, tracking: 1.2)

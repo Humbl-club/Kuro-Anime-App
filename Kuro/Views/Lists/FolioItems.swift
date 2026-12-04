@@ -130,22 +130,18 @@ struct FolioArtwork: View {
     var elevation: Bool = false
 
     var body: some View {
-        KuroCachedAsyncImage(url: URL(string: url ?? ""), maxPixelSize: maxPixelSize) { phase in
-            switch phase {
-            case .success(let image):
-                image
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: width, height: height, alignment: topBiased ? .top : .center)
-                    .clipped()
-            default:
-                Rectangle().fill(Color.kuroMissingArt)
-            }
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        KuroMediaFrame(
+            url: URL(string: url ?? ""),
+            maxPixelSize: maxPixelSize,
+            alignment: topBiased ? .top : .center,
+            shape: shape
+        ) {
+            Color.kuroMissingArt
         }
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            shape
                 .strokeBorder(Color.kuroHairline, lineWidth: 0.5)
         )
         .shadow(color: elevation ? Color.black.opacity(0.08) : .clear, radius: elevation ? 8 : 0, x: 0, y: elevation ? 3 : 0)
@@ -442,7 +438,11 @@ private struct FolioCoverCell: View {
                         }
                     }
                     .overlay(alignment: .topTrailing) {
-                        if isSelecting { FolioSelectionMark(selected: isSelected).padding(8) }
+                        if isSelecting {
+                            FolioSelectionMark(selected: isSelected).padding(8)
+                        } else {
+                            KuroCardRatingBadge(rating: item.media.rating).padding(6)
+                        }
                     }
                 ZStack(alignment: .topLeading) {
                     // Two lines' height, always: a one-line title never lifts its key row.
@@ -563,7 +563,11 @@ private struct FolioSceneCell: View {
                         }
                     }
                     .overlay(alignment: .topTrailing) {
-                        if isSelecting { FolioSelectionMark(selected: isSelected).padding(8) }
+                        if isSelecting {
+                            FolioSelectionMark(selected: isSelected).padding(8)
+                        } else {
+                            KuroCardRatingBadge(rating: item.media.rating).padding(6)
+                        }
                     }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.media.title)

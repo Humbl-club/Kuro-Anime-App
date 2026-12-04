@@ -54,6 +54,7 @@ final class CatalogStore: MemoryPressureTrimmable {
     var animeStudiosCache: [Int: [Studio]] = [:]
     var mangaCharactersCache: [Int: [(character: Character, role: String)]] = [:]
     var mangaAuthorsCache: [Int: [(author: Author, role: String)]] = [:]
+    var mangaStaffCache: [Int: [(staff: Staff, role: String)]] = [:]
 
     // Entity sheet caches (keyed by entity ID, TTL 120s)
     var studioWorksCache: [String: TimedCache<[Media]>] = [:]
@@ -97,6 +98,7 @@ final class CatalogStore: MemoryPressureTrimmable {
     private let animeStudiosLoads = AccountScopedLoads<Int, [Studio]>()
     private let mangaCharactersLoads = AccountScopedLoads<Int, [(character: Character, role: String)]>()
     private let mangaAuthorsLoads = AccountScopedLoads<Int, [(author: Author, role: String)]>()
+    private let mangaStaffLoads = AccountScopedLoads<Int, [(staff: Staff, role: String)]>()
     private let mediaLadderLoads = AccountScopedLoads<String, MediaLadderResponse>()
     private let externalLinksLoads = AccountScopedLoads<String, [ExternalLink]>()
     private let studioWorksLoads = AccountScopedLoads<String, [Media]>()
@@ -120,6 +122,7 @@ final class CatalogStore: MemoryPressureTrimmable {
         animeStudiosCache.removeAll()
         mangaCharactersCache.removeAll()
         mangaAuthorsCache.removeAll()
+        mangaStaffCache.removeAll()
         studioWorksCache.removeAll()
         staffWorksCache.removeAll()
         authorWorksCache.removeAll()
@@ -576,7 +579,7 @@ final class CatalogStore: MemoryPressureTrimmable {
                 .select("role, \(CatalogColumns.characterEmbed)")
                 .eq("anime_id", value: animeId)
                 .order("id", ascending: true)
-                .limit(CatalogColumns.creditsRowLimit)
+                .limit(CatalogColumns.charactersRowLimit)
                 .execute()
                 .value
             let result = joins.map { (character: $0.characters, role: $0.role ?? "SUPPORTING") }
@@ -609,7 +612,7 @@ final class CatalogStore: MemoryPressureTrimmable {
                 .select("role, \(CatalogColumns.staffEmbed)")
                 .eq("anime_id", value: animeId)
                 .order("id", ascending: true)
-                .limit(CatalogColumns.creditsRowLimit)
+                .limit(CatalogColumns.staffRowLimit)
                 .execute()
                 .value
             let result = joins.map { (staff: $0.staff, role: $0.role ?? "") }
@@ -642,7 +645,7 @@ final class CatalogStore: MemoryPressureTrimmable {
                 .select(CatalogColumns.studioEmbed)
                 .eq("anime_id", value: animeId)
                 .order("id", ascending: true)
-                .limit(CatalogColumns.creditsRowLimit)
+                .limit(CatalogColumns.studiosRowLimit)
                 .execute()
                 .value
             let result = joins.map(\.studios)
@@ -675,7 +678,7 @@ final class CatalogStore: MemoryPressureTrimmable {
                 .select("role, \(CatalogColumns.characterEmbed)")
                 .eq("manga_id", value: mangaId)
                 .order("id", ascending: true)
-                .limit(CatalogColumns.creditsRowLimit)
+                .limit(CatalogColumns.charactersRowLimit)
                 .execute()
                 .value
             let result = joins.map { (character: $0.characters, role: $0.role ?? "SUPPORTING") }
@@ -708,7 +711,7 @@ final class CatalogStore: MemoryPressureTrimmable {
                 .select("role, \(CatalogColumns.authorEmbed)")
                 .eq("manga_id", value: mangaId)
                 .order("id", ascending: true)
-                .limit(CatalogColumns.creditsRowLimit)
+                .limit(CatalogColumns.staffRowLimit)
                 .execute()
                 .value
             let result = joins.map { (author: $0.authors, role: $0.role ?? "") }
@@ -720,6 +723,39 @@ final class CatalogStore: MemoryPressureTrimmable {
         } catch {
             #if DEBUG
             print("[EntityFetch] fetchAuthorsForManga error: \(error)")
+            #endif
+            return []
+        }
+    }
+
+    func fetchStaffForManga(mangaId: Int) async -> [(staff: Staff, role: String)] {
+        if let cached = mangaStaffCache[mangaId] { return cached }
+        let result = try? await mangaStaffLoads.run(key: mangaId, context: nil) { [weak self] in
+            await self?.loadStaffForManga(mangaId: mangaId) ?? []
+        }
+        return result ?? []
+    }
+
+    private func loadStaffForManga(mangaId: Int) async -> [(staff: Staff, role: String)] {
+        do {
+            let client = try requiredClient()
+            let joins: [MangaStaffJoin] = try await client
+                .from("manga_staff")
+                .select("role, \(CatalogColumns.staffEmbed)")
+                .eq("manga_id", value: mangaId)
+                .order("id", ascending: true)
+                .limit(CatalogColumns.staffRowLimit)
+                .execute()
+                .value
+            let result = joins.map { (staff: $0.staff, role: $0.role ?? "") }
+            if mangaStaffCache.count > 100, let k = mangaStaffCache.keys.first {
+                mangaStaffCache.removeValue(forKey: k)
+            }
+            mangaStaffCache[mangaId] = result
+            return result
+        } catch {
+            #if DEBUG
+            print("[EntityFetch] fetchStaffForManga error: \(error)")
             #endif
             return []
         }

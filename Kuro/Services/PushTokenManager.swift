@@ -159,6 +159,11 @@ final class PushTokenManager: AccountScopedState {
         permissionDenied = false
     }
 
+    func removeDeletedAccountData(userId: String) async throws {
+        clearPrivateState()
+        userDefaults.removeObject(forKey: Self.optInKey(userId: userId))
+    }
+
     // MARK: - RPC calls
 
     private struct RegisterParams: Encodable, Sendable {

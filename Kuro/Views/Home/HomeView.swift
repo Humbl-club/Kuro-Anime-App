@@ -24,6 +24,7 @@ struct HomeView: View {
     @Environment(NetworkMonitor.self) private var network
     @Environment(ArtworkMaterialStore.self) private var materials
     @Environment(ClubsStore.self) private var clubs
+    @Environment(SurfaceFreshnessLedger.self) private var freshness: SurfaceFreshnessLedger?
     @Environment(\.kuroFoldMemory) private var folds
     @State private var actionScope = AccountActionScope()
     /// The new-account block's Plan results (toast with Undo at the screen foot, `tastePlanHost`).
@@ -31,8 +32,8 @@ struct HomeView: View {
     /// Held while the user taps starter picks inside `HomeNewAccount` during this visit so the
     /// block never unmounts under their finger; cleared on medium switch or departure.
     @State private var starterPlanHold = false
-    /// Planned titles whose first-unit start write is in flight.
-    @State private var startingPlannedIds: Set<Int> = []
+    /// Leaf-isolated confirm/pending state so tapping +1 or +Start never invalidates sibling cards or `HomeView.body`.
+    @State private var cardFeedback = HomeCardFeedbackState()
     /// Undo metadata for promoting a Planned title from Home via `DetailAdvance`.
     @State private var plannedStartUndo: (toastId: UUID, change: LibraryChange, medium: String, key: MediaKey)? = nil
     /// The +1 result at the screen foot ("Progress saved." / "Caught up." with Undo; §3.4, §6).
@@ -57,8 +58,6 @@ struct HomeView: View {
     @State private var inProgressPages: [String: Int] = [:]
     /// Home is fetching a page to find a title in progress (the scene keeps its loading shape).
     @State private var pagingForInProgress = false
-    /// Durable +1 saves per "medium|mediaId": each change plays the key's confirm / restore stamp.
-    @State private var confirmations: [String: Int] = [:]
     @AccessibilityFocusState private var calendarFocused: Bool
     private let skipNetworkLoad: Bool
     private let onOpenImport: (() -> Void)?
@@ -156,8 +155,8 @@ struct HomeView: View {
             .onChange(of: library.loadState) { _, state in
                 if state != .loaded { plans.dismiss(); progressToasts.dismiss(); plannedStartUndo = nil }
             }
-            // The private club room's clubs (`ClubsStore` keeps a 60 s window, so a revisit costs nothing).
-            .task(id: "\(home.privacyEpoch)|\(home.bundle?.homeRevision ?? -1)") {
+            // The private club room's clubs (`ClubsStore` keeps a 120 s window, decoupled from `homeRevision`).
+            .task(id: home.privacyEpoch) {
                 guard !skipNetworkLoad else { return }
                 await clubs.refreshMyClubsIfStale()
             }
@@ -196,8 +195,9 @@ struct HomeView: View {
 
     @ViewBuilder
     private func homeFeedStack(proxy: ScrollViewProxy) -> some View {
+        let snapshot = makeDerivedSnapshot()
         LazyVStack(alignment: .leading, spacing: 12) {
-            mediumSwitch
+            mediumSwitch(snapshot: snapshot)
             importRecoveryBanner
             if let conflict = library.progressConflict {
                 KuroProgressConflictBanner(
@@ -217,7 +217,7 @@ struct HomeView: View {
                     }
                 )
             }
-            shelfBody(proxy: proxy)
+            shelfBody(proxy: proxy, snapshot: snapshot)
             if showsFooter {
                 // The page footer, last in the scroll content (PROTOTYPE_SPEC.md §4 "Footer"),
                 // on the paper feed's side padding.
@@ -232,7 +232,7 @@ struct HomeView: View {
         .kuroReadableWidth()
     }
 
-    private var refreshAction: (@MainActor @Sendable () async -> Void)? {
+    private var refreshAction: (@MainActor @Sendable () async -> Bool)? {
         guard !skipNetworkLoad else { return nil }
         return { await performRefresh() }
     }
@@ -245,13 +245,14 @@ struct HomeView: View {
         }
     }
 
-    private func performRefresh() async {
+    private func performRefresh() async -> Bool {
         await home.drain()
         async let homeLoad: Void = home.load()
         async let scheduleLoad = releases.loadSchedule(force: true)
         async let clubsLoad: Void = clubs.refreshMyClubsIfStale()
         async let libraryLoad: Void? = try? library.refresh()
         _ = await (homeLoad, scheduleLoad, clubsLoad, libraryLoad)
+        return home.loadState == .loaded && home.statusMessage == nil && !home.failureIsOffline
     }
 
     // MARK: State
@@ -265,9 +266,8 @@ struct HomeView: View {
         // The new account's schedule is not known yet: "Checking dates", never "Nothing scheduled".
         scheduleChecked = skipNetworkLoad
         inProgressPages = [:]; pagingForInProgress = false
-        confirmations = [:]
+        cardFeedback.reset()
         starterPlanHold = false
-        startingPlannedIds.removeAll()
         plannedStartUndo = nil
         plans.dismiss()
         progressToasts.dismiss()
@@ -304,6 +304,9 @@ struct HomeView: View {
         #endif
         await home.load()
         await home.drain()
+        if home.loadState == .loaded && home.statusMessage == nil && !home.failureIsOffline {
+            freshness?.markLoaded(.home)
+        }
         _ = try? await imports.discoverPendingImports()
     }
 
@@ -417,38 +420,174 @@ struct HomeView: View {
         }
     }
 
+    // MARK: Single-pass derived snapshot
+
+    private struct CardSnapshot {
+        let keyState: KeyState
+        let availableUnits: Int?
+        let hasNewUnit: Bool
+        let nextRelease: ReleaseScheduleItem?
+    }
+
+    private struct DerivedSnapshot {
+        let activeByMediaId: [Int: HomeCard]
+        let split: HomeShelfPartition
+        let hiatusSplit: (active: [HomeCard], onHiatus: [HomeCard])
+        let orderedManga: [HomeCard]
+        let animeLanes: (scenes: [HomeCard], alsoWatching: [HomeCard])
+        let leadOverride: HomeCard?
+        let cardSnapshots: [Int: CardSnapshot]
+        let scheduleItems: [ReleaseScheduleItem]
+        let opening: (available: Int, caughtUp: Bool)
+        let topologySignature: [Int]
+
+        func metrics(for card: HomeCard) -> CardSnapshot? {
+            cardSnapshots[card.mediaId]
+        }
+    }
+
+    private func makeDerivedSnapshot() -> DerivedSnapshot {
+        let active = home.bundle?.active ?? []
+        var byId: [Int: HomeCard] = [:]
+        byId.reserveCapacity(active.count)
+        for card in active where byId[card.mediaId] == nil {
+            byId[card.mediaId] = card
+        }
+
+        let now = Date()
+        let copy = ReleaseCopy.current(now: now)
+        let baseSchedule = releases.scheduleItems(for: mediumKind, now: now)
+        let coveredIds = Set(baseSchedule.map(\.mediaId))
+        let fallbacks = active.compactMap { card -> ReleaseScheduleItem? in
+            guard !coveredIds.contains(card.mediaId) else { return nil }
+            let eligible = HomeShelfPolicy.isInProgress(listType: card.listType)
+                || card.listType.uppercased() == "PLANNING"
+                || HomeShelfPolicy.isPaused(listType: card.listType)
+            guard eligible else { return nil }
+            return cardFallbackRelease(card, now: now)
+        }
+        let mergedSchedule = fallbacks.isEmpty ? baseSchedule : (baseSchedule + fallbacks)
+
+        let split = HomeShelfPolicy.partition(active)
+        var cardSnapshots: [Int: CardSnapshot] = [:]
+        cardSnapshots.reserveCapacity(active.count)
+
+        for card in active {
+            let key = MediaKey(kind: mediumKind, id: card.mediaId)
+            let directNext = releases.nextRelease(for: key, now: now)
+            let unitCandidates: [ReleaseScheduleItem]
+            let keyRows = releases.scheduleItems(for: key, now: now)
+            if let directNext {
+                unitCandidates = [directNext] + keyRows
+            } else {
+                unitCandidates = keyRows
+            }
+            let scheduleNext = HomeShelfPolicy.nextUnitNumber(unitCandidates, medium: mediumKind)
+            let total = mediumKind == .manga ? card.chapters : card.episodes
+            let nextUnit = scheduleNext ?? (mediumKind == .anime ? card.nextEpisodeNumber : nil)
+            let policyUnits = HomeShelfPolicy.availableUnits(catalogueStatus: card.catalogueStatus, total: total, nextUnit: nextUnit)
+            let available: Int?
+            if mediumKind == .manga, let latest = card.latestChapter, latest > 0 {
+                let latestFloor = Int(floor(latest))
+                let capped = total.map { min($0, latestFloor) } ?? latestFloor
+                available = max(policyUnits ?? 0, capped)
+            } else {
+                available = policyUnits
+            }
+
+            let progress = home.displayedProgress(for: card)
+            let label = home.displayedProgressLabel(
+                medium: home.medium,
+                mediaId: card.mediaId,
+                serverLabel: card.progressLabel,
+                lifecycleId: UUID(uuidString: card.lifecycleId)
+            ) ?? String(progress)
+            let caughtUp = HomeShelfPolicy.homeKeyCaughtUp(progress: progress, total: total, available: available)
+            let unitId = home.displayedUnitId(
+                medium: home.medium,
+                mediaId: card.mediaId,
+                serverUnitId: card.unitId,
+                lifecycleId: UUID(uuidString: card.lifecycleId)
+            )
+            let state = KeyState(
+                progress: progress,
+                label: label,
+                cap: total,
+                caughtUp: caughtUp,
+                needsChoice: unitId != nil || Int(label) != progress
+            )
+            let hasNew = HomeShelfPolicy.hasNewUnit(
+                progress: progress,
+                available: available,
+                catalogueStatus: card.catalogueStatus
+            )
+            let nextRel = (directNext ?? cardFallbackRelease(card, now: now)).flatMap { copy.isAhead($0) ? $0 : nil }
+            cardSnapshots[card.mediaId] = CardSnapshot(
+                keyState: state,
+                availableUnits: available,
+                hasNewUnit: hasNew,
+                nextRelease: nextRel
+            )
+        }
+
+        let hiatusSplit = mediumKind == .manga
+            ? HomeShelfPolicy.splitHiatusCards(split.inProgress)
+            : (active: split.inProgress, onHiatus: [])
+
+        let animeLanes: (scenes: [HomeCard], alsoWatching: [HomeCard])
+        let orderedManga: [HomeCard]
+        if mediumKind == .anime {
+            animeLanes = HomeShelfPolicy.prioritizedScenes(
+                split.inProgress,
+                hasNewUnit: { cardSnapshots[$0.mediaId]?.hasNewUnit ?? false },
+                isCaughtUp: { cardSnapshots[$0.mediaId]?.keyState.caughtUp ?? false }
+            )
+            orderedManga = []
+        } else {
+            animeLanes = ([], [])
+            let primaryManga = hiatusSplit.active.isEmpty ? hiatusSplit.onHiatus : hiatusSplit.active
+            orderedManga = HomeShelfPolicy.prioritizedInProgress(
+                primaryManga,
+                hasNewUnit: { cardSnapshots[$0.mediaId]?.hasNewUnit ?? false },
+                isCaughtUp: { cardSnapshots[$0.mediaId]?.keyState.caughtUp ?? false }
+            )
+        }
+
+        let leadOverride = mediumKind == .anime ? animeLanes.scenes.first : orderedManga.first
+        let openingEntries = split.inProgress.map { card in
+            HomeShelfPolicy.OpeningEntry(
+                progress: cardSnapshots[card.mediaId]?.keyState.progress ?? home.displayedProgress(for: card),
+                available: cardSnapshots[card.mediaId]?.availableUnits,
+                catalogueStatus: card.catalogueStatus
+            )
+        }
+        let openingResult = HomeShelfPolicy.opening(openingEntries)
+        let topology = split.inProgress.map(\.mediaId) + split.planned.map(\.mediaId)
+
+        return DerivedSnapshot(
+            activeByMediaId: byId,
+            split: split,
+            hiatusSplit: hiatusSplit,
+            orderedManga: orderedManga,
+            animeLanes: animeLanes,
+            leadOverride: leadOverride,
+            cardSnapshots: cardSnapshots,
+            scheduleItems: mergedSchedule,
+            opening: (openingResult.newUnits, openingResult.nothingNew),
+            topologySignature: topology
+        )
+    }
+
     // MARK: Medium switch (prototype Poster switch; LANE_AMENDMENTS 7)
 
-    /// The prototype's switch (`KuroPosterMediumSwitch`, shared with Taste): the selected word shows the
-    /// lead title's artwork clipped into its letters with a contrast floor (`HomeMediumWordInk`), so it
-    /// never reads lighter than the unselected word. A new account has no lead title: the word shows its
-    /// first starter pick, as Taste does (one rule for both pages); the invitation (this medium empty,
-    /// the other occupied) shows the mountain behind it.
-    private var mediumSwitch: some View {
-        let split = HomeShelfPolicy.partition(home.bundle?.active ?? [])
-        let leadOverride: HomeCard? = {
-            if mediumKind == .anime {
-                return HomeShelfPolicy.prioritizedScenes(
-                    split.inProgress,
-                    hasNewUnit: { hasNewUnit($0) },
-                    isCaughtUp: { keyState($0).caughtUp }
-                ).scenes.first
-            }
-            let hiatusSplit = HomeShelfPolicy.splitHiatusCards(split.inProgress)
-            let primaryManga = hiatusSplit.active.isEmpty ? hiatusSplit.onHiatus : hiatusSplit.active
-            return HomeShelfPolicy.prioritizedInProgress(
-                primaryManga,
-                hasNewUnit: { hasNewUnit($0) },
-                isCaughtUp: { keyState($0).caughtUp }
-            ).first
-        }()
-        return KuroPosterMediumSwitch(selection: mediumKind, contentWidth: contentWidth,
+    private func mediumSwitch(snapshot: DerivedSnapshot) -> some View {
+        KuroPosterMediumSwitch(selection: mediumKind, contentWidth: contentWidth,
                                       onSelect: { home.selectMedium($0 == .manga ? "manga" : "anime") }) {
             if showsNewAccount {
                 KuroArtWordFill(raw: newAccountArt[mediumKind])
             } else {
                 HomePagePictureFill(fallback: shelfScene == .invitation ? .mountain : .solid,
-                                    leadOverride: leadOverride)
+                                    leadOverride: snapshot.leadOverride)
             }
         }
     }
@@ -456,19 +595,19 @@ struct HomeView: View {
     // MARK: Shelf
 
     @ViewBuilder
-    private func shelfBody(proxy: ScrollViewProxy) -> some View {
+    private func shelfBody(proxy: ScrollViewProxy, snapshot: DerivedSnapshot) -> some View {
         let origin = actionScope.capture(session: libraryActions.accountSession)
         let renderedMedium = home.medium
         switch home.loadState {
         case .idle, .loading:
             if home.bundle != nil {
-                loadedShelf(proxy: proxy, origin: origin, renderedMedium: renderedMedium)
+                loadedShelf(proxy: proxy, origin: origin, renderedMedium: renderedMedium, snapshot: snapshot)
             } else {
                 loadingShelf
             }
         case .failed(let message):
             if home.bundle != nil {
-                loadedShelf(proxy: proxy, origin: origin, renderedMedium: renderedMedium)
+                loadedShelf(proxy: proxy, origin: origin, renderedMedium: renderedMedium, snapshot: snapshot)
                 KuroStateView(home.failureIsOffline ? .offline(hasCachedContent: true) : .failed(hasCachedContent: true),
                               layout: .inline) {
                     perform(origin: origin) { await home.load() }
@@ -480,12 +619,17 @@ struct HomeView: View {
                 }
             }
         case .loaded:
-            loadedShelf(proxy: proxy, origin: origin, renderedMedium: renderedMedium)
+            loadedShelf(proxy: proxy, origin: origin, renderedMedium: renderedMedium, snapshot: snapshot)
         }
     }
 
     @ViewBuilder
-    private func loadedShelf(proxy: ScrollViewProxy, origin: AccountActionScope.Ticket?, renderedMedium: String) -> some View {
+    private func loadedShelf(
+        proxy: ScrollViewProxy,
+        origin: AccountActionScope.Ticket?,
+        renderedMedium: String,
+        snapshot: DerivedSnapshot
+    ) -> some View {
         if showsNewAccount {
             newAccountShelf
         } else if shelfScene == .invitation {
@@ -499,7 +643,7 @@ struct HomeView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, KuroDesignSpacing.sm)
         } else {
-            populatedShelf(proxy: proxy, origin: origin)
+            populatedShelf(proxy: proxy, origin: origin, snapshot: snapshot)
             shelfStatus(origin: origin, renderedMedium: renderedMedium)
         }
     }
@@ -541,8 +685,12 @@ struct HomeView: View {
         "\(home.medium)|\(home.bundle?.homeRevision ?? -1)"
     }
 
-    private func populatedShelf(proxy: ScrollViewProxy, origin: AccountActionScope.Ticket?) -> some View {
-        let split = HomeShelfPolicy.partition(home.bundle?.active ?? [])
+    private func populatedShelf(
+        proxy: ScrollViewProxy,
+        origin: AccountActionScope.Ticket?,
+        snapshot: DerivedSnapshot
+    ) -> some View {
+        let split = snapshot.split
         let scene = shelfScene
         // The Home page mixes titles in progress and planned ones (most recently updated first): after
         // an import page 1 can hold only planned titles while the Library has one in progress. Home
@@ -552,18 +700,18 @@ struct HomeView: View {
             pagesFetched: inProgressPages[inProgressPagesKey] ?? 0)
         let awaitingInProgress = split.inProgress.isEmpty && scene == .inProgress
             && (wantsPage || pagingForInProgress) && !skipNetworkLoad
-        let opening = openingState(split.inProgress)
+        let opening = snapshot.opening
         // Coming up and the calendar appear only for real upcoming dates (or a retryable failure):
         // titles in progress alone never raise an empty "Nothing scheduled" glance (2026-11-20).
         let showComingUp = HomeCalendarPresentation.showsComingUp(
-            items: scheduleItems, copy: ReleaseCopy.current(), offline: !network.isConnected, coverage: scheduleCoverage)
-        let showCalendar = !scheduleItems.isEmpty || !(home.bundle?.pending.isEmpty ?? true)
+            items: snapshot.scheduleItems, copy: ReleaseCopy.current(), offline: !network.isConnected, coverage: scheduleCoverage)
+        let showCalendar = !snapshot.scheduleItems.isEmpty || !(home.bundle?.pending.isEmpty ?? true)
         return VStack(alignment: .leading, spacing: KuroDesignSpacing.lg) {
             // The prototype's opening block: glance, 12, opening line, then 18 to the feed; the
             // caught-up quiet card opens the feed with 20 under it.
             VStack(alignment: .leading, spacing: 12) {
                 if showComingUp {
-                    comingUpLine(proxy: proxy)
+                    comingUpLine(proxy: proxy, snapshot: snapshot)
                 }
                 if !split.inProgress.isEmpty {
                     HomeOpeningLineView(
@@ -577,30 +725,18 @@ struct HomeView: View {
                             .padding(.bottom, 8)
                     }
                     if mediumKind == .anime {
-                        let lanes = HomeShelfPolicy.prioritizedScenes(
-                            split.inProgress,
-                            hasNewUnit: { hasNewUnit($0) },
-                            isCaughtUp: { keyState($0).caughtUp }
-                        )
-                        animeScenes(lanes.scenes)
-                        animeAlsoWatching(lanes.alsoWatching)
+                        animeScenes(snapshot.animeLanes.scenes, snapshot: snapshot)
+                        animeAlsoWatching(snapshot.animeLanes.alsoWatching, snapshot: snapshot)
                     } else if containerSize.width > 0 {
-                        let hiatusSplit = HomeShelfPolicy.splitHiatusCards(split.inProgress)
-                        let primaryManga = hiatusSplit.active.isEmpty ? hiatusSplit.onHiatus : hiatusSplit.active
-                        let orderedManga = HomeShelfPolicy.prioritizedInProgress(
-                            primaryManga,
-                            hasNewUnit: { hasNewUnit($0) },
-                            isCaughtUp: { keyState($0).caughtUp }
-                        )
                         // The manga activity stage has no top margin: the covers start 21 pt under the
                         // opening row (the stack's 12 plus the opening's 6 and the line box).
-                        mangaLeaves(orderedManga)
+                        mangaLeaves(snapshot.orderedManga, snapshot: snapshot)
                     } else {
                         // Covers are sized from the measured column: wait for the first measurement.
                         sceneLoadingShape
                     }
                 } else if !awaitingInProgress && !split.planned.isEmpty {
-                    plannedStageView(split.planned, proxy: proxy)
+                    plannedStageView(split.planned, proxy: proxy, snapshot: snapshot)
                 }
             }
             if split.inProgress.isEmpty, awaitingInProgress {
@@ -617,7 +753,7 @@ struct HomeView: View {
                        cards: split.paused, state: KuroLocale.text("paused", "pausiert"),
                        allowStart: false, proxy: proxy)
             if mediumKind == .manga {
-                let hiatusSplit = HomeShelfPolicy.splitHiatusCards(split.inProgress)
+                let hiatusSplit = snapshot.hiatusSplit
                 if !hiatusSplit.active.isEmpty, !hiatusSplit.onHiatus.isEmpty {
                     quietShelf(sectionKey: "hiatus", title: KuroLocale.text("On hiatus", "Auf Hiatus"),
                                cards: hiatusSplit.onHiatus, state: KuroLocale.text("on hiatus", "auf Hiatus"),
@@ -628,10 +764,11 @@ struct HomeView: View {
                        cards: split.saved, state: nil, allowStart: false, proxy: proxy)
             moreTitlesButton(origin: origin)
             if showCalendar {
-                calendarSection
+                calendarSection(snapshot: snapshot)
             }
             clubSection(origin: origin)
         }
+        .kuroAnimation(KuroMotion.settle, value: snapshot.topologySignature)
         .task(id: "\(inProgressPagesKey)|\(home.bundle?.nextCursor ?? "")|\(split.inProgress.isEmpty)|\(scene == .inProgress)") {
             guard !skipNetworkLoad else { return }
             let key = inProgressPagesKey
@@ -794,7 +931,7 @@ struct HomeView: View {
 
     // MARK: Planned-only Poster Home Stage
 
-    private func plannedStageView(_ planned: [HomeCard], proxy: ScrollViewProxy) -> some View {
+    private func plannedStageView(_ planned: [HomeCard], proxy: ScrollViewProxy, snapshot: DerivedSnapshot) -> some View {
         let plannedExpanded = folds.binding(page: "home:\(home.medium)", section: "planned-stage")
         return Group {
             HomeOpeningLineView(
@@ -808,7 +945,7 @@ struct HomeView: View {
                 let stage = HomeShelfPolicy.plannedStage(planned)
                 VStack(alignment: .leading, spacing: 18) {
                     ForEach(stage.scenes) { card in
-                        plannedAnimeScene(card)
+                        plannedAnimeScene(card, snapshot: snapshot)
                     }
                 }
                 let gridCards = stage.grid + (plannedExpanded.wrappedValue ? stage.overflow : [])
@@ -878,7 +1015,7 @@ struct HomeView: View {
         }
     }
 
-    private func plannedAnimeScene(_ card: HomeCard) -> some View {
+    private func plannedAnimeScene(_ card: HomeCard, snapshot: DerivedSnapshot) -> some View {
         let names = clubNames(card)
         let fact: HomeSceneFact? = names.isEmpty ? nil : .club(names: Array(names.prefix(2)))
         let zID = zoomID(surface: "planned-scene", card: card)
@@ -891,7 +1028,7 @@ struct HomeView: View {
             fact: fact,
             compact: compactColumn,
             zoomSourceID: zID,
-            nextRelease: nextReleaseForCard(card),
+            nextRelease: snapshot.metrics(for: card)?.nextRelease,
             onOpen: { open(card, zoomSourceID: zID) },
             onSeason: { routes.openPage(HomeSeasonJourney.page(for: card)) },
             onClub: { open(card, zoomSourceID: zID) }
@@ -961,7 +1098,7 @@ struct HomeView: View {
         // The title's next release first, then its other rows still ahead (soonest first), so a
         // volume or season row never decides how many chapters or episodes are out.
         let candidates = [releases.nextRelease(for: key)].compactMap { $0 }
-            + releases.scheduleItems(for: mediumKind).filter { $0.key == key }
+            + releases.scheduleItems(for: key)
         let scheduleNext = HomeShelfPolicy.nextUnitNumber(candidates, medium: mediumKind)
         let nextUnit = scheduleNext ?? (mediumKind == .anime ? card.nextEpisodeNumber : nil)
         let policyUnits = HomeShelfPolicy.availableUnits(catalogueStatus: card.catalogueStatus, total: total, nextUnit: nextUnit)
@@ -1043,18 +1180,18 @@ struct HomeView: View {
         HomeShelfPolicy.clubNames(home.bundle?.club.items ?? [], mediaId: card.mediaId, medium: home.medium)
     }
 
-    private func animeScenes(_ cards: [HomeCard]) -> some View {
+    private func animeScenes(_ cards: [HomeCard], snapshot: DerivedSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            ForEach(cards) { card in animeScene(card) }
+            ForEach(cards) { card in animeScene(card, snapshot: snapshot) }
         }
     }
 
-    private func animeScene(_ card: HomeCard) -> some View {
+    private func animeScene(_ card: HomeCard, snapshot: DerivedSnapshot) -> some View {
         let origin = actionScope.capture(session: libraryActions.accountSession)
-        let state = keyState(card)
-        let units = availableUnits(card)
+        let cardSnap = snapshot.metrics(for: card)
+        let state = cardSnap?.keyState ?? keyState(card)
         let fact = HomeSceneFact.make(
-            hasNew: HomeShelfPolicy.hasNewUnit(progress: state.progress, available: units, catalogueStatus: card.catalogueStatus),
+            hasNew: cardSnap?.hasNewUnit ?? false,
             // The same rule as the key and the readout, so the card never says "Up to date" beside a +1.
             knownCaughtUp: state.caughtUp,
             clubNames: clubNames(card), medium: mediumKind)
@@ -1068,7 +1205,7 @@ struct HomeView: View {
             fact: fact,
             compact: compactColumn,
             zoomSourceID: zID,
-            nextRelease: nextReleaseForCard(card),
+            nextRelease: cardSnap?.nextRelease,
             onSetStatus: { status in setCardStatus(card, to: status, origin: origin) },
             onEdit: { editCard(card) },
             onOpen: { open(card, zoomSourceID: zID) },
@@ -1076,18 +1213,18 @@ struct HomeView: View {
             onSeason: { routes.openPage(HomeSeasonJourney.page(for: card)) },
             onClub: { open(card, zoomSourceID: zID) }
         ) {
-            advanceKey(card, style: .light, onArt: true)
+            advanceKey(card, style: .light, onArt: true, precomputedState: state)
         }
     }
 
     @ViewBuilder
-    private func animeAlsoWatching(_ cards: [HomeCard]) -> some View {
+    private func animeAlsoWatching(_ cards: [HomeCard], snapshot: DerivedSnapshot) -> some View {
         if !cards.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 HomeAlsoWatchingHeading(count: cards.count, medium: mediumKind)
                 HomeAlsoWatchingGrid(compact: compactColumn) {
                     ForEach(cards) { card in
-                        let state = keyState(card)
+                        let state = snapshot.metrics(for: card)?.keyState ?? keyState(card)
                         let zID = zoomID(surface: "also", card: card)
                         HomeAlsoWatchingTile(
                             title: card.title,
@@ -1099,7 +1236,7 @@ struct HomeView: View {
                             zoomSourceID: zID,
                             onOpen: { open(card, zoomSourceID: zID) }
                         ) {
-                            advanceKey(card, style: .material(material(card)), onArt: false)
+                            advanceKey(card, style: .material(material(card)), onArt: false, precomputedState: state)
                         }
                     }
                 }
@@ -1112,14 +1249,22 @@ struct HomeView: View {
 
     // MARK: Manga ("Now reading" leaves: equal covers, the chapter count and the solid manga key)
 
-    private func mangaLeaves(_ cards: [HomeCard]) -> some View {
+    private func mangaLeaves(_ cards: [HomeCard], snapshot: DerivedSnapshot) -> some View {
         let origin = actionScope.capture(session: libraryActions.accountSession)
         return HomeMangaLeaves(cards: cards, containerWidth: contentWidth,
-                               readout: { card in mangaReadout(card) },
+                               readout: { card in
+                                   let state = snapshot.metrics(for: card)?.keyState ?? keyState(card)
+                                   return HomeMangaLeafReadout(
+                                       label: state.label,
+                                       caughtUp: state.caughtUp,
+                                       spoken: progressSpoken(card, state: state),
+                                       outNow: mangaLeafOutNow(card, progress: state.progress)
+                                   )
+                               },
                                onOpen: { open($0) },
                                onSetStatus: { card, status in setCardStatus(card, to: status, origin: origin) },
                                onEdit: { card in editCard(card) }) { card in
-            advanceKey(card, style: .dark)
+            advanceKey(card, style: .dark, precomputedState: snapshot.metrics(for: card)?.keyState)
         }
     }
 
@@ -1150,9 +1295,6 @@ struct HomeView: View {
             plans.dismiss()
             let label = DiscoverPlanKey.menuChoiceTitle(status, kind: renderedKind, german: german)
             progressToasts.show("\(card.title): \(label)", undo: nil)
-            if !skipNetworkLoad {
-                await home.load()
-            }
         }
     }
 
@@ -1260,10 +1402,15 @@ struct HomeView: View {
     /// ✓ with no face. After a durable save (the displayed progress rose) the key plays its confirm /
     /// restore stamp; a refused or failed advance never stamps.
     @ViewBuilder
-    private func advanceKey(_ card: HomeCard, style: KuroAdvanceKey.Style, onArt: Bool? = nil) -> some View {
+    private func advanceKey(
+        _ card: HomeCard,
+        style: KuroAdvanceKey.Style,
+        onArt: Bool? = nil,
+        precomputedState: KeyState? = nil
+    ) -> some View {
         let origin = actionScope.capture(session: libraryActions.accountSession)
         let renderedMedium = home.medium
-        let state = keyState(card)
+        let state = precomputedState ?? keyState(card)
         let phase: KuroAdvanceKey.Phase = state.needsChoice ? .needsChoice : (state.caughtUp ? .caughtUp : .advance)
         let label: String = {
             switch phase {
@@ -1286,8 +1433,13 @@ struct HomeView: View {
             // the solid #2b342e face is only the active +1 (`ref-home-quiet-manga-390.png`).
             HomeLeafCaughtUpKey(accessibilityText: label)
         } else {
-            KuroAdvanceKey(style: style, phase: phase, accessibilityText: label,
-                           confirmTrigger: confirmations[stampKey] ?? 0) {
+            HomeAdvanceKeyLeaf(
+                style: style,
+                phase: phase,
+                accessibilityText: label,
+                stampKey: stampKey,
+                feedback: cardFeedback
+            ) {
                 if state.needsChoice {
                     open(card)
                 } else {
@@ -1296,8 +1448,6 @@ struct HomeView: View {
                         let before = home.displayedProgress(for: card)
                         let account = libraryActions.accountSession.current
                         await home.advance(card)
-                        // The account can change during the save (`resetPresentationForAccount` clears the
-                        // stamps): stamp only for the same presentation, medium, and a raised count.
                         let current = actionScope.isCurrent(ticket, session: libraryActions.accountSession)
                         let sameMedium = home.medium == renderedMedium
                         guard current, sameMedium else { return }
@@ -1305,7 +1455,7 @@ struct HomeView: View {
                         reportAdvance(card, before: before, after: after, account: account)
                         guard HomeShelfPolicy.shouldStamp(before: before, after: after, ticketCurrent: current,
                                                           mediumUnchanged: sameMedium) else { return }
-                        confirmations[stampKey, default: 0] += 1
+                        cardFeedback.confirmations[stampKey, default: 0] += 1
                     }
                 }
             }
@@ -1370,18 +1520,21 @@ struct HomeView: View {
         let origin = actionScope.capture(session: libraryActions.accountSession)
         let renderedMedium = home.medium
         let cap = mediumKind == .manga ? card.chapters : card.episodes
-        let inFlight = startingPlannedIds.contains(card.mediaId)
-        let phase: KuroAdvanceKey.Phase = inFlight ? .pending : .advance
         let label = mediumKind == .manga
             ? KuroLocale.text("Start reading \(card.title) at chapter 1", "\(card.title) ab Kapitel 1 starten")
             : KuroLocale.text("Start watching \(card.title) at episode 1", "\(card.title) ab Folge 1 starten")
         let stampKey = confirmationKey(card)
-        KuroAdvanceKey(style: style, phase: phase, accessibilityText: label,
-                       confirmTrigger: confirmations[stampKey] ?? 0) {
-            guard !startingPlannedIds.contains(card.mediaId) else { return }
-            startingPlannedIds.insert(card.mediaId)
+        HomePlannedStartKeyLeaf(
+            style: style,
+            accessibilityText: label,
+            mediaId: card.mediaId,
+            stampKey: stampKey,
+            feedback: cardFeedback
+        ) {
+            guard !cardFeedback.startingPlannedIds.contains(card.mediaId) else { return }
+            cardFeedback.startingPlannedIds.insert(card.mediaId)
             performTicketed(origin: origin) { ticket in
-                defer { startingPlannedIds.remove(card.mediaId) }
+                defer { cardFeedback.startingPlannedIds.remove(card.mediaId) }
                 guard home.medium == renderedMedium else { return }
                 let key = MediaKey(kind: mediumKind, id: card.mediaId)
                 let entry = library.entry(for: key)
@@ -1399,16 +1552,13 @@ struct HomeView: View {
                     return
                 }
                 KuroAccessibility.successHaptic()
-                confirmations[stampKey, default: 0] += 1
+                cardFeedback.confirmations[stampKey, default: 0] += 1
                 let caughtUp = cap.map { target >= $0 } ?? false
                 let message = HomeProgressToastCopy.message(caughtUp ? .caughtUp : .saved, german: KuroLocale.isGerman)
                 plans.dismiss()
                 progressToasts.show(message, undo: nil)
                 if let toastId = progressToasts.toast?.id {
                     plannedStartUndo = (toastId: toastId, change: change, medium: renderedMedium, key: key)
-                }
-                if !skipNetworkLoad {
-                    await home.load()
                 }
             }
         }
@@ -1463,9 +1613,6 @@ struct HomeView: View {
                   home.medium == undo.medium else { return }
             progressToasts.show(HomeProgressToastCopy.message(outcome.error == nil ? .undone : .failed,
                                                               german: KuroLocale.isGerman), undo: nil)
-            if outcome.error == nil, !skipNetworkLoad {
-                await home.load()
-            }
         }
     }
 
@@ -1602,9 +1749,9 @@ struct HomeView: View {
     }
 
     /// The row's cover: the schedule's own, else the matching Home card's (fallback rows carry none).
-    private func coverURL(for item: ReleaseScheduleItem) -> String? {
+    private func coverURL(for item: ReleaseScheduleItem, snapshot: DerivedSnapshot) -> String? {
         if let own = item.coverImage, !own.isEmpty { return own }
-        let card = home.bundle?.active.first { $0.mediaId == item.mediaId }
+        let card = snapshot.activeByMediaId[item.mediaId]
         return card?.coverImage ?? card?.bannerImage
     }
 
@@ -1614,19 +1761,19 @@ struct HomeView: View {
     }
 
     @ViewBuilder
-    private func comingUpLine(proxy: ScrollViewProxy) -> some View {
-        let items = scheduleItems
+    private func comingUpLine(proxy: ScrollViewProxy, snapshot: DerivedSnapshot) -> some View {
+        let items = snapshot.scheduleItems
         let hasInstant = !skipNetworkLoad && items.contains { $0.effectivePrecision == .instant && $0.releaseAt != nil }
         if hasInstant {
             TimelineView(.everyMinute) { context in
-                comingUpLineContent(items: items, copy: ReleaseCopy.current(now: context.date), proxy: proxy)
+                comingUpLineContent(items: items, copy: ReleaseCopy.current(now: context.date), proxy: proxy, snapshot: snapshot)
             }
         } else {
-            comingUpLineContent(items: items, copy: ReleaseCopy.current(), proxy: proxy)
+            comingUpLineContent(items: items, copy: ReleaseCopy.current(), proxy: proxy, snapshot: snapshot)
         }
     }
 
-    private func comingUpLineContent(items: [ReleaseScheduleItem], copy: ReleaseCopy, proxy: ScrollViewProxy) -> some View {
+    private func comingUpLineContent(items: [ReleaseScheduleItem], copy: ReleaseCopy, proxy: ScrollViewProxy, snapshot: DerivedSnapshot) -> some View {
         let offline = !network.isConnected
         let coverage = scheduleCoverage
         let summary = HomeGlanceSummary.make(items: items, copy: copy, offline: offline, coverage: coverage,
@@ -1635,7 +1782,7 @@ struct HomeView: View {
             && HomeCalendarPresentation.offersRetry(items: items, copy: copy, offline: offline, coverage: coverage)
         let origin = actionScope.capture(session: libraryActions.accountSession)
         let glance = HomeComingUpGlance(summary: summary, compact: compactColumn) { item in
-            coverURL(for: item).flatMap(URL.init(string:))
+            coverURL(for: item, snapshot: snapshot).flatMap(URL.init(string:))
         }
         return VStack(alignment: .leading, spacing: KuroDesignSpacing.xs) {
             if summary.linksToCalendar {
@@ -1675,14 +1822,14 @@ struct HomeView: View {
     /// in-place loading shape): an empty schedule is said once, by Coming up, never again under a
     /// second heading. The glance scrolls here and moves VoiceOver focus to it.
     @ViewBuilder
-    private var calendarSection: some View {
-        let groups = HomeCalendarPresentation.groups(scheduleItems, copy: ReleaseCopy.current())
+    private func calendarSection(snapshot: DerivedSnapshot) -> some View {
+        let groups = HomeCalendarPresentation.groups(snapshot.scheduleItems, copy: ReleaseCopy.current())
         let coverage = scheduleCoverage
         if !groups.isEmpty || HomeCalendarCard.showsLoading(groups: groups, coverage: coverage) {
             HomeCalendarCard(groups: groups, coverage: coverage,
-                             coverFor: { coverURL(for: $0) },
-                             titleFor: { item in home.bundle?.active.first { $0.mediaId == item.mediaId }?.title ?? "" },
-                             seasonFor: { item in seasonPrefix(for: item) },
+                             coverFor: { coverURL(for: $0, snapshot: snapshot) },
+                             titleFor: { item in snapshot.activeByMediaId[item.mediaId]?.title ?? "" },
+                             seasonFor: { item in seasonPrefix(for: item, snapshot: snapshot) },
                              medium: mediumKind,
                              liveCountdown: !skipNetworkLoad)
                 // 32 pt above the heading (the shelf's 24 pt spacing plus 8).
@@ -1696,9 +1843,9 @@ struct HomeView: View {
 
     /// "S2" for an anime row whose title's season number Home holds (the card's ladder section);
     /// nil for manga and when the number is unknown (never "S1" by default).
-    private func seasonPrefix(for item: ReleaseScheduleItem) -> String? {
+    private func seasonPrefix(for item: ReleaseScheduleItem, snapshot: DerivedSnapshot) -> String? {
         guard item.medium == .anime,
-              let card = home.bundle?.active.first(where: { $0.mediaId == item.mediaId }),
+              let card = snapshot.activeByMediaId[item.mediaId],
               let tab = HomeSeasonTab.make(card), tab.word != nil else { return nil }
         return "S\(tab.number)"
     }
@@ -1772,15 +1919,7 @@ struct HomeView: View {
 
     @ViewBuilder
     private func cover(_ raw: String?) -> some View {
-        if let raw, let url = URL(string: raw) {
-            KuroCachedAsyncImage(url: url, maxPixelSize: 800) { phase in
-                if case .success(let image) = phase {
-                    image.resizable().scaledToFill()
-                } else {
-                    Color.kuroMissingArt
-                }
-            }
-        } else {
+        KuroMediaFrame(url: raw.flatMap(URL.init(string:)), maxPixelSize: 800) {
             Color.kuroMissingArt
         }
     }
@@ -1791,6 +1930,58 @@ struct HomeView: View {
 enum HomeFeedInsets {
     static let feed: CGFloat = 2
     static let room: CGFloat = -3
+}
+
+/// Leaf-isolated confirm/pending state so tapping +1 or +Start never invalidates `HomeView.body`.
+@MainActor
+@Observable
+private final class HomeCardFeedbackState {
+    var startingPlannedIds: Set<Int> = []
+    var confirmations: [String: Int] = [:]
+
+    func reset() {
+        startingPlannedIds.removeAll()
+        confirmations.removeAll()
+    }
+}
+
+private struct HomeAdvanceKeyLeaf: View {
+    let style: KuroAdvanceKey.Style
+    let phase: KuroAdvanceKey.Phase
+    let accessibilityText: String
+    let stampKey: String
+    let feedback: HomeCardFeedbackState
+    let action: () -> Void
+
+    var body: some View {
+        KuroAdvanceKey(
+            style: style,
+            phase: phase,
+            accessibilityText: accessibilityText,
+            confirmTrigger: feedback.confirmations[stampKey] ?? 0,
+            action: action
+        )
+    }
+}
+
+private struct HomePlannedStartKeyLeaf: View {
+    let style: KuroAdvanceKey.Style
+    let accessibilityText: String
+    let mediaId: Int
+    let stampKey: String
+    let feedback: HomeCardFeedbackState
+    let action: () -> Void
+
+    var body: some View {
+        let inFlight = feedback.startingPlannedIds.contains(mediaId)
+        KuroAdvanceKey(
+            style: style,
+            phase: inFlight ? .pending : .advance,
+            accessibilityText: accessibilityText,
+            confirmTrigger: feedback.confirmations[stampKey] ?? 0,
+            action: action
+        )
+    }
 }
 
 /// Non-observable reference storage so 120 Hz vertical scroll updates never invalidate `HomeView.body`.
@@ -1805,7 +1996,7 @@ private struct HomeMediumScroll<Content: View>: View {
     let initialOffset: CGFloat
     var scrollToTopTick: Int = 0
     let onOffsetChange: (CGFloat) -> Void
-    var onRefresh: (@MainActor @Sendable () async -> Void)? = nil
+    var onRefresh: (@MainActor @Sendable () async -> Bool)? = nil
     @ViewBuilder let content: () -> Content
     @State private var position = ScrollPosition(edge: .top)
     @State private var restored = false
@@ -1834,7 +2025,7 @@ private struct HomeMediumScroll<Content: View>: View {
     private var baseScroll: some View {
         if let onRefresh {
             ScrollView { content() }
-                .refreshable { await onRefresh() }
+                .kuroRefreshable(surface: .home) { await onRefresh() }
         } else {
             ScrollView { content() }
         }
@@ -1880,8 +2071,8 @@ private struct HomeSeasonOverview: View {
     let card: HomeCard
     @Environment(HomeStore.self) private var home
     @Environment(\.kuroRoutes) private var routes
-    /// The compact bar's progress: the big title scrolling away brings the bar's title in.
-    @State private var collapse: CGFloat = 0
+    /// The compact bar's progress: isolated `@Observable` so 120 Hz scroll never invalidates `body`.
+    @State private var collapse = DetailCollapseState()
     @State private var detail: SeriesDetailBundle?
     @State private var failed = false
     /// The season read is not deployed (or answers another contract): seasons are not grouped yet.
@@ -1918,7 +2109,7 @@ private struct HomeSeasonOverview: View {
             .padding(KuroDesignSpacing.padding)
             .kuroReadableWidth()
         }
-        .kuroCollapseTracking($collapse, start: 0, distance: 44)
+        .kuroCollapseTracking(collapse, start: 0, distance: 44)
         // The chrome's bar sits over the top of the page: the content starts below it.
         .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: KuroJourneyChrome.barHeight) }
         .background(Color.kuroCanvasPage)
@@ -1947,7 +2138,7 @@ private struct HomeSeasonOverview: View {
         .onChange(of: home.privacyEpoch) { _, _ in detail = nil; failed = false; notGrouped = false }
         // ✕ (closes the journey) and Back when pushed; a visible grabber (N8). Full height: the titles
         // its rows push are detail pages.
-        .kuroJourneyChrome(title: card.title, collapseProgress: collapse)
+        .kuroJourneyChrome(title: card.title, collapse: collapse)
         .presentationDragIndicator(.visible)
     }
 
@@ -1968,14 +2159,14 @@ private struct HomeSeasonOverview: View {
         return Button { routes.openMedia(MediaRoute(kind: .anime, id: entry.mediaId)) } label: {
             HStack(spacing: 12) {
                 if let raw = entry.bannerImage ?? entry.coverImage, let url = URL(string: raw) {
-                    KuroCachedAsyncImage(url: url, maxPixelSize: 600) { phase in
-                        if case .success(let image) = phase { image.resizable().scaledToFill() }
-                        else { Color.kuroMissingArt }
+                    KuroMediaFrame(
+                        url: url,
+                        maxPixelSize: 600,
+                        shape: RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    ) {
+                        Color.kuroMissingArt
                     }
                     .frame(width: 96, height: 54)
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-                    .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(section.name)

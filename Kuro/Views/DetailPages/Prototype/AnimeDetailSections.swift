@@ -54,6 +54,8 @@ struct AnimeDetailContent {
     var trailerURL: URL? = nil
     /// Story tags split into spoiler-free and spoiler-gated themes (max 8 each).
     var tagSplit: CatalogStore.TitleTagSplit = .empty
+    /// Global streaming availability rows for inline `"Where to watch."` preview rendering.
+    var globalProviders: [ProviderAvailabilityProvider] = []
 }
 
 /// A credit row of "Behind the frames." (only rows with a real name exist).
@@ -105,6 +107,7 @@ struct AnimeDetailPage: View {
         self.preview = preview
         self._content = State(initialValue: preview ?? AnimeDetailContent())
         self._pending = State(initialValue: preview == nil ? DetailLoadPart.anime : [])
+        self._globalProviders = State(initialValue: preview?.globalProviders ?? [])
     }
 
     @Environment(CatalogStore.self) private var catalog
@@ -140,6 +143,9 @@ struct AnimeDetailPage: View {
     @State private var showVerdict = false
     @State private var showProviders = false
     @State private var watchLinks: ProviderLinkSnapshot?
+    @State private var globalProviders: [ProviderAvailabilityProvider]
+    @State private var providerSheetInitialScope: ProviderAvailabilityScope? = nil
+    @State private var providerSheetInitialLanguage: String? = nil
     @State private var actionScope = AccountActionScope()
     @State private var confirmTrigger = 0
     @State private var savingNext = false
@@ -254,10 +260,15 @@ struct AnimeDetailPage: View {
         clubs.clubActivityForMedia(mediaId: anime.id, mediaType: "ANIME")
     }
 
+    private var hasWhereToWatch: Bool {
+        !globalProviders.isEmpty || !(watchLinks?.all ?? []).isEmpty
+    }
+
     private var input: DetailInput {
         DetailInput(kind: .anime,
                     hasSynopsis: anime.hasMeaningfulSynopsis,
                     hasHook: hook != nil,
+                    hasWhereToWatch: hasWhereToWatch,
                     clubPeopleCount: clubPeople,
                     seasonCount: content.numbered.count + content.extras.count,
                     isTracked: entry != nil,
@@ -300,7 +311,7 @@ struct AnimeDetailPage: View {
                             kind: .anime,
                             nextUnit: nextUnit,
                             isAdvancing: savingNext,
-                            hasProviders: watchLinks?.primary != nil,
+                            hasProviders: watchLinks?.primary != nil || (!globalProviders.isEmpty && flags.isStreamingAvailabilityV1Enabled),
                             showsClub: !clubs.myClubs.isEmpty && guest?.isGuest != true,
                             german: german,
                             pillPaper: .kuroPaper,
@@ -374,7 +385,7 @@ struct AnimeDetailPage: View {
         .task(id: "\(anime.id)-\(reloadKey)") { await loadPage() }
         .task(id: "\(anime.id)-\(flags.isCreditsCastV1Enabled)-\(reloadKey)") { await loadCredits() }
         .task(id: "\(anime.id)-episodes-\(progress)-\(reloadKey)") { await loadEpisodes() }
-        .task(id: "\(anime.id)-links-\(progress)-\(reloadKey)") { await loadWatchLinks() }
+        .task(id: "\(anime.id)-links-\(progress)-\(availability.effectiveStreamingCountryCode)-\(reloadKey)") { await loadWatchLinks() }
         // Not a primary read: it never holds the skeleton, and it is keyed by the account.
         .task(id: DetailMoreLikeThisRule.stateKey(account: accountId, kind: .anime, id: anime.id) + "-\(reloadKey)") {
             await loadSimilar()
@@ -406,7 +417,10 @@ struct AnimeDetailPage: View {
                                    statusCaption: watchLinks?.statusCaption,
                                    mediaType: "ANIME",
                                    mediaId: anime.id,
-                                   originalLanguage: anime.inferredOriginalLanguageCode) { link in
+                                   originalLanguage: anime.inferredOriginalLanguageCode,
+                                   initialGlobalProviders: globalProviders,
+                                   initialScope: providerSheetInitialScope,
+                                   initialLanguage: providerSheetInitialLanguage) { link in
                 if let url = ProviderAvailabilityStore.validatedOutboundURL(link.url) {
                     outboundLinks.recordOutboundLink(mediaType: "ANIME", mediaId: anime.id, linkKind: "provider_sheet", provider: link.title)
                     openURL(url)
@@ -451,6 +465,26 @@ struct AnimeDetailPage: View {
                                    onCollapse: { foldCollapsed(.story, proxy: proxy) })
                 DetailThemesStrip(split: content.tagSplit, bookish: false)
             }
+        case .whereToWatch:
+            DetailWhereToWatchSection(
+                globalProviders: globalProviders,
+                fallbackLinks: watchLinks?.all ?? [],
+                originalLanguage: anime.inferredOriginalLanguageCode,
+                activeRegion: availability.effectiveStreamingCountryCode,
+                providerRanking: availability.animeProviderRanking,
+                isStreamingAvailabilityEnabled: flags.isStreamingAvailabilityV1Enabled,
+                onSelectURL: { title, rawURL in
+                    if let url = ProviderAvailabilityStore.validatedOutboundURL(rawURL) {
+                        outboundLinks.recordOutboundLink(mediaType: "ANIME", mediaId: anime.id, linkKind: "where_to_watch_inline", provider: title)
+                        openURL(url)
+                    }
+                },
+                onOpenSheet: { requestedScope, requestedLanguage in
+                    providerSheetInitialScope = requestedScope
+                    providerSheetInitialLanguage = requestedLanguage
+                    showProviders = true
+                }
+            )
         case .clubPresence:
             DetailClubPresence(names: DetailBetweenUs.rosterNames(roster), count: clubPeople) {
                 // Reduce Motion: the jump is instant (prototype §6).
@@ -699,16 +733,23 @@ struct AnimeDetailPage: View {
     }
 
     private func openProviders() {
+        let hasGlobal = !globalProviders.isEmpty && flags.isStreamingAvailabilityV1Enabled
         // The links read is still running: say so, never "no link" before the answer.
-        guard let watchLinks else {
+        if watchLinks == nil && !hasGlobal {
             showToast(KuroToastState(kind: .info,
                                      title: KuroLocale.text("Still checking where to watch. Try again in a moment.",
                                                             "Wir prüfen noch, wo du schauen kannst. Versuch es gleich noch einmal."),
                                      subtitle: nil, actionTitle: nil, onAction: nil))
             return
         }
-        let links = watchLinks.all
-        guard let primary = watchLinks.primary, let url = ProviderAvailabilityStore.validatedOutboundURL(primary.url) else {
+        providerSheetInitialScope = nil
+        providerSheetInitialLanguage = nil
+        if hasGlobal {
+            showProviders = true
+            return
+        }
+        let links = watchLinks?.all ?? []
+        guard let primary = watchLinks?.primary, let url = ProviderAvailabilityStore.validatedOutboundURL(primary.url) else {
             showToast(KuroToastState(kind: .info,
                                      title: KuroLocale.text("No legal provider link is available yet.", "Noch kein legaler Anbieter-Link verfügbar."),
                                      subtitle: nil, actionTitle: nil, onAction: nil))
@@ -889,10 +930,14 @@ struct AnimeDetailPage: View {
         async let linksTask = availability.resolveWatchLinks(animeId: anime.id,
                                                              originalLanguage: anime.inferredOriginalLanguageCode,
                                                              progress: entry?.progress)
+        async let globalTask: [ProviderAvailabilityProvider] = flags.isStreamingAvailabilityV1Enabled
+            ? availability.fetchGlobalProviderAvailability(mediaType: "ANIME", mediaId: anime.id)
+            : []
         async let externalTask = catalog.fetchExternalLinks(mediaType: "ANIME", mediaId: anime.id)
-        let (snapshot, externalLinks) = await (linksTask, externalTask)
+        let (snapshot, loadedGlobal, externalLinks) = await (linksTask, globalTask, externalTask)
         guard !Task.isCancelled else { return }
         if let snapshot { watchLinks = snapshot }
+        globalProviders = loadedGlobal
         content.trailerURL = DetailTrailerRule.officialTrailerURL(from: externalLinks)
     }
 
@@ -1519,19 +1564,11 @@ struct DetailSourceCard: View {
             Rectangle().fill(Color(hex: "EDEEDF")).offset(x: 6, y: 2)
             Rectangle().fill(Color(hex: "C7CEBD")).offset(x: 4, y: 1)
             Rectangle().fill(Color(hex: "F6F5E9")).offset(x: 3, y: 1)
-            Color.clear
-                .overlay {
-                    if let url = item.coverImage.flatMap(AnimeDetailPage.webURL) {
-                        KuroCachedAsyncImage(url: url, maxPixelSize: 240) { phase in
-                            if case .success(let image) = phase { image.resizable().scaledToFill() } else { tile }
-                        }
-                    } else {
-                        tile
-                    }
-                }
-                .clipped()
-                .overlay(alignment: .topLeading) { DetailBookSpine().fill(DetailInk.bookSpine.opacity(0.55)) }
-                .overlay(Rectangle().strokeBorder(DetailInk.bookBorder, lineWidth: 1))
+            KuroMediaFrame(url: item.coverImage.flatMap(AnimeDetailPage.webURL), maxPixelSize: 240) {
+                tile
+            }
+            .overlay(alignment: .topLeading) { DetailBookSpine().fill(DetailInk.bookSpine.opacity(0.55)) }
+            .overlay(Rectangle().strokeBorder(DetailInk.bookBorder, lineWidth: 1))
         }
         .frame(width: 57, height: 77)
         .rotationEffect(.degrees(-4))

@@ -547,12 +547,7 @@ struct HomeArtwork: View {
     }
 
     var body: some View {
-        if let url {
-            KuroCachedAsyncImage(url: url, maxPixelSize: maxPixelSize) { phase in
-                if case .success(let image) = phase { image.resizable().scaledToFill() }
-                else { resolvedPlaceholder }
-            }
-        } else {
+        KuroMediaFrame(url: url, maxPixelSize: maxPixelSize) {
             resolvedPlaceholder
         }
     }

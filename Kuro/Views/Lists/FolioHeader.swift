@@ -46,7 +46,7 @@ struct FolioStatusStrip: View {
             if reduceMotion {
                 selection = status
             } else {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                withAnimation(KuroMotion.resolve(KuroMotion.settle)) {
                     selection = status
                 }
             }

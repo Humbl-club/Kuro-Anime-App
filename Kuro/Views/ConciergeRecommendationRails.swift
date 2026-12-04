@@ -203,35 +203,37 @@ struct RecommendationCard: View {
     }
     
     var body: some View {
-        cardContent
-            .frame(width: cardWidth)
-            .opacity(appeared ? 1 : 0)
-            .offset(x: appeared ? 0 : 10)
-            .animation(.easeOut(duration: 0.5).delay(Double(index + 1) * 0.1), value: appeared)
-            .contentShape(Rectangle())
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                    .onChanged { value in
-                        if abs(value.translation.width) > 10 || abs(value.translation.height) > 10 {
-                            didDrag = true
+        KuroMotionAllowance { plays in
+            cardContent
+                .frame(width: cardWidth)
+                .opacity(appeared ? 1 : 0)
+                .offset(x: appeared ? 0 : 10)
+                .animation(plays ? KuroMotion.settle.delay(Double(min(index, 6) + 1) * 0.06) : nil, value: appeared)
+                .contentShape(Rectangle())
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                        .onChanged { value in
+                            if abs(value.translation.width) > 10 || abs(value.translation.height) > 10 {
+                                didDrag = true
+                            }
                         }
-                    }
-                    .onEnded { value in
-                        defer { didDrag = false }
-                        guard !suppressCardTaps else { return }
-                        guard !didDrag else { return }
-                        if abs(value.translation.width) < 10 && abs(value.translation.height) < 10 {
-                            KuroAccessibility.impactHaptic(.light)
-                            onOpen()
+                        .onEnded { value in
+                            defer { didDrag = false }
+                            guard !suppressCardTaps else { return }
+                            guard !didDrag else { return }
+                            if abs(value.translation.width) < 10 && abs(value.translation.height) < 10 {
+                                KuroAccessibility.impactHaptic(.light)
+                                onOpen()
+                            }
                         }
-                    }
-            )
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(item.title)\(metaLine.isEmpty ? "" : ", \(metaLine)")")
-            .accessibilityHint("Double tap to view details")
-            .contextMenu {
-                contextMenuContent
-            }
+                )
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(item.title)\(metaLine.isEmpty ? "" : ", \(metaLine)")")
+                .accessibilityHint("Double tap to view details")
+                .contextMenu {
+                    contextMenuContent
+                }
+        }
     }
     
     // MARK: - Card Content
@@ -267,25 +269,14 @@ struct RecommendationCard: View {
     }
     
     private var posterImage: some View {
-        KuroCachedAsyncImage(
+        KuroMediaFrame(
             url: URL(string: item.coverImageMedium ?? ""),
-            maxPixelSize: 520
-        ) { phase in
-            switch phase {
-            case .success(let image):
-                image
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            case .failure, .empty:
-                placeholderView
-            @unknown default:
-                placeholderView
-            }
+            maxPixelSize: 520,
+            shape: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        ) {
+            placeholderView
         }
         .frame(width: cardWidth, height: posterHeight)
-        .clipShape(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-        )
         .shadow(color: Color.black.opacity(0.05), radius: 10, x: 0, y: 2)
     }
     
@@ -372,21 +363,14 @@ struct WhyThisSheet: View {
     private var headerSection: some View {
         HStack(spacing: 16) {
             // Small poster
-            KuroCachedAsyncImage(
+            KuroMediaFrame(
                 url: URL(string: item.coverImageMedium ?? ""),
-                maxPixelSize: 200
-            ) { phase in
-                switch phase {
-                case .success(let image):
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                default:
-                    Color.black.opacity(0.06)
-                }
+                maxPixelSize: 200,
+                shape: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            ) {
+                Color.black.opacity(0.06)
             }
             .frame(width: 80, height: 114)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             
             VStack(alignment: .leading, spacing: 6) {
                 Text(item.title)

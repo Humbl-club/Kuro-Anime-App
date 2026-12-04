@@ -511,11 +511,16 @@ final class SessionController {
             throw auth.missingConfiguration()
         }
         // With email confirmation disabled, the session is immediately available; without one the
-        // session ends (as before). A failed sign-up publishes only its message (as before).
+        // session ends (as before) and we record a pending signUp PKCE flow on this device. A failed
+        // sign-up publishes only its message (as before).
         let auth = self.auth
-        return try await authenticate(attempt: attempt, endsSessionOnFailure: false) {
+        let outcome = try await authenticate(attempt: attempt, endsSessionOnFailure: false) {
             try await auth.signUp(email: email, password: password)
         }
+        if outcome == .noSession {
+            pendingFlows.begin(.signUp, email: AuthFormRules.trimmedEmail(email))
+        }
+        return outcome
     }
 
     func signInWithApple(idToken: String, rawNonce: String, fullName: String?) async throws {
@@ -1031,18 +1036,13 @@ final class SessionController {
                 flags.completeFoundationBootstrap(userId: context.userId)
             }
         }
-        // Fetch all independent user data in parallel to cut startup latency.
-        // Each fetch updates @Observable properties, so the UI fills progressively.
-        // The Library projection is refreshed by the session funnel (`applySession`).
-        async let feed: () = collection.fetchCollectionFeed()
-        async let upcoming: () = releases.fetchUpcomingForUser(days: 7)
-        _ = await (feed, upcoming)
+        // Fetch only critical startup data in parallel to cut startup latency and cold DB traffic.
+        // Collection loads lazily when visited; Realtime channels stay off on cold launch.
+        await releases.fetchUpcomingForUser(days: 7)
 
         // A bootstrap that outlives its account must not re-arm timers or subscriptions.
         guard let context, accountSession.isCurrent(context) else { return }
         releases.startCountdownUpdates(for: context)
-        libraryRealtime.subscribe()
-        clubs.startSharedDisclosureUpdates()
 
         // Foundation metadata must arrive before Home can issue revision-fenced writes.
         if let client {

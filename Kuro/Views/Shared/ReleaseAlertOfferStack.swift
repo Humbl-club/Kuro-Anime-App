@@ -78,6 +78,8 @@ enum ReleaseAlertOfferSlotPolicy {
 extension EnvironmentValues {
     /// The pager section a page is mounted for (set per page in `KuroSectionPager`; nil elsewhere).
     @Entry var kuroPagerSection: KuroMainView.Section? = nil
+    /// Whether this pager section is currently the settled active section (default `true` for standalone routes/sheets/previews).
+    @Entry var kuroIsCurrentPagerSection: Bool = true
     /// The id of the journey page a view sits on (set by `JourneyHost`; nil outside a journey).
     @Entry var kuroJourneyPageID: String? = nil
 }

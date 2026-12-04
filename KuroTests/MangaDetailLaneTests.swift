@@ -160,6 +160,39 @@ struct MangaDetailLaneTests {
         let split = DetailCreditRow.manga(authors: [(fujimoto, "Story"), (unnamed, "Art")], german: true)
         #expect(split.map(\.role) == ["Story"])
         #expect(DetailCreditRow.manga(authors: [], german: false).isEmpty)
+
+        // MangaUpdates Author + Artist for the same creator merges into Story & art; solo Author stays Author/Autor.
+        let yasuda = Author(id: 3, nameFull: "Kasumi Yasuda", nameNative: nil, imageLarge: nil, description: nil)
+        let muMerged = DetailCreditRow.manga(authors: [(yasuda, "Author"), (yasuda, "Artist")], german: false)
+        #expect(muMerged.map(\.role) == ["Story & art"])
+        #expect(muMerged.map(\.name) == ["Kasumi Yasuda"])
+        if case .author(let targetAuthor) = muMerged.first?.target {
+            #expect(targetAuthor.id == 3)
+        } else {
+            Issue.record("Expected .author target for manga_authors row")
+        }
+        #expect(DetailCreditRow.manga(authors: [(yasuda, "Author")], german: false).map(\.role) == ["Author"])
+        #expect(DetailCreditRow.manga(authors: [(yasuda, "Author")], german: true).map(\.role) == ["Autor"])
+
+        // When manga_authors is empty (e.g. Fool Night 1394), fall back to manga_staff and route to .staff.
+        let yasudaStaff = Staff(id: 150642, nameFull: "Kasumi Yasuda", nameNative: nil, imageLarge: nil, description: nil, primaryOccupations: nil)
+        let assistant = Staff(id: 150643, nameFull: "Helper Person", nameNative: nil, imageLarge: nil, description: nil, primaryOccupations: nil)
+        let fallback = DetailCreditRow.manga(
+            authors: [],
+            staff: [(assistant, "Assistant"), (yasudaStaff, "Story & Art")],
+            german: false
+        )
+        #expect(fallback.map(\.role) == ["Story & art"])
+        #expect(fallback.map(\.name) == ["Kasumi Yasuda"])
+        if case .staff(let targetStaff) = fallback.first?.target {
+            #expect(targetStaff.id == 150642)
+        } else {
+            Issue.record("Expected .staff target for manga_staff fallback")
+        }
+
+        // Non-empty authors never mix in staff fallback.
+        let noMix = DetailCreditRow.manga(authors: [(fujimoto, "Story & Art")], staff: [(yasudaStaff, "Story & Art")], german: false)
+        #expect(noMix.map(\.name) == ["Tatsuki Fujimoto"])
     }
 
     @Test("The manga status mark keeps List settings, Favourite, Verdict, Where to read, club and share")

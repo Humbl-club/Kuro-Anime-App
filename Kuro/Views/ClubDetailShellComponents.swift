@@ -37,16 +37,33 @@ nonisolated enum ClubChromeRules {
 struct JournalStatusBar: View {
     let clubName: String
     /// Raw collapse progress 0...1 (`kuroCollapseTracking`); 0 while the club is loading.
-    let progress: CGFloat
+    let progress: CGFloat?
+    /// Isolated collapse observer so 120 Hz vertical scroll updates never invalidate `ClubDetailView`.
+    var collapseState: DetailCollapseState? = nil
     /// nil while the club is loading (no settings to show yet).
     let onSettings: (() -> Void)?
+
+    init(clubName: String, progress: CGFloat, onSettings: (() -> Void)?) {
+        self.clubName = clubName
+        self.progress = progress
+        self.collapseState = nil
+        self.onSettings = onSettings
+    }
+
+    init(clubName: String, collapse: DetailCollapseState, onSettings: (() -> Void)?) {
+        self.clubName = clubName
+        self.progress = nil
+        self.collapseState = collapse
+        self.onSettings = onSettings
+    }
 
     @Environment(\.kuroJourney) private var journey
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let shown = KuroCollapse.displayProgress(progress, reduceMotion: reduceMotion)
+        let rawProgress = collapseState?.progress ?? progress ?? 0
+        let shown = KuroCollapse.displayProgress(rawProgress, reduceMotion: reduceMotion)
         let onRoom = ClubChromeRules.controlsOnRoom(shown)
         let showsBack = ClubChromeRules.showsBack(isPushed: journey?.isPushed == true)
         HStack(spacing: KuroDesignSpacing.sm) {

@@ -129,27 +129,64 @@ enum MangaDetailCopy {
 }
 
 extension DetailCreditRow {
-    /// "Behind the pages." rows from the manga's author credits: "Story & art", or "Story" and "Art"
-    /// when two people share the work. Rows without a name are omitted; nothing is invented (the
-    /// catalogue has no publisher field, so "English publisher" is not shown).
-    static func manga(authors: [(author: Author, role: String)], german: Bool) -> [DetailCreditRow] {
-        var rows: [DetailCreditRow] = []
-        var seen = Set<String>()
-        for item in authors {
-            guard let name = item.author.nameFull?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { continue }
+    /// "Behind the pages." rows from the manga's author credits (or `manga_staff` creator fallback
+    /// when `manga_authors` is empty): "Story & art", "Story", "Art", or MangaUpdates' "Author".
+    /// Rows without a name or outside creator roles are omitted; nothing is invented (the catalogue
+    /// has no publisher field, so "English publisher" is not shown).
+    static func manga(
+        authors: [(author: Author, role: String)],
+        staff: [(staff: Staff, role: String)] = [],
+        german: Bool
+    ) -> [DetailCreditRow] {
+        let authorRows = mangaRows(
+            items: authors.map { ($0.author, $0.author.nameFull, $0.role) },
+            german: german,
+            target: { .author($0) }
+        )
+        if !authorRows.isEmpty { return authorRows }
+        return mangaRows(
+            items: staff.map { ($0.staff, $0.staff.nameFull, $0.role) },
+            german: german,
+            target: { .staff($0) }
+        )
+    }
+
+    private static func mangaRows<Entity>(
+        items: [(entity: Entity, name: String?, role: String)],
+        german: Bool,
+        target: (Entity) -> Target
+    ) -> [DetailCreditRow] {
+        var order: [String] = []
+        var byName: [String: (entity: Entity, hasStory: Bool, hasArt: Bool, hasAuthor: Bool)] = [:]
+        for item in items {
+            guard let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { continue }
             let role = item.role.lowercased()
+            let isStory = role.contains("story") || role.contains("original")
+            let isArt = role.contains("art") || role.contains("illustration")
+            let isAuthor = role.contains("author") || role.contains("writer")
+            guard isStory || isArt || isAuthor else { continue }
+            if byName[name] == nil {
+                order.append(name)
+                byName[name] = (item.entity, false, false, false)
+            }
+            if isStory { byName[name]?.hasStory = true }
+            if isArt { byName[name]?.hasArt = true }
+            if isAuthor { byName[name]?.hasAuthor = true }
+        }
+        var rows: [DetailCreditRow] = []
+        for name in order {
+            guard let bucket = byName[name] else { continue }
             let label: String
-            if role.contains("story") && role.contains("art") {
+            if (bucket.hasStory || bucket.hasAuthor) && bucket.hasArt {
                 label = german ? "Story & Zeichnungen" : "Story & art"
-            } else if role.contains("story") || role.contains("original") {
+            } else if bucket.hasStory {
                 label = "Story"
-            } else if role.contains("art") || role.contains("illustration") {
+            } else if bucket.hasArt {
                 label = german ? "Zeichnungen" : "Art"
             } else {
-                continue
+                label = german ? "Autor" : "Author"
             }
-            guard seen.insert("\(label)|\(name)").inserted else { continue }
-            rows.append(DetailCreditRow(role: label, name: name, target: .author(item.author)))
+            rows.append(DetailCreditRow(role: label, name: name, target: target(bucket.entity)))
             if rows.count == 3 { break }
         }
         return rows

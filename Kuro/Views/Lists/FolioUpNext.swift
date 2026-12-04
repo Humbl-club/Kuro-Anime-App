@@ -165,21 +165,14 @@ private struct UpNextCard: View {
 
     private var poster: some View {
         let height = (width * 3 / 2).rounded()
-        return ZStack {
-            if let url = item.coverImage.flatMap(URL.init(string:)) {
-                KuroCachedAsyncImage(url: url, maxPixelSize: 360) { phase in
-                    switch phase {
-                    case .success(let image): image.resizable().scaledToFill()
-                    default: KuroBrandedTile(kind: item.key.kind == .manga ? "Manga" : "Anime", title: item.title)
-                    }
-                }
-            } else {
-                KuroBrandedTile(kind: item.key.kind == .manga ? "Manga" : "Anime", title: item.title)
-            }
+        return KuroMediaFrame(
+            url: item.coverImage.flatMap(URL.init(string:)),
+            maxPixelSize: 360,
+            shape: RoundedRectangle(cornerRadius: 4, style: .continuous)
+        ) {
+            KuroBrandedTile(kind: item.key.kind == .manga ? "Manga" : "Anime", title: item.title)
         }
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .accessibilityHidden(true)
     }
 
     private var planKey: some View {

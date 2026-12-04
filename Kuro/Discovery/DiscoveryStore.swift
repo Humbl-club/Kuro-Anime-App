@@ -25,6 +25,131 @@ import Supabase
 // Default formats: anime Discover/Browse requests never ask for SPECIAL / MUSIC / TV_SHORT; the
 // server excludes them unless Browse sends an explicit `p_format`.
 
+struct KuroPublicDiscoverCache: Sendable {
+    struct Metadata: Codable, Sendable {
+        var etag: String?
+        var railDay: String?
+        var savedAt: Date
+    }
+
+    struct CachedSnapshot: Sendable {
+        let bundle: DiscoverBundle
+        let etag: String?
+        let railDay: String?
+        let savedAt: Date
+    }
+
+    private struct EnvelopeMeta: Decodable {
+        let railDay: String?
+
+        enum CodingKeys: String, CodingKey {
+            case railDay = "rail_day"
+        }
+    }
+
+    let directory: URL
+
+    init(directory: URL? = nil) {
+        if let directory {
+            self.directory = directory
+        } else {
+            let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            self.directory = caches.appendingPathComponent("KuroPublicDiscover", isDirectory: true)
+        }
+    }
+
+    private var bundleFileURL: URL { directory.appendingPathComponent("bundle.json", isDirectory: false) }
+    private var metaFileURL: URL { directory.appendingPathComponent("meta.json", isDirectory: false) }
+
+    static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            if let raw = try? container.decode(String.self) {
+                let fractional = ISO8601DateFormatter()
+                fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                if let date = fractional.date(from: raw) { return date }
+                let standard = ISO8601DateFormatter()
+                standard.formatOptions = [.withInternetDateTime]
+                if let date = standard.date(from: raw) { return date }
+                throw DecodingError.dataCorruptedError(
+                    in: container,
+                    debugDescription: "Invalid ISO-8601 timestamp: \(raw)"
+                )
+            }
+            let seconds = try container.decode(Double.self)
+            return Date(timeIntervalSince1970: seconds)
+        }
+        return decoder
+    }
+
+    func load() -> CachedSnapshot? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: bundleFileURL.path),
+              let data = try? Data(contentsOf: bundleFileURL),
+              let bundle = try? Self.makeDecoder().decode(DiscoverBundle.self, from: data) else {
+            return nil
+        }
+        let meta: Metadata? = (try? Data(contentsOf: metaFileURL)).flatMap {
+            try? Self.makeDecoder().decode(Metadata.self, from: $0)
+        }
+        return CachedSnapshot(
+            bundle: bundle,
+            etag: meta?.etag,
+            railDay: meta?.railDay,
+            savedAt: meta?.savedAt ?? Date.distantPast
+        )
+    }
+
+    func save(rawData: Data, etag: String?, railDay: String?, now: Date = Date()) {
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            try rawData.write(to: bundleFileURL, options: .atomic)
+            let resolvedRailDay = railDay ?? (try? JSONDecoder().decode(EnvelopeMeta.self, from: rawData))?.railDay
+            let meta = Metadata(etag: etag, railDay: resolvedRailDay, savedAt: now)
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let metaData = try encoder.encode(meta)
+            try metaData.write(to: metaFileURL, options: .atomic)
+        } catch {
+            #if DEBUG
+            print("❌ KuroPublicDiscoverCache save error: \(error)")
+            #endif
+        }
+    }
+
+    func touch(etag: String?, railDay: String?, now: Date = Date()) {
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            let existing: Metadata? = (try? Data(contentsOf: metaFileURL)).flatMap {
+                try? Self.makeDecoder().decode(Metadata.self, from: $0)
+            }
+            let updated = Metadata(
+                etag: etag ?? existing?.etag,
+                railDay: railDay ?? existing?.railDay,
+                savedAt: now
+            )
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let data = try encoder.encode(updated)
+            try data.write(to: metaFileURL, options: .atomic)
+        } catch {
+            #if DEBUG
+            print("❌ KuroPublicDiscoverCache touch error: \(error)")
+            #endif
+        }
+    }
+
+    func clear() {
+        let fm = FileManager.default
+        try? fm.removeItem(at: bundleFileURL)
+        try? fm.removeItem(at: metaFileURL)
+    }
+}
+
 @MainActor
 @Observable
 final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
@@ -63,17 +188,30 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
 
     /// Device storage of the per-account recent searches (tests pass their own suite).
     @ObservationIgnored private let defaults: UserDefaults
+    /// Optional Storage CDN JSON URL for the public Discover bundle (`public-snapshots/discover/v1/bundle.json`).
+    @ObservationIgnored private let publicSnapshotURL: URL?
+    @ObservationIgnored private let urlSession: URLSession
+    @ObservationIgnored private let publicDiscoverCache: KuroPublicDiscoverCache?
+    @ObservationIgnored var tasteProfileEpochProvider: (@MainActor () -> Int)?
 
     init(
         client: SupabaseClient?,
         accountSession: AccountSessionCoordinator,
         library: LibraryStore,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        publicSnapshotURL: URL? = nil,
+        urlSession: URLSession = .shared,
+        publicDiscoverCache: KuroPublicDiscoverCache? = nil,
+        tasteProfileEpochProvider: (@MainActor () -> Int)? = nil
     ) {
         self.client = client
         self.accountSession = accountSession
         self.library = library
         self.defaults = defaults
+        self.publicSnapshotURL = publicSnapshotURL
+        self.urlSession = urlSession
+        self.publicDiscoverCache = publicDiscoverCache
+        self.tasteProfileEpochProvider = tasteProfileEpochProvider
     }
 
     /// The SDK client, or `MissingSupabaseConfiguration` when the app has none (also used by
@@ -87,6 +225,11 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
     var discoverBundleCache: [String: TimedCache<DiscoverBundle>] = [:]
     /// In-flight bundle loads: joined only by the same key and account context.
     let discoverBundleLoads = AccountScopedLoads<String, DiscoverBundle?>()
+    /// Personalised Discover delta cache (`discover_personal_delta_v1`), keyed by `(userId, tasteEpoch, limits)`.
+    @ObservationIgnored private var personalDeltaCache: [String: TimedCache<DiscoverPersonalDelta>] = [:]
+    @ObservationIgnored private let personalDeltaLoads = AccountScopedLoads<String, DiscoverPersonalDelta?>()
+    @ObservationIgnored private var personalDeltaUnavailableAt: Date?
+    @ObservationIgnored private var cdnSnapshotUnavailableAt: Date?
     /// Per-account daily feature cache (Berlin rail day), so Discover opens warm at 0 ms.
     @ObservationIgnored private var dailyFeatureCache: [String: TimedCache<DailyFeature?>] = [:]
 
@@ -180,10 +323,12 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
 
     func cancelAccountWork() {
         discoverBundleLoads.cancelAll()
+        personalDeltaLoads.cancelAll()
     }
 
     func clearPrivateState() {
         discoverBundleCache.removeAll()
+        personalDeltaCache.removeAll()
         dailyFeatureCache.removeAll()
         recentSearches = []
         recentSearchesKey = nil
@@ -206,6 +351,12 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
     func trimCachesForMemoryPressure() {
         let keep = Self.bundleKeyPrefix(user: accountSession.current?.userId)
         discoverBundleCache = discoverBundleCache.filter { $0.key.hasPrefix(keep) }
+        if let userId = accountSession.current?.userId.lowercased() {
+            let deltaPrefix = "\(userId):"
+            personalDeltaCache = personalDeltaCache.filter { $0.key.hasPrefix(deltaPrefix) }
+        } else {
+            personalDeltaCache.removeAll()
+        }
         airingSlots.removeAll()
         airingSlotIdsRead.removeAll()
         airingSlotsDay = nil
@@ -317,6 +468,18 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
             guard let self else { return nil }
             let perf = KuroPerf.begin("rpc.discover_bundle")
             do {
+                if let snapshotBundle = try await self.fetchPublicDiscoverSnapshotIfAvailable(
+                    limit: limit,
+                    hours: hours,
+                    now: now
+                ) {
+                    KuroPerf.end(perf, message: "cdn_ok")
+                    guard self.accountSession.isCurrent(context) else { return nil }
+                    self.discoverBundleCache[key] = TimedCache(value: snapshotBundle, storedAt: now)
+                    trimTimedCache(&self.discoverBundleCache, maxEntries: 6)
+                    return snapshotBundle
+                }
+
                 let client = try self.requiredClient()
                 let params = RPCDiscoverBundleParams(
                     p_limit: max(1, min(60, limit)),
@@ -343,6 +506,149 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
             } catch {
                 #if DEBUG
                 print("❌ discover_bundle rpc: \(error)")
+                #endif
+                KuroPerf.end(perf, message: "error")
+                return nil
+            }
+        }
+    }
+
+    private nonisolated static let cdnSnapshotBackoff: TimeInterval = 300
+    private nonisolated static let personalDeltaTTL: TimeInterval = 120
+    private nonisolated static let personalDeltaNotDeployedBackoff: TimeInterval = 300
+
+    private nonisolated static func hasNonEmptyPublicRails(_ bundle: DiscoverBundle) -> Bool {
+        !(bundle.anime.essentials.isEmpty
+          && bundle.anime.classics.isEmpty
+          && bundle.anime.trending.isEmpty
+          && bundle.anime.topRated.isEmpty
+          && bundle.anime.newlyAdded.isEmpty
+          && bundle.anime.airingToday.isEmpty
+          && bundle.anime.currentSeason.isEmpty
+          && bundle.manga.essentials.isEmpty
+          && bundle.manga.classics.isEmpty
+          && bundle.manga.trending.isEmpty
+          && bundle.manga.topRated.isEmpty
+          && bundle.manga.newlyAdded.isEmpty)
+    }
+
+    private func fetchPublicDiscoverSnapshotIfAvailable(
+        limit: Int,
+        hours: Int,
+        now: Date
+    ) async throws -> DiscoverBundle? {
+        guard limit == 30, hours == 24, let snapshotURL = publicSnapshotURL else {
+            return nil
+        }
+        if let unavailableAt = cdnSnapshotUnavailableAt,
+           now.timeIntervalSince(unavailableAt) < Self.cdnSnapshotBackoff {
+            return nil
+        }
+
+        let cached = publicDiscoverCache?.load()
+        var request = URLRequest(
+            url: snapshotURL,
+            cachePolicy: .reloadIgnoringLocalCacheData,
+            timeoutInterval: 8
+        )
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let etag = cached?.etag, !etag.isEmpty {
+            request.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        }
+
+        do {
+            let (data, response) = try await urlSession.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                cdnSnapshotUnavailableAt = Date()
+                return nil
+            }
+            if http.statusCode == 304,
+               let cached,
+               Self.hasNonEmptyPublicRails(cached.bundle) {
+                let refreshedEtag = http.value(forHTTPHeaderField: "ETag") ?? cached.etag
+                publicDiscoverCache?.touch(etag: refreshedEtag, railDay: cached.railDay, now: now)
+                cdnSnapshotUnavailableAt = nil
+                return cached.bundle
+            }
+            guard http.statusCode == 200 else {
+                cdnSnapshotUnavailableAt = Date()
+                return nil
+            }
+            let bundle = try KuroPublicDiscoverCache.makeDecoder().decode(DiscoverBundle.self, from: data)
+            guard Self.hasNonEmptyPublicRails(bundle) else {
+                cdnSnapshotUnavailableAt = Date()
+                return nil
+            }
+            let etag = http.value(forHTTPHeaderField: "ETag")
+            publicDiscoverCache?.save(rawData: data, etag: etag, railDay: nil, now: now)
+            cdnSnapshotUnavailableAt = nil
+            return bundle
+        } catch where error is CancellationError || (error as? URLError)?.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            cdnSnapshotUnavailableAt = Date()
+            return nil
+        }
+    }
+
+    /// Reads the signed-in user's personalized Discover rails (`anime_new_to_you`,
+    /// `manga_new_to_you`, `because_you` with full `synopsis` + `banner_image`, and `hidden_keys`)
+    /// in one RPC round-trip. Returns `nil` when signed out, undeployed (`300s` backoff), or errored.
+    func fetchPersonalDelta(
+        animeLimit: Int = 20,
+        mangaLimit: Int = 20,
+        becauseLimit: Int = 12,
+        force: Bool = false
+    ) async -> DiscoverPersonalDelta? {
+        guard let context = accountSession.current else { return nil }
+        let now = Date()
+        if let unavailableAt = personalDeltaUnavailableAt,
+           now.timeIntervalSince(unavailableAt) < Self.personalDeltaNotDeployedBackoff {
+            return nil
+        }
+
+        let aLim = max(1, min(60, animeLimit))
+        let mLim = max(1, min(60, mangaLimit))
+        let bLim = max(1, min(30, becauseLimit))
+        let epoch = tasteProfileEpochProvider?() ?? 0
+        let key = "\(context.userId.lowercased()):e\(epoch):a\(aLim):m\(mLim):b\(bLim)"
+
+        if !force,
+           let cached = personalDeltaCache[key],
+           now.timeIntervalSince(cached.storedAt) < Self.personalDeltaTTL {
+            return cached.value
+        }
+
+        return try? await personalDeltaLoads.run(key: key, context: context) { @MainActor [weak self] in
+            guard let self else { return nil }
+            let perf = KuroPerf.begin("rpc.discover_personal_delta_v1")
+            do {
+                let client = try self.requiredClient()
+                let params = RPCDiscoverPersonalDeltaParams(
+                    p_anime_limit: aLim,
+                    p_manga_limit: mLim,
+                    p_because_limit: bLim
+                )
+                let delta: DiscoverPersonalDelta = try await client
+                    .rpc("discover_personal_delta_v1", params: params)
+                    .execute()
+                    .value
+                KuroPerf.end(perf, message: "ok")
+                guard self.accountSession.isCurrent(context) else { return nil }
+                self.personalDeltaUnavailableAt = nil
+                self.personalDeltaCache[key] = TimedCache(value: delta, storedAt: Date())
+                trimTimedCache(&self.personalDeltaCache, maxEntries: 6)
+                return delta
+            } catch where error is CancellationError || (error as? URLError)?.code == .cancelled {
+                KuroPerf.end(perf, message: "cancelled")
+                throw CancellationError()
+            } catch {
+                if ReleaseFailure.classify(error) == .notDeployed {
+                    self.personalDeltaUnavailableAt = Date()
+                }
+                #if DEBUG
+                print("❌ discover_personal_delta_v1 error: \(error)")
                 #endif
                 KuroPerf.end(perf, message: "error")
                 return nil
@@ -477,28 +783,62 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
         minYear: Int? = nil,
         maxYear: Int? = nil,
         format: String? = nil,
-        limit: Int
+        limit: Int,
+        watchLanguage: String? = nil,
+        watchCountry: String? = nil,
+        watchTrack: String? = nil
     ) async -> [AnimeCard]? {
         do {
             let client = try requiredClient()
-            let perf = KuroPerf.begin("rpc.browse_anime_page")
-            let params = RPCBrowseAnimePageParams(
-                p_genre: genre,
-                p_status: status,
-                p_min_episodes: minEpisodes,
-                p_max_episodes: maxEpisodes,
-                p_sort: sort.rpcKey,
-                p_cursor_int: cursorInt,
-                p_cursor_ts: cursorDate,
-                p_cursor_id: cursorId,
-                p_min_year: minYear,
-                p_max_year: maxYear,
-                p_format: format,
-                p_limit: max(1, min(120, limit))
-            )
-            let rows: [AnimeCard] = try await client.rpc("browse_anime_page", params: params).execute().value
-            KuroPerf.end(perf, message: "ok")
-            return rows
+            let normalizedWatchLang = watchLanguage.flatMap(KuroStreamingLanguage.normalize)
+            let normalizedWatchCountry = watchCountry.flatMap(KuroStreamingRegion.normalize)
+            let normalizedWatchTrack = watchTrack.flatMap { raw -> String? in
+                let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return (clean == "dub" || clean == "sub") ? clean : nil
+            }
+            let clampedLimit = max(1, min(120, limit))
+            if let normalizedWatchLang {
+                let perf = KuroPerf.begin("rpc.browse_anime_page_v2")
+                let params = RPCBrowseAnimePageV2Params(
+                    p_genre: genre,
+                    p_status: status,
+                    p_min_episodes: minEpisodes,
+                    p_max_episodes: maxEpisodes,
+                    p_sort: sort.rpcKey,
+                    p_cursor_int: cursorInt,
+                    p_cursor_ts: cursorDate,
+                    p_cursor_id: cursorId,
+                    p_min_year: minYear,
+                    p_max_year: maxYear,
+                    p_format: format,
+                    p_limit: clampedLimit,
+                    p_watch_language: normalizedWatchLang,
+                    p_watch_country: normalizedWatchCountry,
+                    p_watch_track: normalizedWatchTrack
+                )
+                let rows: [AnimeCard] = try await client.rpc("browse_anime_page_v2", params: params).execute().value
+                KuroPerf.end(perf, message: "ok")
+                return rows
+            } else {
+                let perf = KuroPerf.begin("rpc.browse_anime_page")
+                let params = RPCBrowseAnimePageParams(
+                    p_genre: genre,
+                    p_status: status,
+                    p_min_episodes: minEpisodes,
+                    p_max_episodes: maxEpisodes,
+                    p_sort: sort.rpcKey,
+                    p_cursor_int: cursorInt,
+                    p_cursor_ts: cursorDate,
+                    p_cursor_id: cursorId,
+                    p_min_year: minYear,
+                    p_max_year: maxYear,
+                    p_format: format,
+                    p_limit: clampedLimit
+                )
+                let rows: [AnimeCard] = try await client.rpc("browse_anime_page", params: params).execute().value
+                KuroPerf.end(perf, message: "ok")
+                return rows
+            }
         } catch {
             #if DEBUG
             print("❌ browse_anime_page rpc: \(error)")
@@ -865,8 +1205,8 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
     }
 
     /// Reads releasing anime with confirmed upcoming `next_airing_at` within the next `days` days,
-    /// sorted chronologically soonest-first. Public catalogue data.
-    func fetchUpcomingAnimeSchedule(days: Int = 7, limit: Int = 60, now: Date = Date()) async -> (cards: [AnimeCard], slots: [Int: DiscoverAiringSlot]) {
+    /// sorted chronologically soonest-first. Preserves errors (including cancellation) for refresh callers.
+    func fetchUpcomingAnimeScheduleResult(days: Int = 7, limit: Int = 60, now: Date = Date()) async -> Result<(cards: [AnimeCard], slots: [Int: DiscoverAiringSlot]), Error> {
         let clampedLimit = max(1, min(100, limit))
         let windowEnd = now.addingTimeInterval(TimeInterval(max(1, days) * 86_400))
         let isoNow = now.ISO8601Format()
@@ -884,6 +1224,7 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
                 .limit(clampedLimit * 2)
                 .execute()
                 .value
+            try Task.checkCancellation()
 
             var cards: [AnimeCard] = []
             var slots: [Int: DiscoverAiringSlot] = [:]
@@ -902,18 +1243,30 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
                 cards.append(card)
                 if cards.count >= clampedLimit { break }
             }
-            return (cards, slots)
+            return .success((cards, slots))
         } catch {
             #if DEBUG
-            print("❌ fetchUpcomingAnimeSchedule error: \(error)")
+            if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
+                print("❌ fetchUpcomingAnimeSchedule error: \(error)")
+            }
             #endif
-            return ([], [:])
+            return .failure(error)
+        }
+    }
+
+    /// Reads releasing anime with confirmed upcoming `next_airing_at` within the next `days` days,
+    /// sorted chronologically soonest-first. Public catalogue data.
+    func fetchUpcomingAnimeSchedule(days: Int = 7, limit: Int = 60, now: Date = Date()) async -> (cards: [AnimeCard], slots: [Int: DiscoverAiringSlot]) {
+        switch await fetchUpcomingAnimeScheduleResult(days: days, limit: limit, now: now) {
+        case .success(let value): return value
+        case .failure: return ([], [:])
         }
     }
 
     /// Reads ongoing manga with upcoming scheduled chapters (`next_chapter_at >= now`) first,
     /// followed by popular ongoing manga with freshly observed `latest_chapter` values.
-    func fetchUpcomingAndFreshManga(limit: Int = 40, now: Date = Date()) async -> (cards: [MangaCard], slots: [Int: DiscoverMangaSlot]) {
+    /// Preserves errors (including cancellation) for refresh callers.
+    func fetchUpcomingAndFreshMangaResult(limit: Int = 40, now: Date = Date()) async -> Result<(cards: [MangaCard], slots: [Int: DiscoverMangaSlot]), Error> {
         let clampedLimit = max(1, min(80, limit))
         let isoNow = now.ISO8601Format()
         do {
@@ -941,8 +1294,9 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
                 .execute()
                 .value
 
-            let upcoming = (try? await upcomingRead) ?? []
+            let upcoming = try await upcomingRead
             let fresh = try await freshRead
+            try Task.checkCancellation()
             var seen: Set<Int> = []
             var cards: [MangaCard] = []
             var slots: [Int: DiscoverMangaSlot] = [:]
@@ -964,12 +1318,23 @@ final class DiscoveryStore: AccountScopedState, MemoryPressureTrimmable {
                 )
                 if cards.count >= clampedLimit { break }
             }
-            return (cards, slots)
+            return .success((cards, slots))
         } catch {
             #if DEBUG
-            print("❌ fetchUpcomingAndFreshManga error: \(error)")
+            if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
+                print("❌ fetchUpcomingAndFreshManga error: \(error)")
+            }
             #endif
-            return ([], [:])
+            return .failure(error)
+        }
+    }
+
+    /// Reads ongoing manga with upcoming scheduled chapters (`next_chapter_at >= now`) first,
+    /// followed by popular ongoing manga with freshly observed `latest_chapter` values.
+    func fetchUpcomingAndFreshManga(limit: Int = 40, now: Date = Date()) async -> (cards: [MangaCard], slots: [Int: DiscoverMangaSlot]) {
+        switch await fetchUpcomingAndFreshMangaResult(limit: limit, now: now) {
+        case .success(let value): return value
+        case .failure: return ([], [:])
         }
     }
 

@@ -219,15 +219,130 @@ nonisolated enum KuroStreamingRegion {
         return trimmed
     }
 
-    static func deviceCountryCode(locale: Locale = .current) -> String {
-        normalize(locale.region?.identifier) ?? "DE"
+    static func deviceCountryCode(locale: Locale = .autoupdatingCurrent) -> String {
+        normalize(locale.region?.identifier) ?? "US"
     }
 
-    static func resolve(override: String?, locale: Locale = .current) -> String {
+    private static let timeZoneToCountryCode: [String: String] = [
+        // Launch European markets
+        "Europe/Berlin": "DE", "Europe/Busingen": "DE",
+        "Europe/Vienna": "AT",
+        "Europe/Zurich": "CH",
+        "Europe/London": "GB",
+        "Europe/Paris": "FR",
+        "Europe/Amsterdam": "NL",
+        "Europe/Madrid": "ES", "Atlantic/Canary": "ES", "Africa/Ceuta": "ES",
+        "Europe/Rome": "IT",
+        "Europe/Warsaw": "PL",
+        "Europe/Brussels": "BE",
+        "Europe/Stockholm": "SE",
+        "Europe/Copenhagen": "DK",
+        "Europe/Oslo": "NO",
+        "Europe/Helsinki": "FI",
+        "Europe/Dublin": "IE",
+        "Europe/Lisbon": "PT", "Atlantic/Madeira": "PT", "Atlantic/Azores": "PT",
+        "Europe/Prague": "CZ",
+        "Europe/Athens": "GR",
+        "Europe/Bucharest": "RO",
+        "Europe/Budapest": "HU",
+        "Europe/Bratislava": "SK",
+        "Europe/Zagreb": "HR",
+        "Europe/Sofia": "BG",
+        "Europe/Vilnius": "LT",
+        "Europe/Riga": "LV",
+        "Europe/Tallinn": "EE",
+        "Europe/Ljubljana": "SI",
+        "Europe/Luxembourg": "LU",
+        "Asia/Nicosia": "CY", "Europe/Nicosia": "CY",
+        "Europe/Malta": "MT",
+        "Atlantic/Reykjavik": "IS",
+        // Major non-EU streaming markets
+        "Asia/Tokyo": "JP",
+        "Asia/Seoul": "KR",
+        "America/New_York": "US", "America/Chicago": "US", "America/Denver": "US",
+        "America/Los_Angeles": "US", "America/Phoenix": "US", "America/Anchorage": "US",
+        "Pacific/Honolulu": "US", "America/Detroit": "US",
+        "America/Toronto": "CA", "America/Vancouver": "CA", "America/Montreal": "CA",
+        "America/Edmonton": "CA", "America/Winnipeg": "CA", "America/Halifax": "CA",
+        "America/St_Johns": "CA", "America/Regina": "CA",
+        "Pacific/Auckland": "NZ",
+        "America/Sao_Paulo": "BR", "America/Fortaleza": "BR", "America/Recife": "BR",
+        "America/Manaus": "BR", "America/Bahia": "BR",
+        "America/Mexico_City": "MX", "America/Cancun": "MX", "America/Monterrey": "MX",
+        "America/Tijuana": "MX",
+        "Asia/Kolkata": "IN", "Asia/Calcutta": "IN",
+        "Asia/Singapore": "SG",
+        "Asia/Taipei": "TW",
+        "Asia/Hong_Kong": "HK",
+        "Europe/Istanbul": "TR", "Asia/Istanbul": "TR",
+        "Europe/Kyiv": "UA", "Europe/Kiev": "UA",
+    ]
+
+    private static let storefrontAlpha3ToAlpha2: [String: String] = [
+        "DEU": "DE", "AUT": "AT", "CHE": "CH", "GBR": "GB", "FRA": "FR",
+        "NLD": "NL", "ESP": "ES", "ITA": "IT", "POL": "PL", "BEL": "BE",
+        "SWE": "SE", "DNK": "DK", "NOR": "NO", "FIN": "FI", "IRL": "IE",
+        "PRT": "PT", "CZE": "CZ", "GRC": "GR", "ROU": "RO", "HUN": "HU",
+        "SVK": "SK", "HRV": "HR", "BGR": "BG", "LTU": "LT", "LVA": "LV",
+        "EST": "EE", "SVN": "SI", "LUX": "LU", "CYP": "CY", "MLT": "MT",
+        "ISL": "IS", "USA": "US", "CAN": "CA", "AUS": "AU", "NZL": "NZ",
+        "JPN": "JP", "KOR": "KR", "BRA": "BR", "MEX": "MX", "ARG": "AR",
+        "IND": "IN", "SGP": "SG", "TWN": "TW", "HKG": "HK", "TUR": "TR",
+        "UKR": "UA",
+    ]
+
+    /// Maps unambiguous IANA time zones to ISO 3166-1 alpha-2 country codes so English-language
+    /// phones abroad (e.g. `en_GB` in `Europe/Berlin`) still default to the local streaming country.
+    static func countryCode(forTimeZone timeZone: TimeZone) -> String? {
+        let id = timeZone.identifier
+        if let mapped = timeZoneToCountryCode[id] { return mapped }
+        if id.hasPrefix("America/Indiana/") || id.hasPrefix("America/Kentucky/") || id.hasPrefix("America/North_Dakota/") {
+            return "US"
+        }
+        if id.hasPrefix("Australia/") { return "AU" }
+        if id.hasPrefix("America/Argentina/") { return "AR" }
+        return nil
+    }
+
+    /// Maps App Store ISO 3166-1 alpha-3 storefront codes (e.g. `DEU`) or alpha-2 codes to alpha-2.
+    static func countryCode(forStorefrontAlpha3 raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        if let alpha2 = normalize(trimmed) { return alpha2 }
+        return storefrontAlpha3ToAlpha2[trimmed]
+    }
+
+    static func automaticCountryCode(
+        timeZone: TimeZone = .autoupdatingCurrent,
+        storefrontCountryCode: String? = nil,
+        locale: Locale = .autoupdatingCurrent
+    ) -> String {
+        countryCode(forTimeZone: timeZone)
+            ?? countryCode(forStorefrontAlpha3: storefrontCountryCode)
+            ?? normalize(locale.region?.identifier)
+            ?? "US"
+    }
+
+    static func resolve(override: String?, locale: Locale = .autoupdatingCurrent) -> String {
         normalize(override) ?? deviceCountryCode(locale: locale)
     }
 
-    static func localizedName(for code: String, locale: Locale = .current) -> String {
+    static func resolve(
+        override: String?,
+        timeZone: TimeZone,
+        storefrontCountryCode: String?,
+        locale: Locale = .autoupdatingCurrent
+    ) -> String {
+        normalize(override) ?? automaticCountryCode(
+            timeZone: timeZone,
+            storefrontCountryCode: storefrontCountryCode,
+            locale: locale
+        )
+    }
+
+    static func localizedName(for code: String, locale: Locale = .autoupdatingCurrent) -> String {
         guard let normalized = normalize(code) else { return code }
         return locale.localizedString(forRegionCode: normalized) ?? normalized
     }
@@ -235,7 +350,14 @@ nonisolated enum KuroStreamingRegion {
 
 /// Pure language normalization and cross-country filter helpers for where-to-watch discovery.
 nonisolated enum KuroStreamingLanguage {
-    private static let priorityOrder: [String] = ["de", "en", "ja", "fr", "es", "it", "pt", "ko", "zh"]
+    private static let priorityOrder: [String] = ["en", "de", "es", "fr", "ja", "it", "pt", "ko", "zh"]
+
+    static let browseCoreLanguages: [String] = ["en", "de", "fr", "es"]
+    static let browseEuropeanLanguages: [String] = [
+        "it", "pt", "nl", "pl", "sv", "no", "da", "fi", "cs", "hu", "ro", "el", "uk", "tr"
+    ]
+    static let browseOriginalLanguage: String = "ja"
+    static let browseAllLanguages: [String] = browseCoreLanguages + browseEuropeanLanguages + [browseOriginalLanguage]
 
     static func normalize(_ raw: String?) -> String? {
         let normalized = ProviderAvailabilityNoteBuilder.normalizedLanguage(raw)
@@ -245,14 +367,26 @@ nonisolated enum KuroStreamingLanguage {
         return normalized
     }
 
-    static func localizedName(for code: String, locale: Locale = .current) -> String {
+    static func localizedName(for code: String, locale: Locale = .autoupdatingCurrent) -> String {
         guard let normalized = normalize(code) else { return code }
         return locale.localizedString(forLanguageCode: normalized)?.localizedCapitalized ?? normalized.uppercased()
     }
 
+    static func orderedLanguages(_ found: Set<String>, locale: Locale = .autoupdatingCurrent) -> [String] {
+        let deviceLang = normalize(locale.language.languageCode?.identifier)
+        var orderedPriority: [String] = []
+        if let deviceLang { orderedPriority.append(deviceLang) }
+        for code in priorityOrder where !orderedPriority.contains(code) {
+            orderedPriority.append(code)
+        }
+        let head = orderedPriority.filter { found.contains($0) }
+        let tail = found.subtracting(head).sorted()
+        return head + tail
+    }
+
     static func availableLanguages(
         from providers: [ProviderAvailabilityProvider],
-        locale: Locale = .current
+        locale: Locale = .autoupdatingCurrent
     ) -> [String] {
         var found = Set<String>()
         for provider in providers where !provider.isStale {
@@ -266,21 +400,46 @@ nonisolated enum KuroStreamingLanguage {
                 if let code = normalize(key) { found.insert(code) }
             }
         }
-        let deviceLang = normalize(locale.language.languageCode?.identifier)
-        var orderedPriority: [String] = []
-        if let deviceLang { orderedPriority.append(deviceLang) }
-        for code in priorityOrder where !orderedPriority.contains(code) {
-            orderedPriority.append(code)
-        }
-        let head = orderedPriority.filter { found.contains($0) }
-        let tail = found.subtracting(head).sorted()
-        return head + tail
+        return orderedLanguages(found, locale: locale)
     }
+}
+
+nonisolated struct ProviderAvailabilityLanguageSummary: Equatable, Sendable {
+    let dubLanguages: [String]
+    let hasOriginalAudio: Bool
+    let originalLanguage: String?
+    let subtitleLanguages: [String]
 }
 
 nonisolated enum ProviderAvailabilityScope: Equatable, Sendable {
     case region(String)
     case allCountries
+}
+
+nonisolated enum BrowseWatchScope: String, CaseIterable, Sendable {
+    case myCountry
+    case worldwide
+
+    func title(regionName: String, german: Bool) -> String {
+        switch self {
+        case .myCountry: return regionName
+        case .worldwide: return german ? "Weltweit" : "Worldwide"
+        }
+    }
+}
+
+nonisolated enum BrowseWatchTrack: String, CaseIterable, Sendable {
+    case any
+    case dub
+    case sub
+
+    func title(german: Bool) -> String {
+        switch self {
+        case .any: return german ? "Dub & UT" : "Dub & Sub"
+        case .dub: return "Dub"
+        case .sub: return german ? "UT" : "Sub"
+        }
+    }
 }
 
 nonisolated struct ProviderLanguageCountryMatch: Identifiable, Equatable, Sendable {
@@ -316,7 +475,8 @@ nonisolated struct ProviderLanguageCountryMatch: Identifiable, Equatable, Sendab
         languageCode: String?,
         scope: ProviderAvailabilityScope,
         preferredRegion: String,
-        locale: Locale = .current
+        locale: Locale = .current,
+        maxNamed: Int = 3
     ) -> [String] {
         let effectivePreferred = switch scope {
         case .region(let cc): cc
@@ -330,7 +490,8 @@ nonisolated struct ProviderLanguageCountryMatch: Identifiable, Equatable, Sendab
                 let formatted = ProviderAvailabilityLanguageFilter.formatCountries(
                     dubCountries,
                     preferredRegion: effectivePreferred,
-                    locale: locale
+                    locale: locale,
+                    maxNamed: maxNamed
                 )
                 lines.append("\(langUpper) \(kind): \(formatted)")
             }
@@ -338,7 +499,8 @@ nonisolated struct ProviderLanguageCountryMatch: Identifiable, Equatable, Sendab
                 let formatted = ProviderAvailabilityLanguageFilter.formatCountries(
                     subtitleCountries,
                     preferredRegion: effectivePreferred,
-                    locale: locale
+                    locale: locale,
+                    maxNamed: maxNamed
                 )
                 lines.append("\(langUpper) subtitles: \(formatted)")
             }
@@ -346,7 +508,8 @@ nonisolated struct ProviderLanguageCountryMatch: Identifiable, Equatable, Sendab
                 let formatted = ProviderAvailabilityLanguageFilter.formatCountries(
                     allCountries,
                     preferredRegion: effectivePreferred,
-                    locale: locale
+                    locale: locale,
+                    maxNamed: maxNamed
                 )
                 lines.append("Availability: \(formatted)")
             }
@@ -358,7 +521,8 @@ nonisolated struct ProviderLanguageCountryMatch: Identifiable, Equatable, Sendab
             let formatted = ProviderAvailabilityLanguageFilter.formatCountries(
                 allCountries,
                 preferredRegion: effectivePreferred,
-                locale: locale
+                locale: locale,
+                maxNamed: maxNamed
             )
             lines.append("Availability: \(formatted)")
         }
@@ -372,6 +536,73 @@ nonisolated struct ProviderLanguageCountryMatch: Identifiable, Equatable, Sendab
             lines.append("Subtitles: \(scopedSubs.prefix(6).joined(separator: ", "))")
         }
         return lines
+    }
+
+    /// Crisp 1-line summary tailored for inline detail-page rows under `"Where to watch."`.
+    func compactDetailLine(
+        languageCode: String?,
+        scope: ProviderAvailabilityScope,
+        preferredRegion: String,
+        locale: Locale = .current
+    ) -> String? {
+        if let lang = KuroStreamingLanguage.normalize(languageCode) {
+            let langUpper = lang.uppercased()
+            switch scope {
+            case .region(let cc):
+                let regionTitle = KuroStreamingRegion.localizedName(for: cc, locale: locale)
+                let hasAudio = !dubCountries.isEmpty
+                let hasSub = !subtitleCountries.isEmpty
+                if hasAudio && hasSub {
+                    return "\(langUpper) \(isAudioDub ? "dub" : "audio") & sub · \(regionTitle)"
+                }
+                if hasAudio {
+                    return "\(langUpper) \(isAudioDub ? "dub" : "audio") · \(regionTitle)"
+                }
+                if hasSub {
+                    return "\(langUpper) subtitles · \(regionTitle)"
+                }
+                return "Available in \(regionTitle)"
+            case .allCountries:
+                let parts = detailLines(
+                    languageCode: lang,
+                    scope: scope,
+                    preferredRegion: preferredRegion,
+                    locale: locale,
+                    maxNamed: 2
+                )
+                return parts.isEmpty ? nil : parts.joined(separator: " · ")
+            }
+        }
+
+        let scopedAudio = Array(Set(provider.audioLanguages.compactMap(KuroStreamingLanguage.normalize))).sorted().map { $0.uppercased() }
+        let scopedSubs = Array(Set(provider.subtitleLanguages.compactMap(KuroStreamingLanguage.normalize))).sorted().map { $0.uppercased() }
+        switch scope {
+        case .region(let cc):
+            let regionTitle = KuroStreamingRegion.localizedName(for: cc, locale: locale)
+            if !scopedAudio.isEmpty && !scopedSubs.isEmpty {
+                return "\(scopedAudio.prefix(3).joined(separator: ", ")) audio · \(scopedSubs.prefix(3).joined(separator: ", ")) sub"
+            }
+            if !scopedAudio.isEmpty {
+                return "\(scopedAudio.prefix(4).joined(separator: ", ")) audio"
+            }
+            if !scopedSubs.isEmpty {
+                return "\(scopedSubs.prefix(4).joined(separator: ", ")) subtitles"
+            }
+            return "Available in \(regionTitle)"
+        case .allCountries:
+            if !allCountries.isEmpty {
+                return ProviderAvailabilityLanguageFilter.formatCountries(
+                    allCountries,
+                    preferredRegion: preferredRegion,
+                    locale: locale,
+                    maxNamed: 3
+                )
+            }
+            if !scopedAudio.isEmpty {
+                return "Audio: \(scopedAudio.prefix(4).joined(separator: ", "))"
+            }
+            return nil
+        }
     }
 }
 
@@ -463,6 +694,105 @@ nonisolated enum ProviderAvailabilityLanguageFilter {
                 if leftRank != rightRank { return leftRank < rightRank }
                 return lhs.provider.displayName.localizedCaseInsensitiveCompare(rhs.provider.displayName) == .orderedAscending
             }
+    }
+
+    static func languageSummary(
+        providers: [ProviderAvailabilityProvider],
+        scope: ProviderAvailabilityScope,
+        originalLanguage: String?,
+        locale: Locale = .current
+    ) -> ProviderAvailabilityLanguageSummary {
+        var audioSet = Set<String>()
+        var subSet = Set<String>()
+
+        for rawProvider in providers where !rawProvider.isStale {
+            let scopedProvider: ProviderAvailabilityProvider? = switch scope {
+            case .region(let cc):
+                rawProvider.filtered(forCountryCode: cc)
+            case .allCountries:
+                rawProvider
+            }
+            guard let provider = scopedProvider else { continue }
+            for raw in provider.audioLanguages + Array(provider.countriesByAudioLang.keys) {
+                if let code = KuroStreamingLanguage.normalize(raw) { audioSet.insert(code) }
+            }
+            for raw in provider.subtitleLanguages + Array(provider.countriesBySubtitleLang.keys) {
+                if let code = KuroStreamingLanguage.normalize(raw) { subSet.insert(code) }
+            }
+        }
+
+        let orderedAudio = KuroStreamingLanguage.orderedLanguages(audioSet, locale: locale)
+        let orderedSub = KuroStreamingLanguage.orderedLanguages(subSet, locale: locale)
+        let normalizedOriginal = KuroStreamingLanguage.normalize(originalLanguage)
+        let hasOriginalAudio = normalizedOriginal.map { audioSet.contains($0) } ?? false
+        let dubLanguages = normalizedOriginal.map { orig in orderedAudio.filter { $0 != orig } } ?? orderedAudio
+
+        return ProviderAvailabilityLanguageSummary(
+            dubLanguages: dubLanguages,
+            hasOriginalAudio: hasOriginalAudio,
+            originalLanguage: normalizedOriginal,
+            subtitleLanguages: orderedSub
+        )
+    }
+
+    static func defaultLanguage(
+        from providers: [ProviderAvailabilityProvider],
+        activeRegion: String,
+        locale: Locale = .autoupdatingCurrent
+    ) -> String? {
+        let available = KuroStreamingLanguage.availableLanguages(from: providers, locale: locale)
+        guard !available.isEmpty else { return nil }
+        let regionDefault: String? = switch KuroStreamingRegion.normalize(activeRegion) {
+        case "US", "GB", "CA", "AU", "IE", "NZ": "en"
+        case "DE", "AT", "CH": "de"
+        case "FR": "fr"
+        case "ES": "es"
+        case "IT": "it"
+        case "JP": "ja"
+        default: nil
+        }
+        let deviceLang = KuroStreamingLanguage.normalize(locale.language.languageCode?.identifier)
+        for candidate in [regionDefault, deviceLang, "en"].compactMap({ $0 }) {
+            if available.contains(candidate) {
+                return candidate
+            }
+        }
+        return available.first
+    }
+
+    static func inlineLanguages(
+        from providers: [ProviderAvailabilityProvider],
+        activeRegion: String,
+        originalLanguage: String?,
+        locale: Locale = .autoupdatingCurrent,
+        limit: Int = 5
+    ) -> [String] {
+        let available = KuroStreamingLanguage.availableLanguages(from: providers, locale: locale)
+        guard !available.isEmpty else { return [] }
+        let preferredDefault = defaultLanguage(from: providers, activeRegion: activeRegion, locale: locale)
+        let orig = KuroStreamingLanguage.normalize(originalLanguage)
+        let coreCandidates = [preferredDefault, "en", "de", "es", "fr", "ja", orig].compactMap { $0 }
+
+        var ordered: [String] = []
+        for code in coreCandidates where available.contains(code) && !ordered.contains(code) {
+            ordered.append(code)
+        }
+        for code in available where !ordered.contains(code) {
+            ordered.append(code)
+        }
+        return Array(ordered.prefix(max(1, limit)))
+    }
+
+    static func partitionMatches(
+        _ matches: [ProviderLanguageCountryMatch],
+        languageCode: String?
+    ) -> (audioMatches: [ProviderLanguageCountryMatch], subtitleOnlyMatches: [ProviderLanguageCountryMatch]) {
+        guard KuroStreamingLanguage.normalize(languageCode) != nil else {
+            return (matches, [])
+        }
+        let audioMatches = matches.filter { !$0.dubCountries.isEmpty }
+        let subtitleOnlyMatches = matches.filter { $0.dubCountries.isEmpty && !$0.subtitleCountries.isEmpty }
+        return (audioMatches, subtitleOnlyMatches)
     }
 }
 

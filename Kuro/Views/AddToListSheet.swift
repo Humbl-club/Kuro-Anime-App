@@ -411,22 +411,10 @@ private struct SpreadHeroSection: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            KuroCachedAsyncImage(url: URL(string: media.imageURL ?? ""), maxPixelSize: 1100) { phase in
-                switch phase {
-                case .success(let image):
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: containerWidth, height: heroHeight)
-                        .clipped()
-                case .failure, .empty:
-                    Rectangle()
-                        .fill(Color.kuroInk)
-                @unknown default:
-                    EmptyView()
-                }
+            KuroMediaFrame(url: URL(string: media.imageURL ?? ""), maxPixelSize: 1100) {
+                Color.kuroInk
             }
-            .accessibilityHidden(true)
+            .frame(width: containerWidth, height: heroHeight)
 
             LinearGradient(
                 stops: [

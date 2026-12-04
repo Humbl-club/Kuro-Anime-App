@@ -57,6 +57,7 @@ struct TastePicksView: View {
     @State private var feedScrollPosition = ScrollPosition(edge: .top)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.kuroIsCurrentPagerSection) private var isCurrentPagerSection
 
     private let cap = 8
 
@@ -117,17 +118,16 @@ struct TastePicksView: View {
             }
         }
         .tastePlanHost(plans, offerSlot: true, suppressBottomToast: showsDeckStage && browseMode == .deck)
-        .task {
+        .task(id: "\(isCurrentPagerSection)|\(browseMode.rawValue)|\(medium.rawValue)|\(libraryActions?.accountSession.current?.userId ?? "anon")") {
+            guard isCurrentPagerSection else { return }
             startedAsNewAccount = nil
             latchNewAccount()
-            await load()
-            if let taste, showsDeckStage {
-                await inlineDeck.ensureLoaded(for: medium, taste: taste, accountId: libraryActions?.accountSession.current?.userId)
-            }
-        }
-        .task(id: medium) {
-            if let taste, showsDeckStage, browseMode == .deck {
-                await inlineDeck.ensureLoaded(for: medium, taste: taste, accountId: libraryActions?.accountSession.current?.userId)
+            if showsDeckStage && browseMode == .deck {
+                if let taste {
+                    await inlineDeck.ensureLoaded(for: medium, taste: taste, accountId: libraryActions?.accountSession.current?.userId)
+                }
+            } else if animePicks.isEmpty || mangaPicks.isEmpty {
+                await load()
             }
         }
         .onChange(of: library.loadState) { _, state in
@@ -136,17 +136,17 @@ struct TastePicksView: View {
                 startedAsNewAccount = nil
                 plans.dismiss()
                 inlineDeck.resetIfAccountChanged(libraryActions?.accountSession.current?.userId)
-            } else if let taste, showsDeckStage {
+            } else if let taste, showsDeckStage, isCurrentPagerSection, browseMode == .deck {
                 Task { await inlineDeck.ensureLoaded(for: medium, taste: taste, accountId: libraryActions?.accountSession.current?.userId) }
             }
             latchNewAccount()
         }
         .onChange(of: networkMonitor.reconnectionGeneration) { _, _ in
             guard networkMonitor.isConnected else { return }
-            if animeFailed || mangaFailed {
+            if isCurrentPagerSection && (!showsDeckStage || browseMode == .feed) && (animeFailed || mangaFailed) {
                 Task { await load() }
             }
-            if let taste, showsDeckStage, inlineDeck.loadFailed {
+            if let taste, showsDeckStage, isCurrentPagerSection, browseMode == .deck, inlineDeck.loadFailed {
                 Task { await inlineDeck.refresh(for: medium, taste: taste, force: true) }
             }
         }
@@ -177,6 +177,10 @@ struct TastePicksView: View {
                 controller: inlineDeck,
                 plans: plans,
                 german: german,
+                onPass: { card in
+                    guard let taste else { return }
+                    inlineDeck.pass(card, taste: taste)
+                },
                 onSkip: { card in
                     guard let taste else { return }
                     inlineDeck.skip(card, taste: taste)
@@ -277,13 +281,58 @@ struct TastePicksView: View {
         isLoading = animePicks.isEmpty && mangaPicks.isEmpty
         animeFailed = false
         mangaFailed = false
-        async let because = discovery.fetchBecauseYouRail(limit: 8)
+        async let deltaTask = discovery.fetchPersonalDelta(animeLimit: 12, mangaLimit: 12, becauseLimit: 8)
         async let bundle = discovery.ensureDiscoverBundle()
-        let becauseRows = await because
+        let delta = await deltaTask
         let fetched = await bundle
         defer { isLoading = false }
-        apply(because: becauseRows, bundle: fetched)
-        await completePicks()
+        if let delta {
+            applyDelta(delta, bundle: fetched)
+        } else {
+            let becauseRows = await discovery.fetchBecauseYouRail(limit: 8)
+            apply(because: becauseRows, bundle: fetched)
+        }
+        let needsHydration = animePicks.contains { $0.premise == nil || $0.bannerURL == nil }
+            || mangaPicks.contains { $0.premise == nil }
+        if needsHydration {
+            await completePicks()
+        }
+    }
+
+    private func applyDelta(_ delta: DiscoverPersonalDelta, bundle: DiscoverBundle?) {
+        let german = KuroLocale.isGerman
+        let animePersonal = open(delta.becauseYou.filter { $0.mediaType.uppercased() != "MANGA" }.map(TasteCard.init(deltaBecause:)))
+        let mangaPersonal = open(delta.becauseYou.filter { $0.mediaType.uppercased() == "MANGA" }.map(TasteCard.init(deltaBecause:)))
+        let animeUnseen = open(delta.animeNewToYou.map(TasteCard.init(deltaAnime:)))
+        let mangaUnseen = open(delta.mangaNewToYou.map(TasteCard.init(deltaManga:)))
+
+        let animeChoice = TastePicksCopy.choose(
+            personal: animePersonal,
+            unseen: animeUnseen.isEmpty ? open((bundle?.anime.newToYou ?? []).map(TasteCard.init(anime:))) : animeUnseen,
+            start: open((bundle?.anime.essentials ?? []).map(TasteCard.init(anime:))),
+            cap: cap, german: german
+        )
+        let mangaChoice = TastePicksCopy.choose(
+            personal: mangaPersonal,
+            unseen: mangaUnseen.isEmpty ? open((bundle?.manga.newToYou ?? []).map(TasteCard.init(manga:))) : mangaUnseen,
+            start: open((bundle?.manga.essentials ?? []).map(TasteCard.init(manga:))),
+            cap: cap, german: german
+        )
+        let bundleLoaded = bundle != nil
+        if TastePicksCopy.isSettled(
+            personal: animePersonal.count, bundleLoaded: bundleLoaded || !animeChoice.items.isEmpty, chosen: animeChoice.items.count
+        ) {
+            animePicks = animeChoice.items
+        } else {
+            animeFailed = animePicks.isEmpty
+        }
+        if TastePicksCopy.isSettled(
+            personal: mangaPersonal.count, bundleLoaded: bundleLoaded || !mangaChoice.items.isEmpty, chosen: mangaChoice.items.count
+        ) {
+            mangaPicks = mangaChoice.items
+        } else {
+            mangaFailed = mangaPicks.isEmpty
+        }
     }
 
     /// The catalogue's premises and the landscape banner (`TasteCardDetails`). The medium on screen
@@ -655,6 +704,45 @@ struct TasteCard: Identifiable {
     /// A because-you row: carries the synopsis, so its first sentence is the premise, plus `reasonTitle`.
     init(because card: BecauseYouCard) {
         self.init(media: card.toMedia(), bannerURL: nil, premise: card.synopsis, provenance: card.reasonTitle)
+    }
+
+    init(deltaAnime card: DiscoverPersonalDeltaAnimeCard) {
+        let base = card.toAnimeCard()
+        self.init(
+            media: Self.media(
+                kind: .anime, id: base.id, title: base.title, imageURL: base.imageURL,
+                year: base.year, episodes: base.episodes, chapters: nil, rating: base.rating,
+                genres: base.genres, statusRaw: base.statusRaw, formatRaw: base.formatRaw,
+                coverImageColor: base.coverImageColor
+            ),
+            bannerURL: card.bannerImage ?? base.bannerImage,
+            premise: card.synopsis,
+            provenance: nil
+        )
+    }
+
+    init(deltaManga card: DiscoverPersonalDeltaMangaCard) {
+        let base = card.toMangaCard()
+        self.init(
+            media: Self.media(
+                kind: .manga, id: base.id, title: base.title, imageURL: base.imageURL,
+                year: base.year, episodes: nil, chapters: base.chapters, rating: base.rating,
+                genres: base.genres, statusRaw: base.statusRaw, formatRaw: base.formatRaw,
+                coverImageColor: base.coverImageColor
+            ),
+            bannerURL: card.bannerImage,
+            premise: card.synopsis,
+            provenance: nil
+        )
+    }
+
+    init(deltaBecause card: DiscoverPersonalDeltaBecauseCard) {
+        self.init(
+            media: card.toBecauseYouCard().toMedia(),
+            bannerURL: card.bannerImage,
+            premise: card.synopsis,
+            provenance: card.reasonTitle
+        )
     }
 
     /// Any `MediaDisplayable` (Search results and other lightweight rows).
@@ -1359,7 +1447,7 @@ struct TastePlanToastView: View {
                     if shouldDismiss {
                         onDismiss()
                     } else {
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) { dragY = 0 }
+                        withAnimation(KuroMotion.resolve(KuroMotion.contact)) { dragY = 0 }
                     }
                 }
         )
@@ -1815,23 +1903,25 @@ private struct TasteArt: View {
     }
 
     var body: some View {
-        resolvedWell
-            .overlay {
-                KuroCachedAsyncImage(url: url.flatMap(URL.init(string:)), maxPixelSize: 520) { phase in
-                    switch phase {
-                    case .success(let image):
-                        if fill {
-                            image.resizable().scaledToFill()
-                        } else {
-                            image.resizable().scaledToFit()
-                        }
-                    default:
-                        Color.clear
-                    }
-                }
+        if fill {
+            KuroMediaFrame(url: url.flatMap(URL.init(string:)), maxPixelSize: 520) {
+                resolvedWell
             }
-            .clipped()
-            .accessibilityHidden(true)
+        } else {
+            resolvedWell
+                .overlay {
+                    KuroCachedAsyncImage(url: url.flatMap(URL.init(string:)), maxPixelSize: 520) { phase in
+                        if case .success(let image) = phase {
+                            image.resizable().scaledToFit()
+                        } else {
+                            Color.clear
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
+                .clipped()
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -2434,16 +2524,32 @@ nonisolated enum TasteDeckCopy {
         german ? "ÜBERSPRINGEN" : "SKIP"
     }
 
+    static func passLabel(german: Bool) -> String {
+        german ? "Überspringen" : "Pass"
+    }
+
+    static func passBadge(german: Bool) -> String {
+        german ? "ÜBERSPRINGEN" : "PASS"
+    }
+
+    static func notForMeLabel(german: Bool) -> String {
+        german ? "Nichts für mich" : "Not for me"
+    }
+
+    static func notForMeBadge(german: Bool) -> String {
+        german ? "NICHTS FÜR MICH" : "NOT FOR ME"
+    }
+
     static func leaningsButton(german: Bool) -> String {
         german ? "Geschmack" : "Leanings"
     }
 
     static func swipeHint(medium: MediaKind, german: Bool) -> String {
         switch (medium, german) {
-        case (.anime, false): return "← Skip · ↑ Watching · → Plan"
-        case (.manga, false): return "← Skip · ↑ Reading · → Plan"
-        case (.anime, true): return "← Überspringen · ↑ Schaue · → Planen"
-        case (.manga, true): return "← Überspringen · ↑ Lese · → Planen"
+        case (.anime, false): return "← Pass · ↓ Not for me · ↑ Watching · → Plan"
+        case (.manga, false): return "← Pass · ↓ Not for me · ↑ Reading · → Plan"
+        case (.anime, true): return "← Überspringen · ↓ Nichts für mich · ↑ Schaue · → Planen"
+        case (.manga, true): return "← Überspringen · ↓ Nichts für mich · ↑ Lese · → Planen"
         }
     }
 }
@@ -2507,7 +2613,12 @@ final class TasteInlineDeckController {
         }
         isLoading = true
         defer { isLoading = false }
-        let fetched = await taste.fetchTasteDeckBatch(limit: 16)
+        let prefix = "\(medium.rawValue)-"
+        let excludedIds: [Int] = Array(Set(
+            pool.filter { $0.mediaType.lowercased() == medium.rawValue }.map(\.mediaId)
+            + seenKeys.compactMap { $0.hasPrefix(prefix) ? Int($0.dropFirst(prefix.count)) : nil }
+        ))
+        let fetched = await taste.fetchTasteDeckBatchV3(medium: medium, limit: 24, excludeIds: excludedIds)
         guard let fetched else {
             loadFailed = true
             return
@@ -2525,6 +2636,19 @@ final class TasteInlineDeckController {
             emptyRetryCountByMedium[medium, default: 0] += 1
         } else {
             emptyRetryCountByMedium[medium] = 0
+        }
+    }
+
+    func pass(_ card: TasteDeckCard, taste: TasteStore) {
+        seenKeys.insert(card.stableKey)
+        judgedCount += 1
+        lastSignalAt = Date()
+        lastUndo = UndoRecord(card: card, previousEntry: nil, createdEntry: false)
+        taste.submitSignal(mediaType: card.mediaType, mediaId: card.mediaId, action: .pass)
+        Task { [weak self] in
+            guard let self else { return }
+            let medium: MediaKind = card.mediaType.uppercased() == "MANGA" ? .manga : .anime
+            await self.ensureLoaded(for: medium, taste: taste, accountId: self.accountId)
         }
     }
 
@@ -2683,15 +2807,18 @@ nonisolated enum TasteDeckTouchZones {
         cardWidth: CGFloat,
         compactContainer: Bool,
         translation: CGPoint,
-        velocity: CGPoint
+        velocity: CGPoint,
+        allowDownwardSwipe: Bool = false
     ) -> Bool {
         guard cardShouldClaimDrag(startLocalX: startLocalX, cardWidth: cardWidth, compactContainer: compactContainer) else {
             return false
         }
-        // Downward drags belong to Taste's vertical ScrollView.
-        let movingDown = velocity.y > 0 || (velocity.y == 0 && translation.y > 0)
-        if movingDown && abs(velocity.y) > abs(velocity.x) * 1.15 && abs(translation.y) > abs(translation.x) * 1.1 {
-            return false
+        if !allowDownwardSwipe {
+            // Scroll-hosted containers keep downward drags reserved for vertical scrolling.
+            let movingDown = velocity.y > 0 || (velocity.y == 0 && translation.y > 0)
+            if movingDown && abs(velocity.y) > abs(velocity.x) * 1.15 && abs(translation.y) > abs(translation.x) * 1.1 {
+                return false
+            }
         }
         return true
     }
@@ -2741,7 +2868,11 @@ private struct TasteDeckTopCardDragModifier: ViewModifier {
         let offset = dragState.offset
         if offset.width < -20 && abs(offset.width) >= abs(offset.height) * 0.8 {
             let progress = min(1.0, Double((-offset.width - 20) / 65.0))
-            return (TasteDeckCopy.skipBadge(german: german), progress)
+            return (TasteDeckCopy.passBadge(german: german), progress)
+        }
+        if offset.height > 24 && abs(offset.height) > abs(offset.width) {
+            let progress = min(1.0, Double((offset.height - 24) / 65.0))
+            return (TasteDeckCopy.notForMeBadge(german: german), progress)
         }
         if offset.width > 20 && abs(offset.width) >= abs(offset.height) * 0.8 {
             let progress = min(1.0, Double((offset.width - 20) / 65.0))
@@ -2796,6 +2927,7 @@ private struct TasteCardPanOverlay: UIViewRepresentable {
     let cardId: String
     let isEnabled: Bool
     let compactContainer: Bool
+    var allowDownwardSwipe: Bool = true
     let onDragStarted: () -> Void
     let onDragChanged: (CGSize) -> Void
     let onDragEnded: (_ dx: CGFloat, _ dy: CGFloat, _ predictedDx: CGFloat, _ predictedDy: CGFloat) -> Void
@@ -2927,7 +3059,8 @@ private struct TasteCardPanOverlay: UIViewRepresentable {
                 cardWidth: boundsView.bounds.width,
                 compactContainer: parent.compactContainer,
                 translation: translation,
-                velocity: velocity
+                velocity: velocity,
+                allowDownwardSwipe: parent.allowDownwardSwipe
             )
         }
 
@@ -2990,6 +3123,7 @@ private struct TasteCardPanOverlay: View {
     let cardId: String
     let isEnabled: Bool
     let compactContainer: Bool
+    var allowDownwardSwipe: Bool = true
     let onDragStarted: () -> Void
     let onDragChanged: (CGSize) -> Void
     let onDragEnded: (_ dx: CGFloat, _ dy: CGFloat, _ predictedDx: CGFloat, _ predictedDy: CGFloat) -> Void
@@ -3003,6 +3137,7 @@ private struct TasteSwipeDeckStage: View {
         case left
         case right
         case up
+        case down
         case upRight
 
         func exitOffset(width: CGFloat, height: CGFloat) -> CGSize {
@@ -3010,6 +3145,7 @@ private struct TasteSwipeDeckStage: View {
             case .left: return CGSize(width: -(width + 140), height: 28)
             case .right: return CGSize(width: width + 140, height: -18)
             case .up: return CGSize(width: 0, height: -(height + 160))
+            case .down: return CGSize(width: 0, height: height + 160)
             case .upRight: return CGSize(width: width * 0.72, height: -(height * 0.80))
             }
         }
@@ -3019,6 +3155,7 @@ private struct TasteSwipeDeckStage: View {
             case .left: return CGSize(width: -width * 0.65, height: 18)
             case .right: return CGSize(width: width * 0.65, height: -14)
             case .up: return CGSize(width: 0, height: -height * 0.55)
+            case .down: return CGSize(width: 0, height: height * 0.55)
             case .upRight: return CGSize(width: width * 0.50, height: -height * 0.45)
             }
         }
@@ -3028,6 +3165,7 @@ private struct TasteSwipeDeckStage: View {
             case .left: return -11
             case .right: return 11
             case .up: return 3
+            case .down: return 0
             case .upRight: return 9
             }
         }
@@ -3047,6 +3185,7 @@ private struct TasteSwipeDeckStage: View {
     let controller: TasteInlineDeckController
     let plans: TastePlanController
     let german: Bool
+    let onPass: (TasteDeckCard) -> Void
     let onSkip: (TasteDeckCard) -> Void
     let onTrack: (TasteDeckCard, ListStatus) -> Void
     let onUndo: () -> Void
@@ -3227,7 +3366,7 @@ private struct TasteSwipeDeckStage: View {
                     .onAppear { AccessibilityNotification.Announcement(toast.message).post() }
                 }
             }
-            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: plans.toast?.id)
+            .kuroAnimation(KuroMotion.settle, value: plans.toast?.id)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: medium) { _, _ in
@@ -3272,7 +3411,7 @@ private struct TasteSwipeDeckStage: View {
         if reduceMotion {
             action()
         } else {
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+            withAnimation(KuroMotion.resolve(KuroMotion.settle)) {
                 action()
             }
         }
@@ -3310,7 +3449,7 @@ private struct TasteSwipeDeckStage: View {
         onUndo()
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(16))
-            withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
+            withAnimation(KuroMotion.resolve(KuroMotion.medium)) {
                 undoFlyInOffset = .zero
                 undoFlyInOpacity = 1.0
             }
@@ -3341,6 +3480,27 @@ private struct TasteSwipeDeckStage: View {
                             undoFlyInOffset: undoFlyInOffset,
                             undoFlyInOpacity: undoFlyInOpacity
                         ))
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                KuroAccessibility.selectionHaptic()
+                                commitCard(card, direction: .down, badge: TasteDeckCopy.notForMeBadge(german: german), fromDrag: false) {
+                                    onSkip(card)
+                                }
+                            } label: {
+                                Label(TasteDeckCopy.notForMeLabel(german: german), systemImage: "hand.thumbsdown")
+                            }
+                            Button {
+                                onOpen(card)
+                            } label: {
+                                Label(german ? "Mehr Infos" : "More info", systemImage: "info.circle")
+                            }
+                        }
+                        .accessibilityAction(named: TasteDeckCopy.notForMeLabel(german: german)) {
+                            KuroAccessibility.selectionHaptic()
+                            commitCard(card, direction: .down, badge: TasteDeckCopy.notForMeBadge(german: german), fromDrag: false) {
+                                onSkip(card)
+                            }
+                        }
                         .allowsHitTesting(true)
                 } else {
                     deckCardView(card, isTop: false, height: usableHeight)
@@ -3355,6 +3515,7 @@ private struct TasteSwipeDeckStage: View {
                     cardId: top.id,
                     isEnabled: true,
                     compactContainer: compactContainer,
+                    allowDownwardSwipe: true,
                     onDragStarted: {
                         if undoFlyInCardId != nil { undoFlyInCardId = nil }
                         dragState.isDragging = true
@@ -3382,7 +3543,7 @@ private struct TasteSwipeDeckStage: View {
         if reduceMotion {
             dragState.offset = .zero
         } else {
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+            withAnimation(KuroMotion.resolve(KuroMotion.gestureRelease())) {
                 dragState.offset = .zero
             }
         }
@@ -3397,7 +3558,12 @@ private struct TasteSwipeDeckStage: View {
     ) {
         if dx < -85 || predictedDx < -180 {
             KuroAccessibility.selectionHaptic()
-            commitCard(card, direction: .left, badge: TasteDeckCopy.skipBadge(german: german), fromDrag: true) {
+            commitCard(card, direction: .left, badge: TasteDeckCopy.passBadge(german: german), fromDrag: true) {
+                onPass(card)
+            }
+        } else if (dy > 85 || predictedDy > 180) && abs(dy) > abs(dx) {
+            KuroAccessibility.selectionHaptic()
+            commitCard(card, direction: .down, badge: TasteDeckCopy.notForMeBadge(german: german), fromDrag: true) {
                 onSkip(card)
             }
         } else if dx > 85 || predictedDx > 180 {
@@ -3434,18 +3600,9 @@ private struct TasteSwipeDeckStage: View {
         let cornerRadius: CGFloat = 20
 
         return ZStack {
-            Color.kuroMissingArt
-                .overlay {
-                    KuroCachedAsyncImage(url: card.imageURL, maxPixelSize: 1200) { phase in
-                        if case .success(let image) = phase {
-                            image.resizable().scaledToFill()
-                        } else {
-                            Color.kuroMissingArt
-                        }
-                    }
-                }
-                .clipped()
-                .allowsHitTesting(false)
+            KuroMediaFrame(url: card.imageURL, maxPixelSize: 1200) {
+                Color.kuroMissingArt
+            }
 
             // Top vignette for readable score pill and info key on bright artwork.
             VStack(spacing: 0) {
@@ -3516,6 +3673,16 @@ private struct TasteSwipeDeckStage: View {
                     onOpen(card)
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
+                        if let slot = card.slot {
+                            let eyebrow = slot == "explore"
+                                ? (german ? "NEU FÜR DICH" : "EXPLORE")
+                                : (german ? "FÜR DEINEN GESCHMACK" : "FOR YOUR TASTE")
+                            Text(eyebrow)
+                                .font(.kuroCustom(9, weight: .semibold, relativeTo: .caption2, maxSize: 14))
+                                .tracking(1.6)
+                                .foregroundStyle(Color.white.opacity(0.68))
+                        }
+
                         Text(KuroCardText.sanitizeTitleForCard(card.title))
                             .font(.kuroEditorial(size: 22, weight: .semibold))
                             .foregroundStyle(Color.white)
@@ -3584,13 +3751,23 @@ private struct TasteSwipeDeckStage: View {
     private func actionRow(for card: TasteDeckCard) -> some View {
         HStack(spacing: 8) {
             deckButton(
-                title: TasteDeckCopy.skipLabel(german: german),
+                title: TasteDeckCopy.passLabel(german: german),
                 icon: "xmark",
                 prominent: false
             ) {
                 KuroAccessibility.selectionHaptic()
-                commitCard(card, direction: .left, badge: TasteDeckCopy.skipBadge(german: german), fromDrag: false) {
-                    onSkip(card)
+                commitCard(card, direction: .left, badge: TasteDeckCopy.passBadge(german: german), fromDrag: false) {
+                    onPass(card)
+                }
+            }
+            .contextMenu {
+                Button(role: .destructive) {
+                    KuroAccessibility.selectionHaptic()
+                    commitCard(card, direction: .down, badge: TasteDeckCopy.notForMeBadge(german: german), fromDrag: false) {
+                        onSkip(card)
+                    }
+                } label: {
+                    Label(TasteDeckCopy.notForMeLabel(german: german), systemImage: "hand.thumbsdown")
                 }
             }
             deckButton(

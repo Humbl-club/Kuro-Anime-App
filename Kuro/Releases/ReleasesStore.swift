@@ -87,7 +87,10 @@ final class ReleasesStore: AccountScopedState {
         return client
     }
 
-    var upcomingAirings: [UpcomingAiring] = []
+    var upcomingAirings: [UpcomingAiring] = [] {
+        didSet { rebuildUpcomingAiringIndex() }
+    }
+    @ObservationIgnored var nextAiringByAnimeId: [Int: UpcomingAiring] = [:]
     // Formatted countdowns keyed by anime_id
     var countdownByAnimeId: [Int: String] = [:]
     @ObservationIgnored var countdownTimer: Timer?
@@ -113,7 +116,10 @@ final class ReleasesStore: AccountScopedState {
 
     /// The account's next release per tracked title (all media), soonest first, undated last.
     /// Only displayable rows (estimates need confidence ≥ 0.7).
-    var schedule: [ReleaseScheduleItem] = []
+    var schedule: [ReleaseScheduleItem] = [] {
+        didSet { rebuildScheduleKeyIndex() }
+    }
+    @ObservationIgnored var scheduleByMediaKey: [MediaKey: [ReleaseScheduleItem]] = [:]
     /// Where `schedule` came from (`.airingFallback`: manga dates are unknown, not absent).
     var scheduleSource: ScheduleSource = .none
     /// What the last schedule answer can claim per medium (read `scheduleCoverage(for:)`). Empty until
@@ -375,8 +381,11 @@ final class ReleasesStore: AccountScopedState {
         let refreshUpcoming = change.kind == .added || change.previous?.status != change.current?.status
         // What notifies is re-planned above (`scheduleReleaseNotificationsSoon`, watching / reading
         // only); the retired per-airing reminders are no longer armed here (spec D14).
-        guard refreshUpcoming else { return }
+        guard refreshUpcoming, scheduleSource != .schedule else { return }
+        libraryChangeTask?.cancel()
         libraryChangeTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            guard !Task.isCancelled else { return }
             await self?.fetchUpcomingForUser(days: 7)
         }
     }

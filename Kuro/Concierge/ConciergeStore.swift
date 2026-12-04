@@ -24,10 +24,17 @@ final class ConciergeStore: AccountScopedState, MemoryPressureTrimmable {
     private let client: SupabaseClient?
     /// The shared account coordinator (every completion is checked against it).
     let accountSession: AccountSessionCoordinator
+    /// Monotonic local taste epoch so Taste Deck / list feedback invalidates stale Concierge caches.
+    @ObservationIgnored var tasteProfileEpochProvider: (@MainActor () -> Int)?
 
-    init(client: SupabaseClient?, accountSession: AccountSessionCoordinator) {
+    init(
+        client: SupabaseClient?,
+        accountSession: AccountSessionCoordinator,
+        tasteProfileEpochProvider: (@MainActor () -> Int)? = nil
+    ) {
         self.client = client
         self.accountSession = accountSession
+        self.tasteProfileEpochProvider = tasteProfileEpochProvider
     }
 
     // MARK: State
@@ -87,7 +94,8 @@ final class ConciergeStore: AccountScopedState, MemoryPressureTrimmable {
         let lim = max(3, min(20, limit))
         let context = accountSession.current
         let user = context?.userId ?? "anon"
-        let key = "concierge_recommend|\(user)|\(scope.rawValue)|\(lim)|\(narrate ? 1 : 0)|\(normalized)"
+        let epoch = tasteProfileEpochProvider?() ?? 0
+        let key = "concierge_recommend|\(user)|e\(epoch)|\(scope.rawValue)|\(lim)|\(narrate ? 1 : 0)|\(normalized)"
 
         let now = Date()
         if let cached = conciergeRecommendCache[key], now.timeIntervalSince(cached.storedAt) < 3600 {

@@ -497,6 +497,22 @@ public struct SupabaseLibraryBackend: LibraryBackend {
         return code.count == 5 && (code.hasPrefix("08") || code.hasPrefix("53"))
     }
 
+    /// Decodes rows returned by incremental delta sync using the canonical list-table mapper.
+    public static func decodeDeltaEntries(
+        animeRows: [LibraryRow],
+        mangaRows: [LibraryRow],
+        includeFenceColumns: Bool = true,
+        includeStartOffset: Bool = false
+    ) throws -> [LibraryEntry] {
+        let animeTable = ListTable(.anime, includeFenceColumns: includeFenceColumns, includeStartOffset: includeStartOffset)
+        let mangaTable = ListTable(.manga, includeFenceColumns: includeFenceColumns, includeStartOffset: includeStartOffset)
+        var out: [LibraryEntry] = []
+        out.reserveCapacity(animeRows.count + mangaRows.count)
+        for row in animeRows { out.append(try animeTable.entry(from: row)) }
+        for row in mangaRows { out.append(try mangaTable.entry(from: row)) }
+        return out
+    }
+
     /// The field named by a CHECK violation such as `anime_user_lists_rating_check`.
     private static func checkedField(in message: String) -> String {
         let fields = [("list_type", "status"), ("progress", "progress"), ("rating", "rating"), ("verdict", "verdict")]

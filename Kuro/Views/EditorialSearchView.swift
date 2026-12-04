@@ -21,6 +21,7 @@ struct EditorialSearchView: View {
     @Environment(BannerCenter.self) private var banner
     @Environment(SearchStore.self) private var search
     @Environment(DiscoveryStore.self) private var discovery
+    @Environment(CollectionStore.self) private var collection: CollectionStore?
     @Environment(NetworkMonitor.self) private var networkMonitor
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var searchText = ""
@@ -138,11 +139,25 @@ struct EditorialSearchView: View {
         }
     }
 
+    private var searchMode: SearchStore.SearchMode {
+        switch scope {
+        case .all: return .combined
+        case .anime: return .anime
+        case .manga: return .manga
+        }
+    }
+
     private var displayedResults: [EditorialSearchResultItem] {
         let query = trimmedQuery
         let pool = cachedPreviewPool
         let localPreview = selectedRefinements.isEmpty
-            ? Self.localPreviewMatches(query: query, scope: scope, anime: pool.anime, manga: pool.manga)
+            ? Self.localPreviewMatches(
+                query: query,
+                scope: scope,
+                anime: pool.anime,
+                manga: pool.manga,
+                extraMedia: collection?.collectionFeedItems ?? []
+            )
             : []
         if query.count == 1 && activeSearchFilters == nil {
             return localPreview
@@ -191,7 +206,10 @@ struct EditorialSearchView: View {
                     searchText: $searchText,
                     prompt: Self.prompt(for: scope, german: KuroLocale.isGerman),
                     isFocused: $isFieldFocused,
-                    onSubmit: { discovery.recordRecentSearch(searchText) }
+                    onSubmit: {
+                        discovery.recordRecentSearch(searchText)
+                        debounceSearch(immediate: true)
+                    }
                 )
                 .padding(.horizontal, gutter)
                 .padding(.top, KuroDesignSpacing.sm)
@@ -235,7 +253,12 @@ struct EditorialSearchView: View {
                 // H4: Search is a journey's first page, where pull-down dismisses the sheet.
                 .kuroJourneyRefreshable {
                     guard showsSearchContent else { return }
-                    await search.refreshSearch()
+                    await search.executeInstantSearch(
+                        query: trimmedQuery,
+                        mode: searchMode,
+                        filters: activeSearchFilters,
+                        forceNetwork: true
+                    )
                 }
             }
             .frame(width: width)
@@ -244,14 +267,14 @@ struct EditorialSearchView: View {
         .background(Color.kuroCanvasPage)
         .tastePlanHost(plans, offerSlot: false)
         .onChange(of: searchText) { _, _ in
-            debounceSearch()
+            debounceSearch(immediate: false)
         }
         .onChange(of: scope) { _, _ in
             selectedRefinements = selectedRefinements.intersection(Set(availableRefinements))
-            debounceSearch()
+            debounceSearch(immediate: true)
         }
         .onChange(of: selectedRefinements) { _, _ in
-            debounceSearch()
+            debounceSearch(immediate: true)
         }
         .onAppear {
             discovery.loadRecentSearches()
@@ -379,11 +402,30 @@ struct EditorialSearchView: View {
         }
     }
 
-    private func debounceSearch() {
+    nonisolated static func adaptiveDebounceNanoseconds(for query: String, immediate: Bool) -> UInt64 {
+        if immediate { return 0 }
+        return query.trimmingCharacters(in: .whitespacesAndNewlines).count <= 2
+            ? 140_000_000
+            : 230_000_000
+    }
+
+    private func debounceSearch(immediate: Bool = false) {
         searchTask?.cancel()
-        isAwaitingResults = Self.shouldRunSearch(query: trimmedQuery, hasFilters: activeSearchFilters != nil)
+        let trimmed = trimmedQuery
+        let prep = search.prepareInstantSearch(query: trimmed, mode: searchMode, filters: activeSearchFilters)
+        switch prep {
+        case .emptyOrShort, .cacheHit, .shortCircuited:
+            isAwaitingResults = false
+            return
+        case .needsNetwork:
+            isAwaitingResults = Self.shouldRunSearch(query: trimmed, hasFilters: activeSearchFilters != nil)
+        }
+
+        let delayNs = Self.adaptiveDebounceNanoseconds(for: trimmed, immediate: immediate)
         searchTask = Task {
-            try? await Task.sleep(nanoseconds: 150_000_000)
+            if delayNs > 0 {
+                try? await Task.sleep(nanoseconds: delayNs)
+            }
             if !Task.isCancelled {
                 await runSearch(reset: true)
             }
@@ -402,33 +444,19 @@ struct EditorialSearchView: View {
             return
         }
 
-        if reset {
-            switch scope {
-            case .all:
-                search.resetCombinedSearch(query: trimmed)
-            case .anime:
-                search.resetSearch(query: trimmed, isManga: false)
-            case .manga:
-                search.resetSearch(query: trimmed, isManga: true)
-            }
-        }
-
-        if scope == .all {
-            await search.fetchNextCombinedSearchPage()
-        } else {
-            await search.fetchNextSearchPage()
-        }
+        await search.executeInstantSearch(
+            query: trimmed,
+            mode: searchMode,
+            filters: activeSearchFilters,
+            forceNetwork: !reset
+        )
         if !Task.isCancelled {
             isAwaitingResults = false
         }
     }
 
     private func loadMore() async {
-        if scope == .all {
-            await search.fetchNextCombinedSearchPage()
-        } else {
-            await search.fetchNextSearchPage()
-        }
+        await search.fetchNextInstantSearchPage()
     }
 
     static func shouldRunSearch(query: String, hasFilters: Bool) -> Bool {
@@ -437,12 +465,13 @@ struct EditorialSearchView: View {
         return trimmed.count >= 2
     }
 
-    /// 0 ms local preview over the cached Discover catalogue while typing (from character 1).
+    /// 0 ms local preview over the cached Discover catalogue + user Collection while typing (from character 1).
     static func localPreviewMatches(
         query: String,
         scope: SearchScope,
         anime: [AnimeCard],
         manga: [MangaCard],
+        extraMedia: [Media] = [],
         limit: Int = 12
     ) -> [EditorialSearchResultItem] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -479,11 +508,14 @@ struct EditorialSearchView: View {
         }
 
         var items: [EditorialSearchResultItem] = []
+        var seenIds: Set<String> = []
         if scope == .all || scope == .anime {
             for card in anime {
+                let itemId = "anime-\(card.id)"
+                guard seenIds.insert(itemId).inserted else { continue }
                 if let rank = matchRank([card.title, card.titleEnglish, card.titleRomaji]) {
                     items.append(EditorialSearchResultItem(
-                        id: "anime-\(card.id)",
+                        id: itemId,
                         media: card,
                         rank: rank,
                         popularity: card.popularity ?? 0
@@ -493,14 +525,34 @@ struct EditorialSearchView: View {
         }
         if scope == .all || scope == .manga {
             for card in manga {
+                let itemId = "manga-\(card.id)"
+                guard seenIds.insert(itemId).inserted else { continue }
                 if let rank = matchRank([card.title, card.titleEnglish, card.titleRomaji]) {
                     items.append(EditorialSearchResultItem(
-                        id: "manga-\(card.id)",
+                        id: itemId,
                         media: card,
                         rank: rank,
                         popularity: card.popularity ?? 0
                     ))
                 }
+            }
+        }
+        for media in extraMedia {
+            let allowsMedia: Bool = switch scope {
+            case .all: true
+            case .anime: media.kind == .anime
+            case .manga: media.kind == .manga
+            }
+            guard allowsMedia else { continue }
+            let itemId = "\(media.kind == .manga ? "manga" : "anime")-\(media.id)"
+            guard seenIds.insert(itemId).inserted else { continue }
+            if let rank = matchRank([media.title]) {
+                items.append(EditorialSearchResultItem(
+                    id: itemId,
+                    media: media,
+                    rank: rank,
+                    popularity: media.popularityValue ?? 0
+                ))
             }
         }
 

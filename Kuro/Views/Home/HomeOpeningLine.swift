@@ -89,14 +89,18 @@ struct HomeOpeningLineView: View {
                 .foregroundStyle(HomeInk.kicker)
                 .lineLimit(1)
             if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
-            Text(headline)
-                .font(.kuroCustom(compact ? 13 : 14, weight: .semibold, relativeTo: .subheadline, maxSize: 28))
-                .tracking(-0.3)
-                .monospacedDigit()
-                .foregroundStyle(Color.kuroInk)
-                .multilineTextAlignment(dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
+            KuroMotionAllowance { plays in
+                Text(headline)
+                    .font(.kuroCustom(compact ? 13 : 14, weight: .semibold, relativeTo: .subheadline, maxSize: 28))
+                    .tracking(-0.3)
+                    .monospacedDigit()
+                    .contentTransition(.numericText(countsDown: false))
+                    .foregroundStyle(Color.kuroInk)
+                    .multilineTextAlignment(dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .animation(plays ? KuroMotion.stamp : nil, value: headline)
+                    .accessibilityAddTraits(.isHeader)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)

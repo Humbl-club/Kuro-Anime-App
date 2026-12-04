@@ -49,7 +49,9 @@ nonisolated enum GuestReadAllowlist {
     static let rpcs: Set<String> = [
         "rpc/discover_bundle", "rpc/discover_section_page_v1", "rpc/discover_mood_v1",
         "rpc/media_franchise_ids_v1", "rpc/recommend_ids_similar_to_seeds", "rpc/media_similar_v1",
-        "rpc/browse_anime_page", "rpc/browse_manga_page", "rpc/search_anime_page", "rpc/search_manga_page",
+        "rpc/browse_anime_page", "rpc/browse_anime_page_v2", "rpc/browse_manga_page",
+        "rpc/search_anime_page", "rpc/search_manga_page",
+        "rpc/batch_provider_availability_for_media_v3",
         "rpc/get_media_ladder", "rpc/get_manga_chapter_status", "rpc/media_release_schedule_v1",
         "rpc/media_themes_v1", "rpc/anime_cast_v1", "rpc/character_voice_actors_v1", "rpc/staff_voice_roles_v1",
         "rpc/search_anime_page_v2", "rpc/search_manga_page_v2",

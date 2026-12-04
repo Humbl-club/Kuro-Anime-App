@@ -1,6 +1,7 @@
 import Foundation
 import KuroCore
 import Observation
+import StoreKit
 
 #if canImport(Supabase)
 import Supabase
@@ -122,7 +123,8 @@ final class ProviderAvailabilityStore: AccountScopedState {
         "hulu",
         "youtube",
         "apple",
-        "max"
+        "max",
+        "rtlplus"
     ]
 
     // Strict legal provider allowlist for watch links.
@@ -137,7 +139,9 @@ final class ProviderAvailabilityStore: AccountScopedState {
         "youtube",
         "apple tv",
         "apple",
-        "max"
+        "max",
+        "rtl+",
+        "rtlplus"
     ]
 
     let mangaProviderRanking: [String] = [
@@ -223,14 +227,35 @@ final class ProviderAvailabilityStore: AccountScopedState {
     var userStreamingServices: [String] = []
     /// Per-account manual region override (2-letter ISO code, nil = automatic device region).
     var userStreamingRegionOverride: String? = nil
+    /// Cached App Store storefront region (2-letter ISO code resolved from StoreKit's alpha-3 code).
+    private(set) var detectedStorefrontCountryCode: String? = nil
     var clubSharedProvidersCache: [String: ClubSharedProvidersResponse] = [:]
     /// Per-club invalidation generation, bumped by `invalidateClubSharedProviders(clubId:)` and
     /// checked where `fetchClubSharedProviders` publishes.
     @ObservationIgnored private var clubSharedProvidersGeneration: [String: Int] = [:]
     @ObservationIgnored private var clubDisclosureGeneration = 0
 
+    var automaticStreamingCountryCode: String {
+        KuroStreamingRegion.automaticCountryCode(
+            timeZone: .autoupdatingCurrent,
+            storefrontCountryCode: detectedStorefrontCountryCode,
+            locale: .autoupdatingCurrent
+        )
+    }
+
     var effectiveStreamingCountryCode: String {
-        KuroStreamingRegion.resolve(override: userStreamingRegionOverride)
+        KuroStreamingRegion.normalize(userStreamingRegionOverride) ?? automaticStreamingCountryCode
+    }
+
+    func refreshStorefrontRegion() async {
+        let alpha3 = await Storefront.current?.countryCode
+        let mapped = KuroStreamingRegion.countryCode(forStorefrontAlpha3: alpha3)
+        guard mapped != detectedStorefrontCountryCode else { return }
+        let prevEffective = effectiveStreamingCountryCode
+        detectedStorefrontCountryCode = mapped
+        if flags.isStreamingAvailabilityCountryV3Enabled && effectiveStreamingCountryCode != prevEffective {
+            invalidateRegionScopedAvailabilityCaches()
+        }
     }
 
     // MARK: AccountScopedState
@@ -394,6 +419,9 @@ final class ProviderAvailabilityStore: AccountScopedState {
         do {
             let client = try requiredClient()
             let useCountryV3 = flags.isStreamingAvailabilityCountryV3Enabled
+            if !useCountryV3 && accountSession.current == nil {
+                return false
+            }
             let countryCode = effectiveStreamingCountryCode
             if useCountryV3, let loaded = loadedAvailabilityCountry, loaded != countryCode {
                 invalidateRegionScopedAvailabilityCaches()
@@ -467,6 +495,9 @@ final class ProviderAvailabilityStore: AccountScopedState {
 
         do {
             let client = try requiredClient()
+            if !flags.isStreamingAvailabilityCountryV3Enabled && accountSession.current == nil {
+                return globalProviderAvailabilityCache[key] ?? []
+            }
             let raw: [ProviderAvailabilityBatchItem]
             if flags.isStreamingAvailabilityCountryV3Enabled {
                 let params = RPCBatchProviderAvailabilityV3Params(
@@ -796,20 +827,20 @@ final class ProviderAvailabilityStore: AccountScopedState {
         }
     }
 
-    /// Whether the detail resolution should fetch provider v2/v3 for this media, audio language, and country:
+    /// Whether the detail resolution should fetch provider v2/v3 for this media, optional audio filter, and country:
     /// not within `detailAvailabilityTTL` of its last fetch.
-    func shouldFetchDetailProviderAvailability(mediaType: String, mediaId: Int, audio: String, countryCode: String? = nil) -> Bool {
-        let key = "\(Self.availabilityKey(mediaType: mediaType, mediaId: mediaId, countryCode: countryCode))|\(audio)"
+    func shouldFetchDetailProviderAvailability(mediaType: String, mediaId: Int, audio: String?, countryCode: String? = nil) -> Bool {
+        let key = "\(Self.availabilityKey(mediaType: mediaType, mediaId: mediaId, countryCode: countryCode))|\(audio ?? "*")"
         guard let last = detailProviderAvailabilityFetchedAt[key] else { return true }
         return Date().timeIntervalSince(last) >= Self.detailAvailabilityTTL
     }
 
-    func markDetailProviderAvailabilityFetched(mediaType: String, mediaId: Int, audio: String, countryCode: String? = nil) {
+    func markDetailProviderAvailabilityFetched(mediaType: String, mediaId: Int, audio: String?, countryCode: String? = nil) {
         if detailProviderAvailabilityFetchedAt.count > 200 {
             let cutoff = Date().addingTimeInterval(-Self.detailAvailabilityTTL)
             detailProviderAvailabilityFetchedAt = detailProviderAvailabilityFetchedAt.filter { $0.value > cutoff }
         }
-        detailProviderAvailabilityFetchedAt["\(Self.availabilityKey(mediaType: mediaType, mediaId: mediaId, countryCode: countryCode))|\(audio)"] = Date()
+        detailProviderAvailabilityFetchedAt["\(Self.availabilityKey(mediaType: mediaType, mediaId: mediaId, countryCode: countryCode))|\(audio ?? "*")"] = Date()
     }
 
     func mediaAvailabilityStatus(

@@ -294,6 +294,9 @@ struct GuestModeTests {
         _ = await g.discovery.moodPage(.cozy, medium: .anime)
         _ = await g.discovery.browseAnimePage(genre: nil, status: nil, minEpisodes: nil, maxEpisodes: nil, cursorInt: nil,
                                               cursorDate: nil, cursorId: nil, limit: 24)
+        _ = await g.discovery.browseAnimePage(genre: nil, status: nil, minEpisodes: nil, maxEpisodes: nil, cursorInt: nil,
+                                              cursorDate: nil, cursorId: nil, limit: 24,
+                                              watchLanguage: "de", watchCountry: "DE", watchTrack: "dub")
         g.search.resetCombinedSearch(query: "Frieren")
         await g.search.fetchNextCombinedSearchPage()
         g.social.prefetchFriendCounts(items: [("ANIME", 1)])
