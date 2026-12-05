@@ -113,7 +113,7 @@ select cron.schedule('catalogue-intake-compose-anime', '55 * * * *', format(
   :'project_url', :'service_jwt', :'import_secret', '{"handler":"compose","medium":"anime"}'));
 
 -- compose manga
-select cron.schedule('catalogue-intake-compose-manga', '56 * * * *', format(
+select cron.schedule('catalogue-intake-compose-manga', '57 * * * *', format(
   $cmd$select net.http_post(url := %L || '/functions/v1/catalogue-intake',
     headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || %L, 'x-import-secret', %L),
     body := %L::jsonb)$cmd$,
@@ -132,6 +132,20 @@ select cron.schedule('catalogue-intake-publish-manga', '59 * * * *', format(
     headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || %L, 'x-import-secret', %L),
     body := %L::jsonb)$cmd$,
   :'project_url', :'service_jwt', :'import_secret', '{"handler":"publish","medium":"manga"}'));
+
+-- fill_empty anime
+select cron.schedule('catalogue-intake-fill-empty-anime', '3 * * * *', format(
+  $cmd$select net.http_post(url := %L || '/functions/v1/catalogue-intake',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || %L, 'x-import-secret', %L),
+    body := %L::jsonb)$cmd$,
+  :'project_url', :'service_jwt', :'import_secret', '{"handler":"fill_empty","medium":"anime","limit":50}'));
+
+-- fill_empty manga
+select cron.schedule('catalogue-intake-fill-empty-manga', '9 * * * *', format(
+  $cmd$select net.http_post(url := %L || '/functions/v1/catalogue-intake',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || %L, 'x-import-secret', %L),
+    body := %L::jsonb)$cmd$,
+  :'project_url', :'service_jwt', :'import_secret', '{"handler":"fill_empty","medium":"manga","limit":100}'));
 
 -- After the initial pageviews pass has covered every title (spec 3.1: about 12 h), drop the initial jobs:
 --   select cron.unschedule('catalogue-intake-pageviews-anime-initial');

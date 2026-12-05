@@ -269,6 +269,25 @@ struct DetailSectionPolicyTests {
         #expect(LadderSeasons.step(manga, excluding: [], towardsOlder: true) == nil)
     }
 
+    @Test("Where to watch section appears at bottom before Between us only when data is present")
+    func whereToWatchSectionAppearsAtBottomBeforeBetweenUs() {
+        let withoutWatch = DetailInput(hasSynopsis: true, hasWhereToWatch: false, creditCount: 1)
+        #expect(DetailSectionPolicy.sections(for: withoutWatch) == [.hero, .story, .credits])
+
+        let withWatch = DetailInput(hasSynopsis: true, hasWhereToWatch: true, creditCount: 1)
+        #expect(DetailSectionPolicy.sections(for: withWatch) == [.hero, .story, .credits, .whereToWatch])
+
+        let fullBottom = DetailInput(
+            hasSynopsis: true,
+            hasWhereToWatch: true,
+            creditCount: 1,
+            hasClubs: true,
+            socialEnabled: true,
+            similarCount: 2
+        )
+        #expect(DetailSectionPolicy.sections(for: fullBottom) == [.hero, .story, .credits, .moreLikeThis, .whereToWatch, .betweenUs])
+    }
+
     @Test("Page copy in English and German")
     func copy() {
         #expect(DetailPageCopy.clubPeople(3, german: false) == "3 people in your clubs")

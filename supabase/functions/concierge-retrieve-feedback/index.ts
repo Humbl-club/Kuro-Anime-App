@@ -42,8 +42,9 @@ serve(async (req) => {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const supabaseAnon = Deno.env.get("SUPABASE_ANON_KEY");
-  if (!supabaseUrl || !supabaseAnon) {
-    return json({ error: "Missing SUPABASE_URL or SUPABASE_ANON_KEY" }, { status: 500 });
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !supabaseAnon || !serviceRoleKey) {
+    return json({ error: "Missing SUPABASE_URL, SUPABASE_ANON_KEY, or SUPABASE_SERVICE_ROLE_KEY" }, { status: 500 });
   }
 
   // Auth-aware client: feedback requires authenticated user (RLS enforces user_id = auth.uid())
@@ -110,8 +111,9 @@ serve(async (req) => {
       ? body.rejected_reason.slice(0, 500)
       : null;
 
-  // Insert feedback (RLS policy enforces user_id = auth.uid()::text)
-  const { error: insertError } = await client.from("rag_retrieval_feedback").insert({
+  // Insert feedback using service role after JWT + rate limit validation (direct authenticated table inserts are closed)
+  const serviceClient = createClient(supabaseUrl, serviceRoleKey);
+  const { error: insertError } = await serviceClient.from("rag_retrieval_feedback").insert({
     user_id: user.id,
     query: query.slice(0, 500),
     locale,

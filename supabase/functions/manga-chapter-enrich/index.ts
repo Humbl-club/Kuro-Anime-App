@@ -4,11 +4,11 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { runChapterEnrich } from "./run.ts";
+import { hasValidImportSecret } from "../_shared/secret_auth.ts";
 
 serve(async (req) => {
   const importSecret = Deno.env.get("IMPORT_SECRET");
-  const requestSecret = req.headers.get("x-import-secret");
-  if (!importSecret || requestSecret !== importSecret) {
+  if (!importSecret || !hasValidImportSecret(req, importSecret)) {
     return json({ error: "Unauthorized" }, 401);
   }
 

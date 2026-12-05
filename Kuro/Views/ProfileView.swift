@@ -41,6 +41,7 @@ struct ProfileView: View {
     @Environment(ArtworkMaterialStore.self) private var artworkMaterials
     @Environment(CatalogStore.self) private var catalog: CatalogStore?
     @Environment(PushTokenManager.self) private var pushTokens: PushTokenManager?
+    @Environment(SocialActivityStore.self) private var social: SocialActivityStore?
     @State private var profileActionScope = AccountActionScope()
     @State private var canonArtworkByKey: [MediaKey: Media] = [:]
     @State private var canonArtworkAccount: String? = nil
@@ -68,6 +69,7 @@ struct ProfileView: View {
     @State private var showExport = false
     @State private var showImportChooser = false
     @State private var showEditDisplayName = false
+    @State private var showBlockedUsers = false
     @State private var streamingObservability: ProviderAvailabilityStore.StreamingObservabilitySnapshot? = nil
     @State private var isRefreshingStreamingObservability: Bool = false
 
@@ -162,6 +164,7 @@ struct ProfileView: View {
             await collection.loadListPreview()
             // Keep the profile "club context" warm so Clubs opens instantly.
             await clubs.refreshMyClubsIfStale()
+            await social?.loadBlockedUsersIfNeeded()
             if flags.isStreamingAvailabilityV1Enabled {
                 await refreshStreamingObservability()
             }
@@ -184,6 +187,7 @@ struct ProfileView: View {
             showDeleteConfirmation = false
             deleteConfirmationTicket = nil
             showEditDisplayName = false
+            showBlockedUsers = false
             canonArtworkByKey = [:]
             canonArtworkAccount = nil
         }
@@ -210,6 +214,11 @@ struct ProfileView: View {
             .environment(\.shellPageLifetime, nil)
         }
         .kuroNavigationLayer("profile.displayName", isPresented: $showEditDisplayName)
+        .sheet(isPresented: $showBlockedUsers) {
+            ProfileBlockedUsersSheet()
+                .environment(\.shellPageLifetime, nil)
+        }
+        .kuroNavigationLayer("profile.blockedUsers", isPresented: $showBlockedUsers)
         .sheet(isPresented: $showContact) {
             ContactSheet()
                 .environment(\.shellPageLifetime, nil)
@@ -821,6 +830,19 @@ struct ProfileView: View {
                     }
                 }
 
+                if social != nil {
+                    rowHairline
+                    ProfileQuietRow(
+                        title: german ? "Blockierte Nutzer" : "Blocked users",
+                        subtitle: german ? "Ausgeblendete Club-Mitglieder verwalten" : "Manage hidden club members",
+                        trailing: (social?.blockedUsers.isEmpty == false) ? "\(social?.blockedUsers.count ?? 0)" : nil,
+                        icon: "hand.raised.slash",
+                        showsChevron: true
+                    ) {
+                        showBlockedUsers = true
+                    }
+                }
+
                 rowHairline
 
                 ProfileQuietRow(
@@ -834,7 +856,7 @@ struct ProfileView: View {
                     showDeleteConfirmation = true
                 }
 
-                if let privacy = KuroLegalLinks.privacy {
+                if let privacy = KuroLegalLinks.privacy(german: german) {
                     rowHairline
                     ProfileLinkRow(title: german ? "Datenschutz" : "Privacy policy", icon: "hand.raised", url: privacy)
                 }
@@ -894,7 +916,7 @@ struct ProfileView: View {
             profileGroup {
                 ProfileQuietRow(
                     title: german ? "Datenquellen und Danksagung" : "Data sources and credits",
-                    subtitle: "AniList · MangaDex · MangaUpdates · AnimeThemes",
+                    subtitle: "Anime News Network · Wikidata · MangaUpdates · Movie of the Night",
                     icon: "books.vertical",
                     showsChevron: true
                 ) {
@@ -909,9 +931,13 @@ struct ProfileView: View {
                 ) {
                     showContact = true
                 }
-                if let terms = KuroLegalLinks.terms {
+                if let terms = KuroLegalLinks.terms(german: german) {
                     rowHairline
                     ProfileLinkRow(title: german ? "Nutzungsbedingungen" : "Terms of service", icon: "doc.plaintext", url: terms)
+                }
+                if let impressum = KuroLegalLinks.impressum(german: german) {
+                    rowHairline
+                    ProfileLinkRow(title: german ? "Impressum" : "Legal notice", icon: "building.2", url: impressum)
                 }
             }
             versionLine
@@ -1381,7 +1407,7 @@ private struct StreamingRegionPickerSheet: View {
     @State private var saveFailed = false
 
     private var deviceCode: String {
-        KuroStreamingRegion.deviceCountryCode()
+        availability.automaticStreamingCountryCode
     }
 
     var body: some View {
@@ -1832,6 +1858,122 @@ private struct ProfileDisplayNameSheet: View {
                     ? "Name konnte nicht gespeichert werden."
                     : "Couldn't save your name. Please try again."
             }
+        }
+    }
+}
+
+// MARK: - Blocked Users Sheet
+
+private struct ProfileBlockedUsersSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(SocialActivityStore.self) private var social: SocialActivityStore?
+
+    @State private var unblockingId: String? = nil
+    @State private var errorMessage: String? = nil
+
+    private var german: Bool { KuroLocale.isGerman }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                let entries = social?.blockedUsers ?? []
+                if entries.isEmpty {
+                    KuroStateView(
+                        .empty,
+                        title: german ? "Keine blockierten Nutzer." : "No blocked users.",
+                        message: german
+                            ? "Nutzer, die du in Club-Kommentaren oder -Einstellungen blockierst, erscheinen hier."
+                            : "Users you block in club comments or settings appear here.",
+                        layout: .page
+                    )
+                } else {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: KuroDesignSpacing.sm) {
+                            if let errorMessage {
+                                Text(errorMessage)
+                                    .font(.kuroCaption())
+                                    .foregroundStyle(Color.kuroError)
+                            }
+                            ForEach(entries) { entry in
+                                HStack(spacing: KuroDesignSpacing.md) {
+                                    Text(String((entry.display_name ?? "?").prefix(1)).uppercased())
+                                        .font(.kuroCustom(13, weight: .semibold, relativeTo: .footnote, maxSize: 22))
+                                        .foregroundStyle(Color.kuroInk)
+                                        .frame(width: 36, height: 36)
+                                        .background(Circle().fill(Color.kuroCanvasQuiet))
+                                        .accessibilityHidden(true)
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(entry.display_name?.isEmpty == false ? (entry.display_name ?? "") : String(entry.blocked_id.prefix(8)))
+                                            .font(.kuroBody(weight: .medium))
+                                            .foregroundStyle(Color.kuroInk)
+                                        Text(String(entry.blocked_id.prefix(8)))
+                                            .font(.kuroMicro())
+                                            .foregroundStyle(Color.kuroInkQuiet)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                                    if unblockingId == entry.blocked_id {
+                                        KuroBusyMark(width: 22)
+                                            .frame(width: 44, height: 44)
+                                    } else {
+                                        Button {
+                                            unblock(entry)
+                                        } label: {
+                                            Text(german ? "Aufheben" : "Unblock")
+                                                .font(.kuroMeta(weight: .medium))
+                                                .foregroundStyle(Color.kuroInk)
+                                                .padding(.horizontal, KuroDesignSpacing.md)
+                                                .frame(minHeight: 44)
+                                                .background(Capsule().fill(Color.kuroCanvasQuiet))
+                                        }
+                                        .buttonStyle(KuroPressStyle())
+                                        .disabled(unblockingId != nil)
+                                    }
+                                }
+                                .padding(.vertical, 6)
+                                Rectangle().fill(Color.kuroHairline).frame(height: 0.5)
+                            }
+                        }
+                        .padding(KuroDesignSpacing.padding)
+                        .kuroReadableWidth()
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.kuroCanvasPage.ignoresSafeArea())
+            .navigationTitle(german ? "Blockierte Nutzer" : "Blocked users")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(german ? "Fertig" : "Done") { dismiss() }
+                        .tint(Color.kuroInk)
+                }
+            }
+            .task {
+                await social?.loadBlockedUsersIfNeeded()
+            }
+        }
+        .presentationDragIndicator(.visible)
+    }
+
+    private func unblock(_ entry: SocialActivityStore.BlockedUser) {
+        guard let social, unblockingId == nil else { return }
+        errorMessage = nil
+        unblockingId = entry.blocked_id
+        Task { @MainActor in
+            do {
+                try await social.unblockUser(userId: entry.blocked_id)
+                KuroAccessibility.successHaptic()
+            } catch is CancellationError {
+                // Account switched or closed.
+            } catch {
+                KuroAccessibility.errorHaptic()
+                errorMessage = german
+                    ? "Blockierung konnte nicht aufgehoben werden."
+                    : "Couldn't unblock user. Try again."
+            }
+            unblockingId = nil
         }
     }
 }

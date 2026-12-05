@@ -127,7 +127,7 @@ struct KuroGlassPill: View {
         }
         .buttonStyle(.plain)
         .scaleEffect(isPressed ? 0.98 : 1.0)
-        .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.85), value: isPressed)
+        .kuroAnimation(KuroMotion.interactive, value: isPressed)
         .simultaneousGesture(
             LongPressGesture(minimumDuration: 0.01)
                 .onChanged { _ in isPressed = true }

@@ -1,6 +1,7 @@
 // manga-source-review-action request flow. One cohesive admin handler: import-secret
 // gate, pending-review ownership, approve/reject, then an optional enrich trigger.
 // The enrich call is injected fetch — this module does not write chapter rows.
+import { hasValidImportSecret } from "../_shared/secret_auth.ts";
 
 type ReviewAction = "approve" | "reject";
 
@@ -44,8 +45,7 @@ async function handle(req: Request, deps: ReviewDeps): Promise<Response> {
   }
 
   const importSecret = deps.env("IMPORT_SECRET");
-  const requestSecret = req.headers.get("x-import-secret");
-  if (!importSecret || requestSecret !== importSecret) {
+  if (!importSecret || !hasValidImportSecret(req, importSecret)) {
     return json({ error: "Unauthorized" }, 401);
   }
 

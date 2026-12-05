@@ -12,7 +12,7 @@ import SwiftUI
 
 struct KuroReleaseLine: View {
     let item: ReleaseScheduleItem
-    /// Adds "via AniList" (or the row's source) on a second line, for detail pages.
+    /// Adds the row's credited source attribution on a second line, for detail pages.
     var showsSource: Bool = false
     /// Writes "Dates to come." after the unit when the row has no date (only where the slot would
     /// otherwise be empty).

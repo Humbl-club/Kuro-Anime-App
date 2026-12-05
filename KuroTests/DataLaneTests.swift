@@ -326,9 +326,13 @@ struct DataLaneRequestTests {
         #expect(await catalog.fetchCharactersForAnime(animeId: 9).count == 1)
         _ = await catalog.fetchStaffForAnime(animeId: 9)
         _ = await catalog.fetchAuthorsForManga(mangaId: 9)
-        for resource in ["anime_characters", "anime_staff", "manga_authors"] {
+        _ = await catalog.fetchStaffForManga(mangaId: 9)
+        for resource in ["anime_characters", "anime_staff", "manga_authors", "manga_staff"] {
             let request = try #require(harness.requests(to: resource).first, "\(resource)")
-            #expect(request.query("limit") == "\(CatalogColumns.creditsRowLimit)", "\(resource)")
+            let expectedLimit = resource == "anime_characters"
+                ? CatalogColumns.charactersRowLimit
+                : CatalogColumns.staffRowLimit
+            #expect(request.query("limit") == "\(expectedLimit)", "\(resource)")
             #expect(!(request.query("select") ?? "").contains("description"), "\(resource)")
         }
         await harness.tearDown()
@@ -488,6 +492,13 @@ struct DataLaneProviderPrefetchTests {
         }
         let availability = harness.service.availability
         let items: [(mediaType: String, mediaId: Int)] = [(mediaType: "ANIME", mediaId: 990_411)]
+
+        // Guests with streaming_availability_country_v3 off must not hit auth-only v2 RPC.
+        availability.prefetchProviderAvailabilityV2(items: items, preferredAudioLang: "en")
+        await availability.providerAvailabilityPrefetchTask?.value
+        #expect(harness.requests(to: "rpc/batch_provider_availability_for_media_v2").isEmpty)
+
+        _ = harness.service.accountSession.begin(userId: "Test-User-ProviderV2")
 
         availability.prefetchProviderAvailabilityV2(items: items, preferredAudioLang: "en")
         await availability.providerAvailabilityPrefetchTask?.value

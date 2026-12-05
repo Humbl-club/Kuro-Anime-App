@@ -102,6 +102,7 @@ struct KuroMainView: View {
     @Environment(ReleasesStore.self) private var releases
     @Environment(IdentityStore.self) private var identity
     @Environment(GuestSession.self) private var guest: GuestSession?
+    @Environment(ProviderAvailabilityStore.self) private var availability: ProviderAvailabilityStore?
     @Environment(LibraryActions.self) private var libraryActions
     @Environment(InteractionTelemetry.self) private var interactionTelemetry
     @Environment(BannerCenter.self) private var banner
@@ -163,6 +164,7 @@ struct KuroMainView: View {
 	@State private var selection: Section = .discover
 	@State private var showProfileSheet = false
 	@State private var showSearchSheet = false
+	@State private var showGuestContactSheet = false
     @State private var searchSession = 0
     @State private var pendingSearchScope: EditorialSearchView.SearchScope = .all
 	@State private var mountedSections: Set<Section> = [.discover]
@@ -187,6 +189,12 @@ struct KuroMainView: View {
     @State private var pagerTapGate = KuroPagerTapGate()
     @State private var tapSuppressionResetTask: Task<Void, Never>? = nil
     @State private var warmNeighborsTask: Task<Void, Never>? = nil
+    @State private var currentTaskSection: Section = .discover
+    @State private var currentTaskSectionDebounceTask: Task<Void, Never>? = nil
+    @State private var hasInitializedSelectionTask = false
+    @State private var didInteractivePageSwitch = false
+    @State private var pagerActions = KuroPagerActions()
+    @State private var lastBackgroundedAt: Date? = nil
     @State private var didApplyStartArgument = false
     /// A start argument, a deep link, onboarding or the user's own paging chose the page. From then
     /// on, hydrating the series flags never moves the pager to Home (`pageAfterSeriesHomeChange`).
@@ -382,52 +390,57 @@ struct KuroMainView: View {
         }
     }
 
+    private func configuredPagerActions() -> KuroPagerActions {
+        pagerActions.onOpenImport = { showProfileSheet = true }
+        pagerActions.onFindTitle = { kind in
+            pendingSearchScope = kind == "manga" ? .manga : .anime
+            searchSession += 1
+            showSearchSheet = true
+        }
+        pagerActions.onOpenCollection = {
+            selection = .collection
+            mountedSections.insert(.collection)
+        }
+        pagerActions.onOpenBrowse = {
+            guard swipeOrder.contains(.browse) else { return }
+            selection = .browse
+            mountedSections.insert(.browse)
+        }
+        pagerActions.onImportNavigation = navigateFromImport
+        pagerActions.onExploreTaste = {
+            guard swipeOrder.contains(.taste) else { return }
+            selection = .taste
+            mountedSections.insert(.taste)
+        }
+        pagerActions.onOpenClubs = {
+            guard swipeOrder.contains(.clubs) else { return }
+            selection = .clubs
+            mountedSections.insert(.clubs)
+        }
+        pagerActions.onDiscoverSearch = {
+            guard !pagerTapGate.isSuppressed else { return }
+            pendingSearchScope = discoverIssue == .manga ? .manga : (discoverIssue == .anime ? .anime : .all)
+            searchSession += 1
+            showSearchSheet = true
+        }
+        return pagerActions
+    }
+
     @ViewBuilder
     private func sectionPageView(for section: Section) -> some View {
         KuroSectionPageContent(
             section: section,
-            isCurrent: selection == section,
+            isCurrent: currentTaskSection == section,
             isGuest: guest?.isGuest == true,
             pendingConciergePrompt: pendingConciergePrompt,
             pendingJoinCode: $pendingJoinCode,
-            onOpenImport: { showProfileSheet = true },
-            onFindTitle: { kind in
-                pendingSearchScope = kind == "manga" ? .manga : .anime
-                searchSession += 1
-                showSearchSheet = true
-            },
-            onOpenCollection: {
-                selection = .collection
-                mountedSections.insert(.collection)
-            },
-            onOpenBrowse: {
-                guard swipeOrder.contains(.browse) else { return }
-                selection = .browse
-                mountedSections.insert(.browse)
-            },
-            onImportNavigation: navigateFromImport,
-            onExploreTaste: {
-                guard swipeOrder.contains(.taste) else { return }
-                selection = .taste
-                mountedSections.insert(.taste)
-            },
-            onOpenClubs: {
-                guard swipeOrder.contains(.clubs) else { return }
-                selection = .clubs
-                mountedSections.insert(.clubs)
-            },
+            actions: configuredPagerActions(),
             homeNewAccountLatch: homeNewAccountLatch,
             tasteMedium: $tasteMedium,
             discoverIssue: $discoverIssue,
             discoverScroll: $discoverScroll,
             discoverTopTick: discoverTopTick,
-            sectionTopTicks: sectionTopTicks,
-            onDiscoverSearch: {
-                guard !pagerTapGate.isSuppressed else { return }
-                pendingSearchScope = discoverIssue == .manga ? .manga : (discoverIssue == .anime ? .anime : .all)
-                searchSession += 1
-                showSearchSheet = true
-            }
+            sectionTopTicks: sectionTopTicks
         )
     }
 
@@ -445,6 +458,9 @@ struct KuroMainView: View {
                         : .all
                     searchSession += 1
                     showSearchSheet = true
+                },
+                onOpenGuestContact: {
+                    showGuestContactSheet = true
                 },
                 onPicture: homeInvitation,
                 tasteMedium: tasteMedium,
@@ -504,52 +520,19 @@ struct KuroMainView: View {
                         KuroSectionPager(
                             selection: $selection,
                             mountedSections: $mountedSections,
+                            currentTaskSection: currentTaskSection,
                             order: swipeOrder,
                             suppressCardTaps: suppressCardTaps,
                             tapGate: pagerTapGate,
                             pendingConciergePrompt: pendingConciergePrompt,
                             pendingJoinCode: $pendingJoinCode,
-                            onOpenImport: { showProfileSheet = true },
-                            onFindTitle: { kind in
-                                // Find on the empty Home opens Search pre-scoped to that medium.
-                                pendingSearchScope = kind == "manga" ? .manga : .anime
-                                searchSession += 1
-                                showSearchSheet = true
-                            },
-                            onOpenCollection: {
-                                selection = .collection
-                                mountedSections.insert(.collection)
-                            },
-                            onOpenBrowse: {
-                                guard swipeOrder.contains(.browse) else { return }
-                                selection = .browse
-                                mountedSections.insert(.browse)
-                            },
-                            onImportNavigation: navigateFromImport,
-                            onExploreTaste: {
-                                guard swipeOrder.contains(.taste) else { return }
-                                selection = .taste
-                                mountedSections.insert(.taste)
-                            },
-                            onOpenClubs: {
-                                guard swipeOrder.contains(.clubs) else { return }
-                                selection = .clubs
-                                mountedSections.insert(.clubs)
-                            },
+                            actions: configuredPagerActions(),
                             homeNewAccountLatch: homeNewAccountLatch,
                             tasteMedium: $tasteMedium,
                             discoverIssue: $discoverIssue,
                             discoverScroll: $discoverScroll,
                             discoverTopTick: discoverTopTick,
                             sectionTopTicks: sectionTopTicks,
-                            onDiscoverSearch: {
-                                // The end block's Search (usability §5.7): the same sheet as the header's,
-                                // scoped to the issue, dropped while the pager is mid-swipe (N9).
-                                guard !pagerTapGate.isSuppressed else { return }
-                                pendingSearchScope = discoverIssue == .manga ? .manga : (discoverIssue == .anime ? .anime : .all)
-                                searchSession += 1
-                                showSearchSheet = true
-                            },
                             bottomInset: pagerProxy.safeAreaInsets.bottom,
                             dragState: pagerDrag,
                             onScrollBegan: { handlePagerScrollBegan() },
@@ -601,6 +584,7 @@ struct KuroMainView: View {
                     } else if let target = sectionFromLaunchArgument(raw) {
                         pageChosen = true
                         selection = target
+                        currentTaskSection = target
                         mountedSections.insert(target)
                     }
                 } else if args.contains("--kuro-start-concierge") {
@@ -610,6 +594,7 @@ struct KuroMainView: View {
                         showConciergeSheet = true
                     } else {
                         selection = .concierge
+                        currentTaskSection = .concierge
                         mountedSections.insert(.concierge)
                     }
                 } else if flags.seriesHomeNativeV1Enabled, !pageChosen {
@@ -634,11 +619,19 @@ struct KuroMainView: View {
                     UserDefaults.standard.set(raw, forKey: "kuro.folio.medium")
                 }
             }
-            .onChange(of: selection, initial: true) { _, newValue in navigation?.pagerSelection = newValue }
-	            .onChange(of: selection) { _, newValue in
-                    // Any page change the flag rule did not make itself is a choice (paging, header,
-                    // VoiceOver adjust, onboarding, import navigation, Profile's Collection link).
-                    if newValue != autoSelectedPage { pageChosen = true }
+            .onChange(of: selection, initial: true) { oldValue, newValue in
+                navigation?.pagerSelection = newValue
+                let isInitialEmission = (oldValue == newValue) && !hasInitializedSelectionTask
+                hasInitializedSelectionTask = true
+                let isProgrammaticAutoSelect = (newValue == autoSelectedPage)
+
+                if !isInitialEmission {
+                    if !isProgrammaticAutoSelect {
+                        pageChosen = true
+                        if oldValue != newValue {
+                            didInteractivePageSwitch = true
+                        }
+                    }
                     autoSelectedPage = nil
                     if !pagerDrag.isScrolling {
                         mountedSections.insert(newValue)
@@ -647,7 +640,20 @@ struct KuroMainView: View {
                     if newValue == .clubs {
                         clubs.clearClubNotificationBadge()
                     }
-	            }
+                }
+
+                if isInitialEmission || newValue == currentTaskSection || !didInteractivePageSwitch || isProgrammaticAutoSelect {
+                    currentTaskSectionDebounceTask?.cancel()
+                    currentTaskSection = newValue
+                } else {
+                    currentTaskSectionDebounceTask?.cancel()
+                    currentTaskSectionDebounceTask = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 80_000_000)
+                        guard !Task.isCancelled, !pagerDrag.isScrolling, selection == newValue else { return }
+                        currentTaskSection = newValue
+                    }
+                }
+            }
             .onChange(of: swipeOrder) { _, _ in
                 if !pagerDrag.isScrolling {
                     warmNeighbors(around: selection)
@@ -657,11 +663,8 @@ struct KuroMainView: View {
                 warmNeighbors(around: selection)
             }
 	            .task {
-	                // Warm the Discover bundle and daily feature concurrently so the first Discover render feels instant.
-                async let bundleWarm = discovery.ensureDiscoverBundle(limit: 30, hours: 24)
-                async let dailyWarm: DailyFeature? = guest?.isGuest == true ? nil : discovery.fetchDailyFeature()
-                async let clubsWarm: Void = clubs.checkClubNotifications()
-                _ = await (bundleWarm, dailyWarm, clubsWarm)
+	                // Only resolve storefront region at launch; Discover, DailyFeature, and Clubs warm lazily on tab settle.
+                    await availability?.refreshStorefrontRegion()
             }
             // Profile and Search are journeys (navigation contract §1): one sheet hosting a stack;
             // every tap inside pushes, ✕ / swipe-down collapses the whole sheet.
@@ -684,9 +687,20 @@ struct KuroMainView: View {
                     .id(searchSession)
             }
             .kuroNavigationLayer("search", isPresented: $showSearchSheet)
+            .sheet(isPresented: $showGuestContactSheet) {
+                ContactSheet()
+                    .environment(\.shellPageLifetime, nil)
+            }
+            .kuroNavigationLayer("guest.contact", isPresented: $showGuestContactSheet)
+            .onChange(of: guest?.isGuest) { _, isGuest in
+                if isGuest != true {
+                    showGuestContactSheet = false
+                }
+            }
             .onDisappear {
                 tapSuppressionResetTask?.cancel()
                 warmNeighborsTask?.cancel()
+                currentTaskSectionDebounceTask?.cancel()
             }
             // W5: the title a guest tried to track or add to a club re-opens once, for the same account.
             // Observation, not `onAppear`: the replay sets the key after this tree appeared.
@@ -695,13 +709,22 @@ struct KuroMainView: View {
                 if let navigation { navigation.collapseThenOpen(.media(MediaRoute(key))) } else { routes.openMedia(MediaRoute(key)) }
             }
             .onChange(of: scenePhase) { _, phase in
+                if phase == .background {
+                    lastBackgroundedAt = Date()
+                    return
+                }
                 guard phase == .active, guest?.isGuest != true else { return }
-                home.invalidateClubContent()
-                Task {
-                    await home.drain()
-                    if flags.seriesHomeNativeV1Enabled { await home.load() }
-                    // Elapsed releases drop out and the next unit is read (cheap: 5-minute cache).
-                    await releases.refreshScheduleIfStale()
+                let longBackground = lastBackgroundedAt.map { Date().timeIntervalSince($0) >= 60 } ?? false
+                if longBackground {
+                    lastBackgroundedAt = nil
+                    Task {
+                        await home.drain()
+                        if flags.seriesHomeNativeV1Enabled { await home.load(silent: true) }
+                        await releases.refreshScheduleIfStale()
+                        await libraryActions.syncDeltaIfNeeded()
+                    }
+                } else {
+                    Task { await home.drain() }
                 }
             }
             .onChange(of: networkMonitor.reconnectionGeneration) { _, _ in
@@ -1107,6 +1130,29 @@ final class KuroPagerDragState {
     var lastCommittedScrubProgress: CGFloat = 0
     var contentOffsetX: CGFloat = 0
     var isScrolling: Bool = false
+    @ObservationIgnored var lastOffsetX: CGFloat = 0
+    @ObservationIgnored var lastHapticPageIndex: Int = 0
+    @ObservationIgnored private var scrollCommittedSection: KuroMainView.Section? = nil
+    @ObservationIgnored private var scrollCommittedAt: CFAbsoluteTime = 0
+
+    func markScrollCommitted(_ section: KuroMainView.Section) {
+        scrollCommittedSection = section
+        scrollCommittedAt = CFAbsoluteTimeGetCurrent()
+    }
+
+    func clearScrollCommit() {
+        scrollCommittedSection = nil
+        scrollCommittedAt = 0
+    }
+
+    func consumeScrollCommit(for section: KuroMainView.Section) -> Bool {
+        guard scrollCommittedSection == section,
+              (CFAbsoluteTimeGetCurrent() - scrollCommittedAt) < 0.25 else {
+            return false
+        }
+        clearScrollCommit()
+        return true
+    }
 
     static func dampedOffset(raw: CGFloat, selectionIndex: Int, pageCount: Int, width: CGFloat) -> CGFloat {
         guard raw != 0 else { return 0 }
@@ -1120,6 +1166,19 @@ final class KuroPagerDragState {
     }
 }
 
+/// Stable reference container for pager navigation closures so body invalidation never diffs 8 inline closures.
+@MainActor
+final class KuroPagerActions {
+    var onOpenImport: () -> Void = {}
+    var onFindTitle: (String) -> Void = { _ in }
+    var onOpenCollection: () -> Void = {}
+    var onOpenBrowse: () -> Void = {}
+    var onImportNavigation: (ImportResultDestination) -> Void = { _ in }
+    var onExploreTaste: () -> Void = {}
+    var onOpenClubs: () -> Void = {}
+    var onDiscoverSearch: () -> Void = {}
+}
+
 // MARK: - Interactive section pager (keeps tabs mounted once visited)
 private struct KuroSectionPager: View {
     typealias Section = KuroMainView.Section
@@ -1127,21 +1186,14 @@ private struct KuroSectionPager: View {
 
     @Binding var selection: Section
     @Binding var mountedSections: Set<Section>
+    let currentTaskSection: Section
     let order: [Section]
     let suppressCardTaps: Bool
     /// Drops page opens while the pager is mid-swipe (navigation contract N9).
     let tapGate: KuroPagerTapGate
     var pendingConciergePrompt: String?
     @Binding var pendingJoinCode: String?
-    var onOpenImport: () -> Void
-    var onFindTitle: (String) -> Void = { _ in }
-    var onOpenCollection: () -> Void = {}
-    /// Collection's "Find a title" in the live order (the pager's own Browse page; spec D2).
-    var onOpenBrowse: () -> Void = {}
-    var onImportNavigation: (ImportResultDestination) -> Void
-    /// Home's "Explore Taste ←" and the club room's "+N other clubs ›".
-    var onExploreTaste: () -> Void = {}
-    var onOpenClubs: () -> Void = {}
+    let actions: KuroPagerActions
     /// Home's new-account decision (`KuroMainView.homeNewAccountLatch`).
     var homeNewAccountLatch: Bool?
     /// Taste's selected medium (`KuroMainView.tasteMedium`).
@@ -1152,7 +1204,6 @@ private struct KuroSectionPager: View {
     @Binding var discoverScroll: ScrollPosition
     var discoverTopTick: Int = 0
     var sectionTopTicks: [Section: Int] = [:]
-    var onDiscoverSearch: () -> Void = {}
     /// Bottom safe-area inset captured before the pager ignores it. The Deck's art
     /// runs edge-to-edge; every other page gets the inset back as padding.
     var bottomInset: CGFloat = 0
@@ -1160,33 +1211,34 @@ private struct KuroSectionPager: View {
     var onScrollBegan: () -> Void = {}
     var onScrollIdle: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var scrolledSection: Section?
+    @Environment(\.kuroLowPowerMode) private var rootLowPower
     @State private var hasAppeared = false
     @State private var hasAlignedInitial = false
-    @State private var lastOffsetX: CGFloat = 0
+    @State private var sawUserScrollPhase = false
+
+    private var playsMotion: Bool {
+        KuroMotion.playsMotion(
+            reduceMotion: reduceMotion,
+            lowPower: rootLowPower ?? ProcessInfo.processInfo.isLowPowerModeEnabled
+        )
+    }
 
     init(
         selection: Binding<Section>,
         mountedSections: Binding<Set<Section>>,
+        currentTaskSection: Section,
         order: [Section],
         suppressCardTaps: Bool,
         tapGate: KuroPagerTapGate,
         pendingConciergePrompt: String?,
         pendingJoinCode: Binding<String?>,
-        onOpenImport: @escaping () -> Void,
-        onFindTitle: @escaping (String) -> Void = { _ in },
-        onOpenCollection: @escaping () -> Void = {},
-        onOpenBrowse: @escaping () -> Void = {},
-        onImportNavigation: @escaping (ImportResultDestination) -> Void,
-        onExploreTaste: @escaping () -> Void = {},
-        onOpenClubs: @escaping () -> Void = {},
+        actions: KuroPagerActions,
         homeNewAccountLatch: Bool?,
         tasteMedium: Binding<MediaKind>,
         discoverIssue: Binding<EditorialDiscoverView.DiscoverMediaTypeFilter>,
         discoverScroll: Binding<ScrollPosition>,
         discoverTopTick: Int = 0,
         sectionTopTicks: [Section: Int] = [:],
-        onDiscoverSearch: @escaping () -> Void = {},
         bottomInset: CGFloat = 0,
         dragState: KuroPagerDragState,
         onScrollBegan: @escaping () -> Void = {},
@@ -1194,30 +1246,23 @@ private struct KuroSectionPager: View {
     ) {
         self._selection = selection
         self._mountedSections = mountedSections
+        self.currentTaskSection = currentTaskSection
         self.order = order
         self.suppressCardTaps = suppressCardTaps
         self.tapGate = tapGate
         self.pendingConciergePrompt = pendingConciergePrompt
         self._pendingJoinCode = pendingJoinCode
-        self.onOpenImport = onOpenImport
-        self.onFindTitle = onFindTitle
-        self.onOpenCollection = onOpenCollection
-        self.onOpenBrowse = onOpenBrowse
-        self.onImportNavigation = onImportNavigation
-        self.onExploreTaste = onExploreTaste
-        self.onOpenClubs = onOpenClubs
+        self.actions = actions
         self.homeNewAccountLatch = homeNewAccountLatch
         self._tasteMedium = tasteMedium
         self._discoverIssue = discoverIssue
         self._discoverScroll = discoverScroll
         self.discoverTopTick = discoverTopTick
         self.sectionTopTicks = sectionTopTicks
-        self.onDiscoverSearch = onDiscoverSearch
         self.bottomInset = bottomInset
         self.dragState = dragState
         self.onScrollBegan = onScrollBegan
         self.onScrollIdle = onScrollIdle
-        self._scrolledSection = State(initialValue: selection.wrappedValue)
     }
 
     private var selectionIndex: Int {
@@ -1227,18 +1272,17 @@ private struct KuroSectionPager: View {
     @MainActor
     private func align(to target: Section, width: CGFloat, proxy: ScrollViewProxy, animated: Bool) {
         let expectedX = CGFloat(order.firstIndex(of: target) ?? 0) * width
-        if animated && hasAppeared && !reduceMotion {
-            withAnimation(.snappy(duration: 0.30, extraBounce: 0)) {
-                scrolledSection = target
+        if animated && hasAppeared && playsMotion {
+            withAnimation(KuroMotion.settle) {
                 proxy.scrollTo(target, anchor: .leading)
             }
         } else {
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
-                scrolledSection = target
                 proxy.scrollTo(target, anchor: .leading)
             }
+            dragState.lastOffsetX = expectedX
             dragState.contentOffsetX = expectedX
         }
     }
@@ -1267,49 +1311,93 @@ private struct KuroSectionPager: View {
                         .scrollTargetLayout()
                     }
                     .scrollTargetBehavior(.paging)
-                    .scrollPosition(id: $scrolledSection)
                     .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                     .onScrollGeometryChange(for: CGFloat.self) { scrollGeo in
                         scrollGeo.contentOffset.x
                     } action: { _, newOffsetX in
-                        lastOffsetX = newOffsetX
-                        guard !reduceMotion else { return }
+                        dragState.lastOffsetX = newOffsetX
+                        guard hasAlignedInitial else { return }
+                        if width > 1 {
+                            let rawIndex = Int((newOffsetX / width).rounded())
+                            let clamped = max(0, min(order.count - 1, rawIndex))
+                            if dragState.isScrolling && dragState.lastHapticPageIndex != clamped {
+                                dragState.lastHapticPageIndex = clamped
+                            }
+                        }
+                        guard playsMotion else { return }
                         if abs(dragState.contentOffsetX - newOffsetX) >= 0.5 {
                             dragState.contentOffsetX = newOffsetX
                         }
                     }
                     .onScrollPhaseChange { _, newPhase in
+                        guard hasAlignedInitial else {
+                            if dragState.isScrolling {
+                                dragState.isScrolling = false
+                            }
+                            sawUserScrollPhase = false
+                            return
+                        }
+                        if newPhase == .interacting || newPhase == .decelerating {
+                            sawUserScrollPhase = true
+                        }
                         let active = newPhase != .idle
-                        dragState.isScrolling = active
+                        if dragState.isScrolling != active {
+                            dragState.isScrolling = active
+                        }
                         if active {
+                            dragState.clearScrollCommit()
                             onScrollBegan()
                         } else {
-                            dragState.contentOffsetX = CGFloat(selectionIndex) * width
+                            let shouldCommit = sawUserScrollPhase
+                            sawUserScrollPhase = false
+                            let safeWidth = max(1, width)
+                            let rawIndex = Int((dragState.lastOffsetX / safeWidth).rounded())
+                            let clampedIndex = max(0, min(order.count - 1, rawIndex))
+                            if shouldCommit, order.indices.contains(clampedIndex) {
+                                let settledSection = order[clampedIndex]
+                                dragState.contentOffsetX = CGFloat(clampedIndex) * width
+                                if settledSection != selection {
+                                    dragState.markScrollCommitted(settledSection)
+                                    selection = settledSection
+                                    KuroAccessibility.impactHaptic(.light)
+                                }
+                                dragState.lastHapticPageIndex = clampedIndex
+                            } else {
+                                let fallbackX = CGFloat(selectionIndex) * width
+                                dragState.contentOffsetX = fallbackX
+                                dragState.lastHapticPageIndex = selectionIndex
+                            }
                             onScrollIdle()
                         }
                     }
                     .task(id: "\(Int(width.rounded()))-\(order.map(\.rawValue))") {
-                        align(to: selection, width: width, proxy: proxy, animated: false)
-                        await Task.yield()
-                        guard !Task.isCancelled else { return }
+                        hasAlignedInitial = false
+                        sawUserScrollPhase = false
                         let expectedX = CGFloat(selectionIndex) * width
-                        if abs(lastOffsetX - expectedX) > 1 {
+                        align(to: selection, width: width, proxy: proxy, animated: false)
+                        for _ in 0..<4 {
+                            await Task.yield()
+                            guard !Task.isCancelled else { return }
+                            if abs(dragState.lastOffsetX - expectedX) <= 1 {
+                                break
+                            }
+                            try? await Task.sleep(for: .milliseconds(25))
+                            guard !Task.isCancelled else { return }
                             align(to: selection, width: width, proxy: proxy, animated: false)
                         }
+                        guard !Task.isCancelled else { return }
+                        dragState.lastOffsetX = expectedX
+                        dragState.contentOffsetX = expectedX
+                        dragState.lastHapticPageIndex = selectionIndex
                         hasAppeared = true
                         hasAlignedInitial = true
-                    }
-                    .onChange(of: scrolledSection) { _, newValue in
-                        guard hasAlignedInitial, let newValue, newValue != selection else { return }
-                        selection = newValue
-                        KuroAccessibility.impactHaptic(.light)
                     }
                     .onChange(of: selection) { _, newValue in
                         if !mountedSections.contains(newValue) {
                             mountedSections.insert(newValue)
                         }
                         let expectedX = CGFloat(order.firstIndex(of: newValue) ?? 0) * width
-                        if scrolledSection != newValue || (!dragState.isScrolling && abs(lastOffsetX - expectedX) > 1) {
+                        if !dragState.isScrolling && abs(dragState.lastOffsetX - expectedX) > 2 {
                             align(to: newValue, width: width, proxy: proxy, animated: hasAlignedInitial)
                         }
                     }
@@ -1325,31 +1413,26 @@ private struct KuroSectionPager: View {
     private func page(for section: Section) -> some View {
         // Visited sections and pre-warmed neighbors stay warm while off-screen pages wait until scroll settles.
         if mountedSections.contains(section) {
+            let isSettledCurrent = (currentTaskSection == section)
             KuroSectionPageContent(
                 section: section,
-                isCurrent: selection == section,
+                isCurrent: isSettledCurrent,
                 isGuest: guest?.isGuest == true,
                 pendingConciergePrompt: pendingConciergePrompt,
                 pendingJoinCode: $pendingJoinCode,
-                onOpenImport: onOpenImport,
-                onFindTitle: onFindTitle,
-                onOpenCollection: onOpenCollection,
-                onOpenBrowse: onOpenBrowse,
-                onImportNavigation: onImportNavigation,
-                onExploreTaste: onExploreTaste,
-                onOpenClubs: onOpenClubs,
+                actions: actions,
                 homeNewAccountLatch: homeNewAccountLatch,
                 tasteMedium: $tasteMedium,
                 discoverIssue: $discoverIssue,
                 discoverScroll: $discoverScroll,
                 discoverTopTick: discoverTopTick,
-                sectionTopTicks: sectionTopTicks,
-                onDiscoverSearch: onDiscoverSearch
+                sectionTopTicks: sectionTopTicks
             )
             // iPad: a readable centred column inside the full-width page (spec D3). iPhone: unchanged.
             .kuroReadableWidth()
             // Which pager page this is: the release alert offer slot draws only on the selected one (W3a).
             .environment(\.kuroPagerSection, section)
+            .environment(\.kuroIsCurrentPagerSection, isSettledCurrent)
         } else {
             // Placeholder keeps layout stable without triggering `.task` in heavy pages.
             Color.kuroBackground
@@ -1365,20 +1448,13 @@ private struct KuroSectionPageContent: View {
     let isGuest: Bool
     var pendingConciergePrompt: String?
     @Binding var pendingJoinCode: String?
-    var onOpenImport: () -> Void
-    var onFindTitle: (String) -> Void
-    var onOpenCollection: () -> Void
-    var onOpenBrowse: () -> Void
-    var onImportNavigation: (ImportResultDestination) -> Void
-    var onExploreTaste: () -> Void
-    var onOpenClubs: () -> Void
+    let actions: KuroPagerActions
     var homeNewAccountLatch: Bool?
     @Binding var tasteMedium: MediaKind
     @Binding var discoverIssue: EditorialDiscoverView.DiscoverMediaTypeFilter
     @Binding var discoverScroll: ScrollPosition
     var discoverTopTick: Int
     var sectionTopTicks: [Section: Int]
-    var onDiscoverSearch: () -> Void
 
     var body: some View {
         Group {
@@ -1390,22 +1466,22 @@ private struct KuroSectionPageContent: View {
                 case .taste:
                     TastePicksView(medium: $tasteMedium, scrollToTopTick: sectionTopTicks[.taste, default: 0])
                 case .home:
-                    HomeView(onOpenImport: onOpenImport, onFindTitle: onFindTitle,
-                             onOpenCollection: onOpenCollection, onImportNavigation: onImportNavigation,
-                             onExploreTaste: onExploreTaste, onOpenClubs: onOpenClubs,
+                    HomeView(onOpenImport: actions.onOpenImport, onFindTitle: actions.onFindTitle,
+                             onOpenCollection: actions.onOpenCollection, onImportNavigation: actions.onImportNavigation,
+                             onExploreTaste: actions.onExploreTaste, onOpenClubs: actions.onOpenClubs,
                              newAccountLatch: homeNewAccountLatch,
                              scrollToTopTick: sectionTopTicks[.home, default: 0])
                 case .concierge:
                     ConciergeView(assistantEnabled: true, initialPrompt: pendingConciergePrompt,
-                                  onImportNavigation: onImportNavigation)
+                                  onImportNavigation: actions.onImportNavigation)
                 case .discover:
                     EditorialDiscoverView(issue: $discoverIssue, scrollPosition: $discoverScroll,
                                           isCurrent: isCurrent, scrollToTopTick: discoverTopTick,
-                                          onOpenSearch: onDiscoverSearch)
+                                          onOpenSearch: actions.onDiscoverSearch)
                 case .browse:
                     BrowseView()
                 case .collection:
-                    EditorialCollectionView(onOpenBrowsePage: onOpenBrowse,
+                    EditorialCollectionView(onOpenBrowsePage: actions.onOpenBrowse,
                                             scrollToTopTick: sectionTopTicks[.collection, default: 0])
                 case .clubs:
                     ClubsView(pendingJoinCode: $pendingJoinCode,
@@ -1609,6 +1685,7 @@ struct KuroHeaderNew: View {
     @Binding var showProfileSheet: Bool
     @Binding var showSearchSheet: Bool
     var onOpenSearch: () -> Void = {}
+    var onOpenGuestContact: (() -> Void)? = nil
     /// Empty Home paints the picture through this header. A saved shelf keeps the solid header.
     var onPicture: Bool = false
     /// Taste's medium: manga Taste paints the manga canvas under the header too.
@@ -1805,7 +1882,8 @@ struct KuroHeaderNew: View {
             .accessibilityIdentifier("header.search")
 
             if guest?.isGuest == true {
-                // W5: a guest has no profile or sign-out; one "Sign in" opens the sign-up sheet on Sign in.
+                // W5: a guest has no profile or sign-out; one "Sign in" opens the sign-up sheet on Sign in,
+                // plus a quiet menu for Contact us and legal links required before sign-up (DDG § 5 / GDPR).
                 Button(KuroLocale.text("Sign in", "Anmelden")) {
                     KuroAccessibility.impactHaptic(.light)
                     _ = GuestGate.allows(nil, guest: guest, routes: routes, mode: .signIn)
@@ -1815,6 +1893,41 @@ struct KuroHeaderNew: View {
                 .frame(minWidth: 44, minHeight: 44)
                 .buttonStyle(KuroHeaderIconButtonStyle())
                 .accessibilityIdentifier("header.signIn")
+
+                Menu {
+                    let german = KuroLocale.isGerman
+                    if let onOpenGuestContact {
+                        Button {
+                            onOpenGuestContact()
+                        } label: {
+                            Label(KuroLocale.text("Contact us", "Kontakt"), systemImage: "envelope")
+                        }
+                    }
+                    if let privacy = KuroLegalLinks.privacy(german: german) {
+                        Link(destination: privacy) {
+                            Label(KuroLocale.text("Privacy policy", "Datenschutz"), systemImage: "hand.raised")
+                        }
+                    }
+                    if let terms = KuroLegalLinks.terms(german: german) {
+                        Link(destination: terms) {
+                            Label(KuroLocale.text("Terms of service", "Nutzungsbedingungen"), systemImage: "doc.plaintext")
+                        }
+                    }
+                    if let impressum = KuroLegalLinks.impressum(german: german) {
+                        Link(destination: impressum) {
+                            Label(KuroLocale.text("Legal notice", "Impressum"), systemImage: "building.2")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.kuroCustom(15, weight: .regular, relativeTo: .body, maxSize: 19))
+                        .foregroundStyle(inkColor)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(KuroHeaderIconButtonStyle())
+                .accessibilityLabel(KuroLocale.text("Legal and contact", "Rechtliches und Kontakt"))
+                .accessibilityIdentifier("header.guestLegalMenu")
             } else {
             Menu {
                 Button(KuroLocale.text("Profile", "Profil")) {
@@ -1897,10 +2010,12 @@ struct KuroHeaderNew: View {
                 titleProgress = 1.0
             }
             .onChange(of: selection) { _, newValue in
-                if dragState?.isScrolling == true || !playsMotion {
+                let committedFromScroll = dragState?.consumeScrollCommit(for: newValue) ?? false
+                if committedFromScroll || dragState?.isScrolling == true || !playsMotion {
                     previousSection = nil
                     displayedSection = newValue
                     titleProgress = 1.0
+                    dragState?.lastCommittedScrubProgress = 0
                     titleAnimationTask?.cancel()
                     previousSectionCleanupTask?.cancel()
                     return

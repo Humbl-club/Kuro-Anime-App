@@ -249,11 +249,10 @@ nonisolated struct ReleaseCopy {
     /// "Dates to come." / "Termine folgen." (rulebook §9).
     var datesToCome: String { pick("Dates to come.", "Termine folgen.") }
 
-    /// "via AniList" / "über AniList"; nil for an unknown source.
+    /// Credited source attribution ("via MangaUpdates" / "über MangaUpdates"); nil for internal or unknown sources.
     func sourceAttribution(_ item: ReleaseScheduleItem) -> String? {
         let name: String
         switch item.source.lowercased() {
-        case "anilist": name = "AniList"
         case "mangaupdates": name = "MangaUpdates"
         case "mangadex": name = "MangaDex"
         case "publisher": name = pick("the publisher", "den Verlag")

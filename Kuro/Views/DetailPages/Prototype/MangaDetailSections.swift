@@ -38,6 +38,7 @@ struct MangaDetailContent {
     var adaptation: MediaLadderItem? = nil
     var characters: [(character: Character, role: String)] = []
     var authors: [(author: Author, role: String)] = []
+    var staff: [(staff: Staff, role: String)] = []
     var chapters: [MangaChapter] = []
     var readLinks: [ProviderSheetItem] = []
     /// Availability freshness for the provider sheet ("Checked 2 days ago."), when there is one.
@@ -213,7 +214,9 @@ struct MangaDetailPage: View {
 
     private var hook: String? { copy?.hook?.detailNonEmpty }
 
-    private var credits: [DetailCreditRow] { DetailCreditRow.manga(authors: content.authors, german: german) }
+    private var credits: [DetailCreditRow] {
+        DetailCreditRow.manga(authors: content.authors, staff: content.staff, german: german)
+    }
     private var publisher: ProviderSheetItem? { readLink }
     /// `social_activity_v1`: the server kill switch for notes, reactions and the club roster.
     private var socialEnabled: Bool { flags.isSocialActivityV1Enabled && guest?.isGuest != true }
@@ -392,7 +395,7 @@ struct MangaDetailPage: View {
     private func sectionView(_ section: DetailSection, sections: [DetailSection],
                              origin: AccountActionScope.Ticket?, proxy: ScrollViewProxy) -> some View {
         switch section {
-        case .hero, .seasons, .songs:
+        case .hero, .whereToWatch, .seasons, .songs:
             EmptyView()
         case .moreLikeThis:
             VStack(alignment: .leading, spacing: 0) {
@@ -775,6 +778,7 @@ struct MangaDetailPage: View {
         guard flags.isCreditsCastV1Enabled else {
             // The flag turned off: the sections go with it.
             content.authors = []
+            content.staff = []
             content.characters = []
             let loadedTags = await storyTags
             guard !Task.isCancelled, creditsGeneration == generation else { return }
@@ -789,6 +793,13 @@ struct MangaDetailPage: View {
         guard flags.isCreditsCastV1Enabled else { return }
         content.authors = loadedAuthors
         content.characters = loadedCast
+        if DetailCreditRow.manga(authors: loadedAuthors, german: german).isEmpty {
+            let loadedStaff = await catalog.fetchStaffForManga(mangaId: manga.id)
+            guard !Task.isCancelled, creditsGeneration == generation, flags.isCreditsCastV1Enabled else { return }
+            content.staff = loadedStaff
+        } else {
+            content.staff = []
+        }
     }
 
     private func loadChapters() async {
@@ -933,23 +944,14 @@ struct MangaDetailHero<Mark: View>: View {
     private var book: some View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: 2, bottomLeadingRadius: 2, bottomTrailingRadius: 5,
                                            topTrailingRadius: 5, style: .continuous)
-        return Color.clear
-            .aspectRatio(2.0 / 3.0, contentMode: .fit)
-            .overlay {
-                if let coverURL {
-                    KuroCachedAsyncImage(url: coverURL, maxPixelSize: 600) { phase in
-                        if case .success(let image) = phase { image.resizable().scaledToFill() } else { Color(hex: "E1E4DB") }
-                    }
-                } else {
-                    Color(hex: "E1E4DB")
-                }
-            }
-            .overlay(alignment: .leading) {
-                LinearGradient(colors: [Color.black.opacity(0x22 / 255.0), .clear], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: 3)
-            }
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(Color.white.opacity(0x45 / 255.0), lineWidth: 1))
+        return KuroMediaFrame(url: coverURL, maxPixelSize: 600, aspectRatio: 2.0 / 3.0, shape: shape) {
+            Color(hex: "E1E4DB")
+        }
+        .overlay(alignment: .leading) {
+            LinearGradient(colors: [Color.black.opacity(0x22 / 255.0), .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(width: 3)
+        }
+        .overlay(shape.strokeBorder(Color.white.opacity(0x45 / 255.0), lineWidth: 1))
             .background {
                 ZStack {
                     shape.fill(Color(hex: "C6C2B6")).offset(x: 9, y: 4)
@@ -1243,18 +1245,12 @@ struct MangaChaptersSection: View {
         let thumb = chapter?.thumbnail.flatMap(AnimeDetailPage.webURL) ?? coverURL
         let realTitle = chapter.flatMap(MangaDetailSections.realTitle)
         return HStack(spacing: 12) {
-            Color.clear
-                .frame(width: 32, height: 44)
-                .overlay {
-                    if let thumb {
-                        KuroCachedAsyncImage(url: thumb, maxPixelSize: 160) { phase in
-                            if case .success(let image) = phase { image.resizable().scaledToFill() } else { Color.clear }
-                        }
-                    }
-                }
-                .background(material.edge.color)
-                .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
-                .accessibilityHidden(true)
+            KuroMediaFrame(url: thumb, maxPixelSize: 160, shape: RoundedRectangle(cornerRadius: 2, style: .continuous)) {
+                Color.clear
+            }
+            .frame(width: 32, height: 44)
+            .background(material.edge.color)
+            .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
             VStack(alignment: .leading, spacing: 4) {
                 Text(KuroLocale.text("UP NEXT", "ALS NÄCHSTES"))
                     .font(.detailSF(7, .semibold, relativeTo: .caption2))
@@ -1455,11 +1451,7 @@ struct MangaAdaptationCard: View {
         let german = KuroLocale.isGerman
         let kind = ["Anime", DetailFacts.animeFormatWord(item.format, german: german)].compactMap { $0 }.joined(separator: " · ")
         let tile = KuroBrandedTile(kind: kind, title: item.title, cornerRadius: 3)
-        if let url = item.coverImage.flatMap(AnimeDetailPage.webURL) {
-            KuroCachedAsyncImage(url: url, maxPixelSize: 240) { phase in
-                if case .success(let image) = phase { image.resizable().scaledToFill() } else { tile }
-            }
-        } else {
+        KuroMediaFrame(url: item.coverImage.flatMap(AnimeDetailPage.webURL), maxPixelSize: 240, shape: RoundedRectangle(cornerRadius: 3, style: .continuous)) {
             tile
         }
     }

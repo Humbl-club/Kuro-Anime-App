@@ -65,25 +65,19 @@ struct DetailCastRail: View {
                 routes.openPage(DetailNavigation.characterPage(member.character))
             } label: {
                 VStack(alignment: .leading, spacing: 0) {
-                    Color.clear
-                        .frame(width: width, height: KuroRailPeek.coverHeight(width: width))
-                        .overlay {
-                            if let url = member.character.imageLarge.flatMap(AnimeDetailPage.webURL) {
-                                KuroCachedAsyncImage(url: url, maxPixelSize: 300) { phase in
-                                    if case .success(let image) = phase {
-                                        image.resizable().scaledToFill().saturation(bookish ? 0.6 : 1)
-                                    } else {
-                                        KuroBrandedTile(kind: KuroLocale.text("Character", "Figur"), title: name, cornerRadius: radius)
-                                    }
-                                }
-                            } else {
-                                KuroBrandedTile(kind: KuroLocale.text("Character", "Figur"), title: name, cornerRadius: radius)
-                            }
-                        }
-                        .background(HomeInk.posterFill)
-                        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .strokeBorder(Color.black.opacity(Double(0x11) / 255), lineWidth: 1))
+                    let coverShape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    KuroMediaFrame(
+                        url: member.character.imageLarge.flatMap(AnimeDetailPage.webURL),
+                        maxPixelSize: 300,
+                        shape: coverShape,
+                        saturation: bookish ? 0.6 : 1
+                    ) {
+                        KuroBrandedTile(kind: KuroLocale.text("Character", "Figur"), title: name, cornerRadius: radius)
+                    }
+                    .frame(width: width, height: KuroRailPeek.coverHeight(width: width))
+                    .background(HomeInk.posterFill)
+                    .overlay(coverShape
+                        .strokeBorder(Color.black.opacity(Double(0x11) / 255), lineWidth: 1))
                     Text(name)
                         .font(.detailSF(12, .medium, relativeTo: .footnote))
                         .foregroundStyle(Color.kuroInk)
@@ -132,20 +126,10 @@ struct DetailCastRail: View {
     }
 
     private func voiceDisc(_ staff: Staff, name: String) -> some View {
-        Color.clear
-            .frame(width: 20, height: 20)
-            .overlay {
-                if let url = staff.imageLarge.flatMap(AnimeDetailPage.webURL) {
-                    KuroCachedAsyncImage(url: url, maxPixelSize: 80) { phase in
-                        if case .success(let image) = phase { image.resizable().scaledToFill() }
-                        else { KuroBrandedTile(kind: "", initials: KuroBrandedTile.initials(name), style: .ink, cornerRadius: 10) }
-                    }
-                } else {
-                    KuroBrandedTile(kind: "", initials: KuroBrandedTile.initials(name), style: .ink, cornerRadius: 10)
-                }
-            }
-            .clipShape(Circle())
-            .accessibilityHidden(true)
+        KuroMediaFrame(url: staff.imageLarge.flatMap(AnimeDetailPage.webURL), maxPixelSize: 80, shape: Circle()) {
+            KuroBrandedTile(kind: "", initials: KuroBrandedTile.initials(name), style: .ink, cornerRadius: 10)
+        }
+        .frame(width: 20, height: 20)
     }
 }
 
@@ -187,20 +171,19 @@ struct DetailMoreLikeThis: View {
                 routes.openPage(DetailNavigation.similarPage(item.key))
             } label: {
                 VStack(alignment: .leading, spacing: 0) {
-                    Color.clear
-                        .frame(width: width, height: KuroRailPeek.coverHeight(width: width))
-                        .overlay {
-                            if let url = display.imageURL.flatMap(AnimeDetailPage.webURL) {
-                                KuroCachedAsyncImage(url: url, maxPixelSize: 320) { phase in
-                                    if case .success(let image) = phase { image.resizable().scaledToFill() }
-                                    else { KuroBrandedTile(kind: Self.kindWord(item.key.kind, german: german), title: display.title) }
-                                }
-                            } else {
-                                KuroBrandedTile(kind: Self.kindWord(item.key.kind, german: german), title: display.title)
-                            }
+                    KuroMediaFrame(
+                        url: display.imageURL.flatMap(AnimeDetailPage.webURL),
+                        maxPixelSize: 320,
+                        shape: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    ) {
+                        KuroBrandedTile(kind: Self.kindWord(item.key.kind, german: german), title: display.title)
+                    }
+                    .frame(width: width, height: KuroRailPeek.coverHeight(width: width))
+                    .background(HomeInk.posterFill)
+                        .overlay(alignment: .topTrailing) {
+                            KuroCardRatingBadge(rating: display.rating)
+                                .padding(5)
                         }
-                        .background(HomeInk.posterFill)
-                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     Text(display.title)
                         .font(.detailSF(12, .medium, relativeTo: .footnote))
                         .foregroundStyle(Color.kuroInk)

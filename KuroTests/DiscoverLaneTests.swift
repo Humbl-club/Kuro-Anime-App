@@ -589,3 +589,133 @@ struct DailyFeatureArgumentTests {
         #expect(empty.displayArgument == nil)
     }
 }
+
+@MainActor
+@Suite("Schedule refresh policy & card rating badge", .timeLimit(.minutes(1)))
+struct ScheduleRefreshAndCardRatingTests {
+    private func sampleAnime(id: Int, title: String) -> AnimeCard {
+        AnimeCard(
+            id: id,
+            titleEnglish: title,
+            titleRomaji: title,
+            titleNative: nil,
+            coverImageLarge: nil,
+            coverImageMedium: nil,
+            bannerImage: nil,
+            format: "TV",
+            status: "RELEASING",
+            episodeCount: 12,
+            seasonYear: 2026,
+            startDateYear: 2026,
+            averageScore: 84,
+            popularity: 1000,
+            trending: nil,
+            favourites: nil,
+            genreList: nil,
+            createdAt: nil,
+            rank: nil
+        )
+    }
+
+    private func sampleManga(id: Int, title: String) -> MangaCard {
+        MangaCard(
+            id: id,
+            titleEnglish: title,
+            titleRomaji: title,
+            titleNative: nil,
+            coverImageLarge: nil,
+            coverImageMedium: nil,
+            format: "MANGA",
+            status: "RELEASING",
+            chapterCount: 50,
+            startDateYear: 2025,
+            averageScore: 87,
+            popularity: 1000,
+            trending: nil,
+            favourites: nil,
+            genreList: nil,
+            createdAt: nil,
+            rank: nil
+        )
+    }
+
+    @Test("Cancellation/error on refresh preserves previously loaded schedule items & slots")
+    func reconcilePreservesCacheOnFailureAndUpdatesOnSuccess() {
+        let now = Date(timeIntervalSince1970: 1_796_256_000)
+        let cachedAnime = [sampleAnime(id: 1, title: "Frieren")]
+        let cachedAnimeSlots = [1: DiscoverAiringSlot(animeId: 1, airingAt: now.addingTimeInterval(3600), episode: 10)]
+        let cachedManga = [sampleManga(id: 2, title: "Blue Box")]
+        let cachedMangaSlots = [2: DiscoverMangaSlot(mangaId: 2, latestChapter: 150, latestChapterAt: now, nextChapterNumber: 151, nextChapterAt: now.addingTimeInterval(7200))]
+
+        // 1. Both cancelled / failed while loaded content exists -> preserve all items & loadFailed == false
+        let cancelledOutcome = DiscoverScheduleRefreshPolicy.reconcile(
+            currentAnime: cachedAnime,
+            currentAnimeSlots: cachedAnimeSlots,
+            currentManga: cachedManga,
+            currentMangaSlots: cachedMangaSlots,
+            animeResult: .failure(CancellationError()),
+            mangaResult: .failure(URLError(.cancelled))
+        )
+        #expect(cancelledOutcome.animeItems.map(\.id) == [1])
+        #expect(cancelledOutcome.animeSlots == cachedAnimeSlots)
+        #expect(cancelledOutcome.mangaItems.map(\.id) == [2])
+        #expect(cancelledOutcome.mangaSlots == cachedMangaSlots)
+        #expect(cancelledOutcome.loadFailed == false)
+
+        // 2. Partial failure (anime fails, manga succeeds) -> preserve anime, update manga
+        let newManga = [sampleManga(id: 3, title: "Sakamoto Days")]
+        let newMangaSlots = [3: DiscoverMangaSlot(mangaId: 3, latestChapter: 200, latestChapterAt: now, nextChapterNumber: nil, nextChapterAt: nil)]
+        let partialOutcome = DiscoverScheduleRefreshPolicy.reconcile(
+            currentAnime: cachedAnime,
+            currentAnimeSlots: cachedAnimeSlots,
+            currentManga: cachedManga,
+            currentMangaSlots: cachedMangaSlots,
+            animeResult: .failure(URLError(.timedOut)),
+            mangaResult: .success((newManga, newMangaSlots))
+        )
+        #expect(partialOutcome.animeItems.map(\.id) == [1])
+        #expect(partialOutcome.mangaItems.map(\.id) == [3])
+        #expect(partialOutcome.mangaSlots == newMangaSlots)
+        #expect(partialOutcome.loadFailed == false)
+
+        // 3. Cold-start failure with empty state -> loadFailed == true
+        let coldFail = DiscoverScheduleRefreshPolicy.reconcile(
+            currentAnime: [],
+            currentAnimeSlots: [:],
+            currentManga: [],
+            currentMangaSlots: [:],
+            animeResult: .failure(URLError(.notConnectedToInternet)),
+            mangaResult: .failure(URLError(.notConnectedToInternet))
+        )
+        #expect(coldFail.animeItems.isEmpty && coldFail.mangaItems.isEmpty)
+        #expect(coldFail.loadFailed == true)
+
+        // 4. Clean success updates both
+        let newAnime = [sampleAnime(id: 9, title: "Dandadan")]
+        let newAnimeSlots = [9: DiscoverAiringSlot(animeId: 9, airingAt: now.addingTimeInterval(1800), episode: 12)]
+        let freshOutcome = DiscoverScheduleRefreshPolicy.reconcile(
+            currentAnime: cachedAnime,
+            currentAnimeSlots: cachedAnimeSlots,
+            currentManga: cachedManga,
+            currentMangaSlots: cachedMangaSlots,
+            animeResult: .success((newAnime, newAnimeSlots)),
+            mangaResult: .success((newManga, newMangaSlots))
+        )
+        #expect(freshOutcome.animeItems.map(\.id) == [9])
+        #expect(freshOutcome.animeSlots == newAnimeSlots)
+        #expect(freshOutcome.mangaItems.map(\.id) == [3])
+        #expect(freshOutcome.loadFailed == false)
+    }
+
+    @Test("KuroCardRatingBadge formats finite positive ratings per locale and hides invalid/missing ratings")
+    func ratingBadgeFormatting() {
+        #expect(KuroCardRatingBadge.formatted(8.7, locale: Locale(identifier: "en_US")) == "8.7")
+        #expect(KuroCardRatingBadge.formatted(8.7, locale: Locale(identifier: "de_DE")) == "8,7")
+        #expect(KuroCardRatingBadge.formatted(9.0, locale: Locale(identifier: "en_US")) == "9.0")
+        #expect(KuroCardRatingBadge.formatted(nil) == nil)
+        #expect(KuroCardRatingBadge.formatted(0) == nil)
+        #expect(KuroCardRatingBadge.formatted(-1.5) == nil)
+        #expect(KuroCardRatingBadge.formatted(.nan) == nil)
+        #expect(KuroCardRatingBadge.formatted(.infinity) == nil)
+    }
+}

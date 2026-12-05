@@ -81,6 +81,19 @@ struct ClubRailItem: Decodable, Sendable, Identifiable {
         media_type.uppercased() == "ANIME" ? episode_count : chapter_count
     }
 
+    func updatingMyProgress(_ nextProgress: Int?) -> ClubRailItem {
+        ClubRailItem(
+            id: id, media_type: media_type, media_id: media_id, sort_order: sort_order,
+            note: note, is_spoiler: is_spoiler, spoiler_through_unit: spoiler_through_unit,
+            added_by: added_by, title_display: title_display, cover_image_medium: cover_image_medium,
+            average_score: average_score, year: year, format: format,
+            episode_count: episode_count, chapter_count: chapter_count,
+            my_status: my_status, my_progress: nextProgress, my_rating: my_rating,
+            member_status_counts: member_status_counts, member_statuses: member_statuses,
+            reactions: reactions, my_reactions: my_reactions
+        )
+    }
+
     struct MemberItemStatus: Decodable, Sendable {
         let user_id: String
         let display_name: String?
@@ -99,6 +112,18 @@ struct ClubRail: Decodable, Sendable, Identifiable {
     /// Nil when the member who created the rail has been deleted.
     let created_by: String?
     let items: [ClubRailItem]
+
+    func patchingProgress(mediaType: String, mediaId: Int, progress: Int?) -> ClubRail {
+        ClubRail(
+            id: id, title: title, description: description, is_locked: is_locked,
+            sort_order: sort_order, created_by: created_by,
+            items: items.map { item in
+                (item.media_id == mediaId && item.media_type.uppercased() == mediaType)
+                    ? item.updatingMyProgress(progress)
+                    : item
+            }
+        )
+    }
 }
 
 struct ClubPollOption: Decodable, Sendable, Identifiable {
@@ -130,6 +155,14 @@ struct ClubBundle: Decodable, Sendable {
     let rails: [ClubRail]
     let polls: [ClubPoll]
     let member_count: Int
+
+    func patchingProgress(mediaType: String, mediaId: Int, progress: Int?) -> ClubBundle {
+        ClubBundle(
+            club: club, members: members, my_role: my_role, my_sharing_level: my_sharing_level,
+            rails: rails.map { $0.patchingProgress(mediaType: mediaType, mediaId: mediaId, progress: progress) },
+            polls: polls, member_count: member_count
+        )
+    }
 }
 
 struct ClubLoadingState: Decodable, Sendable {

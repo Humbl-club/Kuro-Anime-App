@@ -10,6 +10,8 @@ import SwiftUI
 // over the kept draft; a failure or the rate limit is the ridge with one plain sentence.
 
 struct ContactSheet: View {
+    var reportContext: String? = nil
+
     @Environment(\.dismiss) private var dismiss
     @Environment(SupportStore.self) private var support
     @Environment(IdentityStore.self) private var identity
@@ -58,8 +60,12 @@ struct ContactSheet: View {
             dismiss()
         }
         .onAppear {
-            support.prepareForReopen()
-            support.prepare(prefillEmail: identity.currentUserEmail)
+            if let reportContext, !reportContext.isEmpty {
+                support.prepareReport(context: reportContext, prefillEmail: identity.currentUserEmail)
+            } else {
+                support.prepareForReopen()
+                support.prepare(prefillEmail: identity.currentUserEmail)
+            }
             baseline = ContactDiscardRule.baseline(opening: support.draft)
         }
     }

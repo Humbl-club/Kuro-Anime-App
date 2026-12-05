@@ -220,8 +220,11 @@ struct ReleaseCopyTests {
     func pastAndSource() {
         let row = Self.item(.episode, 6, at: Self.now.addingTimeInterval(-6 * 86_400), basis: .confirmed, isPast: true)
         #expect(Self.english().line(row) == "Ep. 6 · released Thu 8 Oct")
-        #expect(Self.english().sourceAttribution(row) == "via AniList")
-        #expect(Self.german().sourceAttribution(row) == "über AniList")
+        #expect(Self.english().sourceAttribution(row) == nil)
+        #expect(Self.german().sourceAttribution(row) == nil)
+        let mu = Self.item(.chapter, 1, at: nil, basis: .estimated, source: "mangaupdates")
+        #expect(Self.english().sourceAttribution(mu) == "via MangaUpdates")
+        #expect(Self.german().sourceAttribution(mu) == "über MangaUpdates")
         #expect(Self.english().sourceAttribution(Self.item(.chapter, 1, at: nil, basis: .estimated, source: "unknown")) == nil)
     }
 

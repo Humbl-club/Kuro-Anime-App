@@ -11,7 +11,7 @@
 \set ON_ERROR_STOP on
 begin;
 
--- ---- the allowlist (22 signatures: 19 guest reads + 2 signed-out infrastructure + 1 pure helper) --
+-- ---- the allowlist (24 signatures: 21 guest reads + 2 signed-out infrastructure + 1 pure helper) --
 create temp table w5_allow(sig text primary key);
 insert into w5_allow(sig) values
   ('public.discover_bundle(integer,integer)'),
@@ -21,7 +21,9 @@ insert into w5_allow(sig) values
   ('public.recommend_ids_similar_to_seeds(text,integer[],integer,boolean)'),
   ('public.media_similar_v1(text,integer,integer)'),
   ('public.browse_anime_page(text,text,integer,integer,text,integer,timestamptz,integer,integer,integer,integer,text)'),
+  ('public.browse_anime_page_v2(text,text,integer,integer,text,integer,timestamptz,integer,integer,integer,integer,text,text,text,text)'),
   ('public.browse_manga_page(text,text,integer,integer,text,integer,timestamptz,integer,integer,integer,integer,text)'),
+  ('public.batch_provider_availability_for_media_v3(text,text,text,text,boolean)'),
   ('public.search_anime_page(text,integer,double precision,integer,integer,boolean,boolean,boolean,boolean,boolean,text,integer)'),
   ('public.search_manga_page(text,integer,double precision,integer,integer,boolean,boolean,boolean,boolean)'),
   ('public.get_media_ladder(text,integer)'),
@@ -33,6 +35,7 @@ insert into w5_allow(sig) values
   ('public.staff_voice_roles_v1(integer,integer)'),
   ('public.search_anime_page_v2(text,integer,double precision,integer,integer,boolean,boolean,boolean,boolean,boolean,text,integer)'),
   ('public.search_manga_page_v2(text,integer,double precision,integer,integer,boolean,boolean,boolean,boolean)'),
+  ('public.search_media_page_v1(text,text,integer,double precision,integer,integer,double precision,integer,integer,boolean,boolean,boolean,boolean,boolean,text,integer)'),
   -- signed-out infrastructure (not guest pages): contact form limiter (anon client), anonymous public parse
   ('public.check_concierge_rate_limit(text,text,integer,integer,integer)'),
   ('public.search_titles(text,text,integer)'),
@@ -53,10 +56,10 @@ grant select on w5_allow, w5_allow_present, w5_anon, w5_allow_norm to anon, auth
 do $$
 declare r record;
 begin
-  -- I3: every allowlisted signature must resolve, except W4's two search_*_v2 (prepared 20261118100000, may be absent).
+  -- I3: every allowlisted signature must resolve, except W4's two search_*_v2 and Phase 2 M2 search_media_page_v1 (prepared, may be absent under --exclude-pending).
   for r in select sig from w5_allow where to_regprocedure(sig) is null loop
-    if r.sig like 'public.search\_%\_page\_v2(%' then
-      perform tests.blocked('W5: W4 function absent from fixture (allowed): ' || r.sig, 'W4 20261118100000 is applied separately; the live audit enforces it');
+    if r.sig like 'public.search\_%\_page\_v2(%' or r.sig like 'public.search\_media\_page\_v1(%' then
+      perform tests.blocked('W5: prepared search function absent from fixture (allowed): ' || r.sig, 'prepared migration not yet deployed; the live audit enforces it');
     else
       perform tests.ok('W5: allowlisted function resolves in the fixture: ' || r.sig, false);
     end if;

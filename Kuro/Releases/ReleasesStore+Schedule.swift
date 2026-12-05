@@ -169,6 +169,28 @@ extension ReleasesStore {
 
     // MARK: Reading
 
+    /// Loads and keeps an O(1) schedule lookup index per `MediaKey` (used by `HomeDerivedSnapshot`).
+    func rebuildScheduleKeyIndex() {
+        scheduleByMediaKey = Dictionary(grouping: schedule, by: \.key)
+    }
+
+    func rebuildUpcomingAiringIndex() {
+        var map: [Int: ReleasesStore.UpcomingAiring] = [:]
+        map.reserveCapacity(upcomingAirings.count)
+        for item in upcomingAirings where map[item.anime_id] == nil {
+            map[item.anime_id] = item
+        }
+        nextAiringByAnimeId = map
+    }
+
+    /// O(1) loaded schedule rows for one `MediaKey` still ahead of `now`.
+    func scheduleItems(for key: MediaKey, now: Date = Date()) -> [ReleaseScheduleItem] {
+        _ = releaseClockDay
+        let copy = ReleaseCopy.current(now: now)
+        guard let rows = scheduleByMediaKey[key], !rows.isEmpty else { return [] }
+        return ReleaseSchedulePolicy.aheadOnly(rows, copy: copy)
+    }
+
     /// The loaded schedule rows of one medium (nil: both), soonest first. Only rows still ahead of
     /// now: a release whose moment passed since the read is never listed as upcoming (spec D10).
     func scheduleItems(for medium: MediaKind?, now: Date = Date()) -> [ReleaseScheduleItem] {
@@ -184,9 +206,10 @@ extension ReleasesStore {
     func nextRelease(for key: MediaKey, now: Date = Date()) -> ReleaseScheduleItem? {
         _ = releaseClockDay // re-read when the reader's day changes
         let copy = ReleaseCopy.current(now: now)
-        if let item = schedule.first(where: { $0.key == key && copy.isAhead($0) }) { return item }
+        if let item = scheduleByMediaKey[key]?.first(where: { copy.isAhead($0) }) { return item }
         guard key.kind == .anime,
-              let airing = upcomingAirings.first(where: { $0.anime_id == key.id && $0.next_airing_at >= now })
+              let airing = nextAiringByAnimeId[key.id],
+              airing.next_airing_at >= now
         else { return nil }
         return ReleaseSchedulePolicy.item(fromAiring: airing)
     }

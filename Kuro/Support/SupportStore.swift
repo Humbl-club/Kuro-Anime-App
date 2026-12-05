@@ -144,6 +144,18 @@ final class SupportStore: AccountScopedState {
         draft.email = prefillEmail.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Opens a fresh moderation report pre-selected to `.reportContent` with contextual details.
+    func prepareReport(context: String, prefillEmail: String?) {
+        state = .idle
+        var next = ContactDraft(topic: .reportContent, message: context)
+        if let existing = prefillEmail?.trimmingCharacters(in: .whitespacesAndNewlines), !existing.isEmpty {
+            next.email = existing
+        } else if !draft.email.isEmpty {
+            next.email = draft.email
+        }
+        draft = next
+    }
+
     /// Back to an empty form after a sent message (keeps the e-mail for a follow-up).
     func startNewMessage() {
         draft = ContactDraft(email: draft.email)

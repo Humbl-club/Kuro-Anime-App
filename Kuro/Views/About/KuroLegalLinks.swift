@@ -36,6 +36,10 @@ enum KuroLegalLinks {
 
     static let privacy = URL(string: legalSiteBase + "/privacy")
 
+    static func privacy(german: Bool) -> URL? {
+        URL(string: legalSiteBase + (german ? "/datenschutz#de" : "/datenschutz#en"))
+    }
+
     /// The privacy policy's contact-form section (Art. 13 GDPR information at the point of
     /// collection): the German section for German, the English one otherwise.
     static func privacyContactForm(german: Bool) -> URL? {
@@ -43,6 +47,14 @@ enum KuroLegalLinks {
     }
 
     static let terms: URL? = URL(string: legalSiteBase + "/terms")
+
+    static func terms(german: Bool) -> URL? {
+        URL(string: legalSiteBase + (german ? "/nutzungsbedingungen#de" : "/nutzungsbedingungen#en"))
+    }
+
+    static func impressum(german: Bool) -> URL? {
+        URL(string: legalSiteBase + (german ? "/impressum#de" : "/impressum#en"))
+    }
 }
 
 /// A catalogue or release source Kuro credits (spec D11, sources.md).
@@ -60,14 +72,15 @@ struct KuroDataSource: Identifiable, Equatable {
     /// not running: "where available" claims nothing about coverage.
     static let all: [KuroDataSource] = [
         KuroDataSource(
-            id: "anilist", name: "AniList", host: "anilist.co", url: URL(string: "https://anilist.co"),
-            englishUse: "Anime and manga catalogue: titles, artwork, episodes, chapters and airing times.",
-            germanUse: "Anime- und Manga-Katalog: Titel, Bilder, Folgen, Kapitel und Sendezeiten."
+            id: "ann", name: "Anime News Network", host: "animenewsnetwork.com",
+            url: URL(string: "https://www.animenewsnetwork.com/encyclopedia/"),
+            englishUse: "Anime and manga encyclopedia data, where credited on a title page.",
+            germanUse: "Daten der Anime News Network Encyclopedia, sofern auf einer Titelseite genannt."
         ),
         KuroDataSource(
-            id: "mangadex", name: "MangaDex", host: "mangadex.org", url: URL(string: "https://mangadex.org"),
-            englishUse: "Manga chapter information, where available.",
-            germanUse: "Informationen zu Manga-Kapiteln, wo verfügbar."
+            id: "wikidata", name: "Wikidata", host: "wikidata.org", url: URL(string: "https://www.wikidata.org"),
+            englishUse: "Structured catalogue facts under CC0 1.0, where available.",
+            germanUse: "Strukturierte Katalogdaten unter CC0 1.0, wo verfügbar."
         ),
         KuroDataSource(
             id: "mangaupdates", name: "MangaUpdates", host: "mangaupdates.com", url: URL(string: "https://www.mangaupdates.com"),
@@ -75,9 +88,20 @@ struct KuroDataSource: Identifiable, Equatable {
             germanUse: "Informationen zu Manga-Veröffentlichungen, wo verfügbar."
         ),
         KuroDataSource(
+            id: "mangadex", name: "MangaDex", host: "mangadex.org", url: URL(string: "https://mangadex.org"),
+            englishUse: "Manga chapter information, where available.",
+            germanUse: "Informationen zu Manga-Kapiteln, wo verfügbar."
+        ),
+        KuroDataSource(
             id: "animethemes", name: "AnimeThemes", host: "animethemes.moe", url: URL(string: "https://animethemes.moe"),
             englishUse: "Opening and ending song information, where available.",
             germanUse: "Informationen zu Vor- und Abspannliedern, wo verfügbar."
+        ),
+        KuroDataSource(
+            id: "movieofthenight", name: "Movie of the Night", host: "movieofthenight.com",
+            url: URL(string: "https://www.movieofthenight.com/about/api"),
+            englishUse: "Country-scoped streaming availability, audio and subtitles, where available.",
+            germanUse: "Länderspezifische Streaming-Verfügbarkeit sowie Ton- und Untertitelsprachen, wo verfügbar."
         )
     ]
 }

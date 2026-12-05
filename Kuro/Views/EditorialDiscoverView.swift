@@ -28,6 +28,7 @@ import SwiftUI
 struct EditorialDiscoverView: View {
     @Environment(LibraryStore.self) private var library
     @Environment(SocialActivityStore.self) private var social
+    @Environment(ClubsStore.self) private var clubs: ClubsStore?
     @Environment(CatalogStore.self) private var catalog
     @Environment(DiscoveryStore.self) private var discovery
     @Environment(ReleasesStore.self) private var releases
@@ -37,6 +38,7 @@ struct EditorialDiscoverView: View {
     @Environment(FeatureFlags.self) private var flags
     @Environment(GuestSession.self) private var guest: GuestSession?
     @Environment(InteractionTelemetry.self) private var telemetry: InteractionTelemetry?
+    @Environment(SurfaceFreshnessLedger.self) private var freshness: SurfaceFreshnessLedger?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.kuroRoutes) private var routes
@@ -193,12 +195,13 @@ struct EditorialDiscoverView: View {
                         scrollTracker.maxDepth = depth
                     }
                 }
-                .refreshable {
+                .kuroRefreshable(surface: .discover) {
                     // Pull-to-refresh is user-initiated: also re-read the Library projection
                     // (badges/progress), next to the bundle. The first load relies on the session refresh.
                     async let libraryRefresh: Void? = try? library.refresh()
-                    await refreshSections(force: true)
+                    let refreshed = await refreshSections(force: true)
                     _ = await libraryRefresh
+                    return refreshed
                 }
                 .onChange(of: pendingJump) { _, target in
                     guard let target else { return }
@@ -1066,7 +1069,9 @@ struct EditorialDiscoverView: View {
         loadError = false
         vm.essentials = bundle.anime.essentials
         vm.classics = bundle.anime.classics
-        vm.newToYou = bundle.anime.newToYou
+        if !bundle.anime.newToYou.isEmpty || !identity.isAuthenticated || vm.newToYou.isEmpty {
+            vm.newToYou = bundle.anime.newToYou
+        }
         vm.trending = bundle.anime.trending
         vm.topRated = bundle.anime.topRated
         vm.newlyAdded = bundle.anime.newlyAdded.filter { ImagePipeline.hasRenderableArtwork($0.imageURL) }
@@ -1075,7 +1080,9 @@ struct EditorialDiscoverView: View {
 
         vm.essentialsManga = bundle.manga.essentials
         vm.classicsManga = bundle.manga.classics
-        vm.newToYouManga = bundle.manga.newToYou
+        if !bundle.manga.newToYou.isEmpty || !identity.isAuthenticated || vm.newToYouManga.isEmpty {
+            vm.newToYouManga = bundle.manga.newToYou
+        }
         vm.trendingManga = bundle.manga.trending
         vm.topRatedManga = bundle.manga.topRated
         vm.newlyAddedManga = bundle.manga.newlyAdded.filter { ImagePipeline.hasRenderableArtwork($0.imageURL) }
@@ -1091,11 +1098,11 @@ struct EditorialDiscoverView: View {
     private func prefetchVisibleDiscoverArtwork() {
         // Match `DiscoverCoverTile` (`maxPixelSize: 210` pt * 3x = 630 -> `px640` bucket) so every
         // prefetched cover is a 0 ms frame-0 synchronous `NSCache` hit during 120 Hz scroll.
-        let anime = (vm.currentSeason.prefix(10) + vm.trending.prefix(14) + vm.essentials.prefix(12) + vm.newToYou.prefix(10) + vm.newlyAdded.prefix(10))
+        let anime = (vm.currentSeason.prefix(4) + vm.trending.prefix(4) + vm.essentials.prefix(4) + vm.newToYou.prefix(2) + vm.newlyAdded.prefix(2))
             .compactMap { URL(string: $0.imageURL ?? "") }
-        let manga = (vm.trendingManga.prefix(14) + vm.newlyAddedManga.prefix(10) + vm.essentialsManga.prefix(12) + vm.newToYouManga.prefix(10))
+        let manga = (vm.trendingManga.prefix(4) + vm.newlyAddedManga.prefix(2) + vm.essentialsManga.prefix(4) + vm.newToYouManga.prefix(2))
             .compactMap { URL(string: $0.imageURL ?? "") }
-        let urls = Array((anime + manga).prefix(70))
+        let urls = Array((anime + manga).prefix(16))
         if !urls.isEmpty {
             Task { await ImagePipeline.shared.prefetch(urls: urls, maxPixelSize: 640) }
         }
@@ -1106,11 +1113,12 @@ struct EditorialDiscoverView: View {
     /// Paints immediately as soon as `discover_bundle` is ready (0 ms when launch-warmed), then
     /// runs all secondary enrichment RPCs in ONE concurrent wave instead of blocking first paint
     /// behind a 5-stage sequential waterfall.
-    private func refreshSections(force: Bool) async {
+    @discardableResult
+    private func refreshSections(force: Bool) async -> Bool {
         let perf = KuroPerf.begin("discover.refresh")
         guard !isLoadingSections else {
             KuroPerf.end(perf, message: "skipped (already loading)")
-            return
+            return false
         }
         isLoadingSections = true
         defer { isLoadingSections = false }
@@ -1136,7 +1144,9 @@ struct EditorialDiscoverView: View {
         async let dailyFeatureResult = discovery.fetchDailyFeature(force: force)
         async let upcomingAnimeResult = discovery.fetchUpcomingAnimeSchedule(days: 7, limit: 60)
         async let upcomingMangaResult = discovery.fetchUpcomingAndFreshManga(limit: 40)
-        async let becauseYouResult: [BecauseYouCard]? = runPersonal ? discovery.fetchBecauseYouRail(limit: 12) : nil
+        async let personalDeltaResult: DiscoverPersonalDelta? = runPersonal
+            ? discovery.fetchPersonalDelta(animeLimit: 20, mangaLimit: 20, becauseLimit: 12, force: force)
+            : nil
         async let shelfResult: [TonightShelfCard]? = runRealm ? discovery.fetchTonightShelf(limit: 12) : nil
         async let gemResult: RealmHiddenGem? = runRealm ? discovery.fetchRealmHiddenGem() : nil
         async let hiddenRead = taste.loadDiscoverHidden()
@@ -1207,7 +1217,7 @@ struct EditorialDiscoverView: View {
         let (upcomingAnimeCards, upcomingAnimeSlots) = await upcomingAnimeResult
         let (upcomingMangaCards, upcomingMangaSlots) = await upcomingMangaResult
         let dailyFeature = await dailyFeatureResult
-        let becauseRail = await becauseYouResult
+        let personalDelta = await personalDeltaResult
         let shelf = await shelfResult
         let gem = await gemResult
         _ = await hiddenRead
@@ -1227,19 +1237,47 @@ struct EditorialDiscoverView: View {
         vm.dailyFeature = dailyFeature
         vm.dailyFeatureResolved = true
 
-        // Discover P1, flag-gated: Because-You replaces NEW TO YOU when the taste rail clears the
-        // evidence floor (>= 4 cards). Otherwise fall back to personalized NTY, then bundle rail.
+        // Discover P1, flag-gated: single-RPC `discover_personal_delta_v1` first; falls back cleanly to
+        // separate RPCs when undeployed. Because-You replaces NEW TO YOU when >= 4 cards exist.
         if runPersonal {
-            if let rail = becauseRail, rail.count >= 4 {
-                vm.becauseYou = rail.map { $0.toMedia() }
-                vm.becauseYouReason = rail.first?.reasonTitle
+            if let delta = personalDelta {
+                if !delta.animeNewToYou.isEmpty {
+                    vm.newToYou = delta.animeNewToYou.map { $0.toAnimeCard() }
+                }
+                if !delta.mangaNewToYou.isEmpty {
+                    vm.newToYouManga = delta.mangaNewToYou.map { $0.toMangaCard() }
+                }
+                let becauseCards = delta.becauseYou.map { $0.toBecauseYouCard() }
+                if becauseCards.count >= 4 {
+                    vm.becauseYou = becauseCards.map { $0.toMedia() }
+                    vm.becauseYouReason = becauseCards.first?.reasonTitle
+                } else {
+                    vm.becauseYou = []
+                    vm.becauseYouReason = nil
+                }
+            } else if identity.isAuthenticated {
+                async let becauseYouFallback = discovery.fetchBecauseYouRail(limit: 12)
+                async let animeNtyFallback = taste.fetchPersonalizedNewToYou(limit: 20, mediaType: "ANIME")
+                async let mangaNtyFallback = taste.fetchPersonalizedNewToYou(limit: 20, mediaType: "MANGA")
+                let becauseRail = await becauseYouFallback
+                let personalizedAnime = await animeNtyFallback
+                let personalizedManga = await mangaNtyFallback
+                if let rail = becauseRail, rail.count >= 4 {
+                    vm.becauseYou = rail.map { $0.toMedia() }
+                    vm.becauseYouReason = rail.first?.reasonTitle
+                } else {
+                    vm.becauseYou = []
+                    vm.becauseYouReason = nil
+                    if let personalizedAnime, !personalizedAnime.isEmpty {
+                        vm.newToYou = personalizedAnime.map { $0.toAnimeCard() }
+                    }
+                    if let personalizedManga, !personalizedManga.isEmpty {
+                        vm.newToYouManga = personalizedManga.map { $0.toMangaCard() }
+                    }
+                }
             } else {
                 vm.becauseYou = []
                 vm.becauseYouReason = nil
-                if let personalized = await taste.fetchPersonalizedNewToYou(limit: 20, mediaType: "ANIME"),
-                   !personalized.isEmpty {
-                    vm.newToYou = personalized.map { $0.toAnimeCard() }
-                }
             }
         } else {
             vm.becauseYou = []
@@ -1297,8 +1335,8 @@ struct EditorialDiscoverView: View {
 
         KuroPerf.end(perf, message: gotAnyNew ? "ok" : "no new data")
 
-        // Friend tracking counts for the frames' one line.
-        if flags.isSocialActivityV1Enabled {
+        // Friend tracking counts for the frames' one line (only when user belongs to at least one club).
+        if flags.isSocialActivityV1Enabled, !(clubs?.myClubs.isEmpty ?? true) {
             let anime = (vm.essentials + vm.trending + vm.topRated + vm.newToYou + vm.newlyAdded + vm.currentSeason)
                 .map { (mediaType: "ANIME", mediaId: $0.id) }
             let manga = (vm.essentialsManga + vm.trendingManga + vm.topRatedManga + vm.newToYouManga + vm.newlyAddedManga)
@@ -1309,19 +1347,10 @@ struct EditorialDiscoverView: View {
             }
         }
 
-        var ladderCandidates: [(mediaType: String, mediaId: Int)] = []
-        if let featured = vm.featured {
-            ladderCandidates.append((mediaType: "ANIME", mediaId: featured.id))
+        if gotAnyNew {
+            freshness?.markLoaded(.discover)
         }
-        ladderCandidates += Array(vm.currentSeason.prefix(4)).map { ("ANIME", $0.id) }
-        ladderCandidates += Array(vm.trending.prefix(4)).map { ("ANIME", $0.id) }
-        ladderCandidates += Array(vm.essentialsManga.prefix(4)).map { ("MANGA", $0.id) }
-        if !ladderCandidates.isEmpty {
-            catalog.prefetchMediaRelationRefreshRequests(
-                items: ladderCandidates,
-                reason: "discover_primary"
-            )
-        }
+        return gotAnyNew
     }
 
     /// Every title the page could show (the franchise reader's batch).
@@ -1420,8 +1449,8 @@ private struct DiscoverFullSectionSheet<Item: MediaDisplayable>: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var searchText = ""
-    /// The headline scrolls under the compact bar (H1).
-    @State private var collapse: CGFloat = 0
+    /// The headline scrolls under the compact bar (H1; leaf-isolated `@Observable`).
+    @State private var collapse = DetailCollapseState()
 
     private var filtered: [Item] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1489,12 +1518,12 @@ private struct DiscoverFullSectionSheet<Item: MediaDisplayable>: View {
                 .frame(width: width)
                 .frame(maxWidth: .infinity)
             }
-            .kuroCollapseTracking($collapse, start: 0, distance: KuroJourneyChrome.barHeight)
+            .kuroCollapseTracking(collapse, start: 0, distance: KuroJourneyChrome.barHeight)
             // Home's warm paper, and Home's poster fill behind missing art (§6.3); nothing else changes.
             .background(Color.kuroCanvasHome)
             .environment(\.discoverMissingArt, HomeInk.posterFill)
         }
-        .kuroJourneyChrome(title: title, collapseProgress: collapse)
+        .kuroJourneyChrome(title: title, collapse: collapse)
     }
 }
 

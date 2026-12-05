@@ -139,19 +139,10 @@ private struct CastCircleItem: View {
 
     private func imageItem(url: URL) -> some View {
         VStack(spacing: 6) {
-            KuroCachedAsyncImage(
-                url: url,
-                maxPixelSize: 64
-            ) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable().scaledToFill()
-                default:
-                    nameOnlyFallback
-                }
+            KuroMediaFrame(url: url, maxPixelSize: 64, shape: Circle()) {
+                nameOnlyFallback
             }
             .frame(width: 64, height: 64)
-            .clipShape(Circle())
             .overlay(
                 Circle()
                     .stroke(Color.kuroBlack08, lineWidth: 0.5)

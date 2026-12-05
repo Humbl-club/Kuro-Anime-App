@@ -228,19 +228,14 @@ struct AnimeUnitsSection: View {
     private func still(_ number: Int, episode: Episode?) -> some View {
         if !dynamicTypeSize.isAccessibilitySize {
             let tile = KuroBrandedTile(kind: DetailTimeline.smallLine(number, watched: false, german: german), cornerRadius: 3)
-            Color.clear
-                .frame(width: stillSize.width, height: stillSize.height)
-                .overlay {
-                    if let url = episode?.thumbnail.flatMap(AnimeDetailPage.webURL) {
-                        KuroCachedAsyncImage(url: url, maxPixelSize: 260) { phase in
-                            if case .success(let image) = phase { image.resizable().scaledToFill() } else { tile }
-                        }
-                    } else {
-                        tile
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-                .accessibilityHidden(true)
+            KuroMediaFrame(
+                url: episode?.thumbnail.flatMap(AnimeDetailPage.webURL),
+                maxPixelSize: 260,
+                shape: RoundedRectangle(cornerRadius: 3, style: .continuous)
+            ) {
+                tile
+            }
+            .frame(width: stillSize.width, height: stillSize.height)
         }
     }
 
@@ -394,18 +389,16 @@ struct AnimeUnitsSection: View {
                     still(number, episode: episode)
                 } else {
                     // No trusted still: the title's cover, as the card always showed.
-                    Color.clear
-                        .frame(width: 32, height: 44)
-                        .overlay {
-                            if let coverURL {
-                                KuroCachedAsyncImage(url: coverURL, maxPixelSize: 160) { phase in
-                                    if case .success(let image) = phase { image.resizable().scaledToFill() } else { Color.clear }
-                                }
-                            }
-                        }
-                        .background(material.edge.color)
-                        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-                        .accessibilityHidden(true)
+                    KuroMediaFrame(
+                        url: coverURL,
+                        maxPixelSize: 160,
+                        shape: RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    ) {
+                        Color.clear
+                    }
+                    .frame(width: 32, height: 44)
+                    .background(material.edge.color)
+                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(KuroLocale.text("UP NEXT", "ALS NÄCHSTES"))

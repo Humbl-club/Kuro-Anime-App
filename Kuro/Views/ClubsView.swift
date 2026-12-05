@@ -13,13 +13,15 @@
 
 import KuroCore
 import SwiftUI
-import UIKit
 
 struct ClubsView: View {
     @Environment(ClubsStore.self) private var clubs
     @Environment(NetworkMonitor.self) private var networkMonitor
+    @Environment(SurfaceFreshnessLedger.self) private var freshness: SurfaceFreshnessLedger?
     /// Set while the pager is swiping: a swipe never opens a club (rulebook §7).
     @Environment(\.kuroSuppressCardTaps) private var suppressCardTaps
+    @Environment(\.kuroIsCurrentPagerSection) private var isCurrentPagerSection
+    @Environment(\.scenePhase) private var scenePhase
     /// A club opens as a journey (navigation contract §1): pushed inside a journey, a new journey from
     /// the pager or from Profile's Clubs sheet (whose content installs its own presenter).
     @Environment(\.kuroRoutes) private var routes
@@ -81,9 +83,11 @@ struct ClubsView: View {
                 let animation = KuroMotion.playsMotionNow(reduceMotion: reduceMotion) ? KuroMotion.settle : nil
                 withAnimation(animation) { scrollPosition.scrollTo(edge: .top) }
             }
-            .refreshable {
-                guard actionScope.isCurrent(origin, session: clubs.accountSession) else { return }
+            .kuroRefreshable(surface: .clubs) {
+                guard actionScope.isCurrent(origin, session: clubs.accountSession) else { return false }
                 await clubs.fetchMyClubs()
+                if case .failed = clubs.myClubsPhase { return false }
+                return true
             }
             // Keep final rows clear of home-indicator chrome.
             .safeAreaInset(edge: .bottom) {
@@ -105,11 +109,14 @@ struct ClubsView: View {
             containerWidth = size.width
             containerHeight = size.height
         }
-        .task(id: origin) {
-            guard let loadOrigin = actionScope.capture(session: clubs.accountSession) else { return }
+        .task(id: "\(clubs.accountSession.current?.generation ?? -1)|\(isCurrentPagerSection)") {
+            guard isCurrentPagerSection, let loadOrigin = actionScope.capture(session: clubs.accountSession) else { return }
             // Revisits inside the staleness window reuse what is on screen.
             await clubs.refreshMyClubsIfStale()
             guard actionScope.isCurrent(loadOrigin, session: clubs.accountSession) else { return }
+            if case .loaded = clubs.myClubsPhase {
+                freshness?.markLoaded(.clubs)
+            }
             clubs.clearClubNotificationBadge()
         }
         .onAppear {
@@ -121,7 +128,8 @@ struct ClubsView: View {
             toastDismissTask?.cancel()
         }
         .onChange(of: pendingJoinCode) { _, _ in consumePendingJoinCode() }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+        .onChange(of: scenePhase) { _, newPhase in
+            guard newPhase == .active, isCurrentPagerSection else { return }
             actionScope.launch(origin: origin, session: clubs.accountSession) { ticket in
                 await clubs.refreshMyClubsIfStale()
                 guard actionScope.isCurrent(ticket, session: clubs.accountSession) else { return }

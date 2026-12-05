@@ -693,23 +693,15 @@ struct JournalRailTile: View {
 
     private func cover(width: CGFloat, height: CGFloat) -> some View {
         let kindWord = mediaKind == .manga ? "Manga" : "Anime"
-        return Color.clear
-            .frame(width: width, height: height)
-            .overlay {
-                if let raw = item.cover_image_medium, let url = URL(string: raw), !raw.isEmpty {
-                    KuroCachedAsyncImage(url: url, maxPixelSize: 360) { phase in
-                        if case .success(let image) = phase { image.resizable().scaledToFill() }
-                        else { KuroBrandedTile(kind: kindWord, title: item.title_display, cornerRadius: 5) }
-                    }
-                } else {
-                    KuroBrandedTile(kind: kindWord, title: item.title_display, cornerRadius: 5)
-                }
-            }
-            .background(HomeInk.posterFill)
-            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.black.opacity(0.08), lineWidth: 1))
-            .shadow(color: Color(hex: "222222", opacity: Double(0x18) / 255), radius: 2, y: 2)
-            .accessibilityHidden(true)
+        let url: URL? = if let raw = item.cover_image_medium, !raw.isEmpty { URL(string: raw) } else { nil }
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        return KuroMediaFrame(url: url, maxPixelSize: 360, shape: shape) {
+            KuroBrandedTile(kind: kindWord, title: item.title_display, cornerRadius: 5)
+        }
+        .frame(width: width, height: height)
+        .background(HomeInk.posterFill)
+        .overlay(shape.strokeBorder(Color.black.opacity(0.08), lineWidth: 1))
+        .shadow(color: Color(hex: "222222", opacity: Double(0x18) / 255), radius: 2, y: 2)
     }
 
     @ViewBuilder

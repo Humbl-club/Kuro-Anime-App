@@ -31,6 +31,7 @@ struct ClubDetailView: View {
     @Environment(IdentityStore.self) private var identity
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     enum Tab: String, CaseIterable {
         case rails = "RAILS"
@@ -82,8 +83,8 @@ struct ClubDetailView: View {
     @State private var addToRailId: String? = nil
     @State private var sharedProviders: ProviderAvailabilityStore.ClubSharedProvidersResponse? = nil
     @State private var showSharedAvailability: Bool = false
-    /// The shrinking header's progress (0 = the room, 1 = the compact bar).
-    @State private var collapse: CGFloat = 0
+    /// The shrinking header's progress (isolated `@Observable` so 120 Hz scroll never invalidates `body`).
+    @State private var collapse = DetailCollapseState()
     @State private var heroHeight: CGFloat = 320
     /// Realtime and membership-loss decisions (`ClubDetailLifecycle`, pure and unit-tested).
     @State private var lifecycle = ClubDetailLifecycle()
@@ -154,14 +155,14 @@ struct ClubDetailView: View {
             guard let origin, actionScope.isCurrent(origin, session: clubs.accountSession) else { return }
             clubs.markClubSeen(clubId: clubId)
             await loadBundle(origin: origin)
-            // Disappeared while loading, or the membership ended: never open this club's channel.
+            // Disappeared while loading, backgrounded, or lost membership: never open this club's channel.
             guard actionScope.isCurrent(origin, session: clubs.accountSession) else { return }
-            guard lifecycle.shouldSubscribe(taskCancelled: Task.isCancelled) else { return }
+            guard lifecycle.shouldSubscribe(taskCancelled: Task.isCancelled), scenePhase == .active else { return }
             await clubs.subscribeToClubUpdates(clubId: clubId)
-            // Disappeared or lost the club while subscribing: close this club's channel (only its
+            // Disappeared, backgrounded, or lost the club while subscribing: close this club's channel (only its
             // own), unless the view is back on screen with the club (its new task owns the channel).
             let next = lifecycle.afterSubscribe(taskCancelled: Task.isCancelled)
-            if next.stopsOwnChannel {
+            if next.stopsOwnChannel || scenePhase != .active {
                 clubs.realtime.stop(clubId: clubId)
             }
             guard next.continuesTask, actionScope.isCurrent(origin, session: clubs.accountSession) else { return }
@@ -198,6 +199,18 @@ struct ClubDetailView: View {
             // Close this club's channel only: another club's view may own the open one by now.
             if lifecycle.disappeared() {
                 clubs.realtime.stop(clubId: clubId)
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                clubs.realtime.stop(clubId: clubId)
+            } else if lifecycle.isOnScreen, !lifecycle.membershipEnded, bundle != nil {
+                actionScope.launch(origin: origin, session: clubs.accountSession) { ticket in
+                    await clubs.subscribeToClubUpdates(clubId: clubId)
+                    if scenePhase != .active || !lifecycle.isOnScreen || lifecycle.membershipEnded || !actionScope.isCurrent(ticket, session: clubs.accountSession) {
+                        clubs.realtime.stop(clubId: clubId)
+                    }
+                }
             }
         }
         .onChange(of: clubs.revocationEpoch(clubId)) { _, _ in
@@ -423,7 +436,7 @@ struct ClubDetailView: View {
                         }
                     }
                     // H1/H3: the compact bar follows the scroll offset (no jump).
-                    .kuroCollapseTracking($collapse,
+                    .kuroCollapseTracking(collapse,
                                           start: ClubChromeRules.collapseStart(heroHeight: heroHeight),
                                           distance: ClubChromeRules.collapseDistance)
                     .ignoresSafeArea(edges: .top)
@@ -444,7 +457,7 @@ struct ClubDetailView: View {
                 // The journey chrome: back (pushed), settings, ✕ and the shrinking compact bar.
                 JournalStatusBar(
                     clubName: bundle.club.name,
-                    progress: collapse,
+                    collapse: collapse,
                     onSettings: { showSettings = true }
                 )
             }

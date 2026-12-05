@@ -10,8 +10,10 @@ import SwiftUI
 struct BrowseView: View {
     @Environment(SocialActivityStore.self) private var social
     @Environment(DiscoveryStore.self) private var discovery
+    @Environment(ProviderAvailabilityStore.self) private var availability
     @Environment(NetworkMonitor.self) private var networkMonitor
     @Environment(FeatureFlags.self) private var flags
+    @Environment(SurfaceFreshnessLedger.self) private var freshness: SurfaceFreshnessLedger?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var selectedGenre: String? = nil
     @State private var selectedLengthFilter: LengthFilter? = nil
@@ -19,6 +21,9 @@ struct BrowseView: View {
     @State private var selectedSort: DiscoveryStore.BrowseSort = .popular
     @State private var selectedDecade: DecadeFilter? = nil
     @State private var selectedFormat: FormatFilter? = nil
+    @State private var selectedWatchLanguage: String? = nil
+    @State private var selectedWatchScope: BrowseWatchScope = .myCountry
+    @State private var selectedWatchTrack: BrowseWatchTrack = .any
     @State private var showAnime = true
     @State private var showFiltersSheet: Bool = false
     @State private var animeResults: [AnimeCard] = []
@@ -254,6 +259,7 @@ struct BrowseView: View {
         || selectedSort != .popular
         || selectedDecade != nil
         || selectedFormat != nil
+        || (showAnime && selectedWatchLanguage != nil)
     }
 
     private var activeFilterCount: Int {
@@ -264,6 +270,7 @@ struct BrowseView: View {
         if selectedGenre != nil { n += 1 }
         if selectedDecade != nil { n += 1 }
         if selectedFormat != nil { n += 1 }
+        if showAnime && selectedWatchLanguage != nil { n += 1 }
         return n
     }
 
@@ -276,6 +283,18 @@ struct BrowseView: View {
         if selectedSort != .popular { parts.append(selectedSort.title(german: german)) }
         if let d = selectedDecade { parts.append(d.title(german: german)) }
         if let f = selectedFormat { parts.append(f.title(german: german)) }
+        if showAnime, let watchLang = selectedWatchLanguage {
+            let langName = KuroStreamingLanguage.localizedName(for: watchLang, locale: KuroLocale.locale)
+            let regionName = KuroStreamingRegion.localizedName(
+                for: availability.effectiveStreamingCountryCode,
+                locale: KuroLocale.locale
+            )
+            var watchParts = [langName, selectedWatchScope.title(regionName: regionName, german: german)]
+            if selectedWatchTrack != .any {
+                watchParts.append(selectedWatchTrack.title(german: german))
+            }
+            parts.append(watchParts.joined(separator: " · "))
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -287,6 +306,9 @@ struct BrowseView: View {
             selectedSort = .popular
             selectedDecade = nil
             selectedFormat = nil
+            selectedWatchLanguage = nil
+            selectedWatchScope = .myCountry
+            selectedWatchTrack = .any
         }
     }
 
@@ -302,6 +324,11 @@ struct BrowseView: View {
                     selectedGenre: $selectedGenre,
                     selectedDecade: $selectedDecade,
                     selectedFormat: $selectedFormat,
+                    selectedWatchLanguage: $selectedWatchLanguage,
+                    selectedWatchScope: $selectedWatchScope,
+                    selectedWatchTrack: $selectedWatchTrack,
+                    activeRegionCode: availability.effectiveStreamingCountryCode,
+                    isWatchLanguageEnabled: flags.isStreamingAvailabilityV1Enabled,
                     allGenres: allGenres,
                     hasActiveFilters: hasActiveFilters,
                     activeFiltersLabel: activeFiltersLabel,
@@ -356,9 +383,9 @@ struct BrowseView: View {
                 // Keep vertical scrolling enabled even if an ancestor disables scroll via environment.
                 .scrollDisabled(false)
                 // H4: the pager page refreshes; as a journey's first page pull-down dismisses instead.
-                .kuroJourneyRefreshable {
+                .kuroRefreshable(surface: .browse, journeyRootSafe: true) {
                     reloadTask?.cancel()
-                    await reload(mode: .pullToRefresh)
+                    return await reload(mode: .pullToRefresh)
                 }
                 .background(Color.kuroCanvasPage)
                 .overlay(alignment: .top) {
@@ -381,6 +408,11 @@ struct BrowseView: View {
                 selectedGenre: selectedGenre,
                 selectedDecade: selectedDecade,
                 selectedFormat: selectedFormat,
+                selectedWatchLanguage: selectedWatchLanguage,
+                selectedWatchScope: selectedWatchScope,
+                selectedWatchTrack: selectedWatchTrack,
+                activeRegionCode: availability.effectiveStreamingCountryCode,
+                isWatchLanguageEnabled: flags.isStreamingAvailabilityV1Enabled,
                 allGenres: allGenres
             ) { next in
                 withAnimation(KuroMotion.resolve(KuroMotion.settle)) {
@@ -391,6 +423,9 @@ struct BrowseView: View {
                     selectedGenre = next.genre
                     selectedDecade = next.decade
                     selectedFormat = next.format
+                    selectedWatchLanguage = next.watchLanguage
+                    selectedWatchScope = next.watchScope
+                    selectedWatchTrack = next.watchTrack
                 }
             }
         }
@@ -427,6 +462,10 @@ struct BrowseView: View {
                 selectedFormat = nil
                 cleared = true
             }
+            if !isAnime && selectedWatchLanguage != nil {
+                selectedWatchLanguage = nil
+                cleared = true
+            }
             if !cleared { scheduleReload() }
         }
         .onChange(of: selectedGenre) { _, _ in
@@ -447,6 +486,24 @@ struct BrowseView: View {
         .onChange(of: selectedFormat) { _, _ in
             scheduleReload()
         }
+        .onChange(of: selectedWatchLanguage) { _, _ in
+            scheduleReload()
+        }
+        .onChange(of: selectedWatchScope) { _, _ in
+            if showAnime && selectedWatchLanguage != nil {
+                scheduleReload()
+            }
+        }
+        .onChange(of: selectedWatchTrack) { _, _ in
+            if showAnime && selectedWatchLanguage != nil {
+                scheduleReload()
+            }
+        }
+        .onChange(of: availability.effectiveStreamingCountryCode) { _, _ in
+            if showAnime && selectedWatchLanguage != nil && selectedWatchScope == .myCountry {
+                scheduleReload()
+            }
+        }
     }
 
     private enum ReloadMode {
@@ -466,8 +523,9 @@ struct BrowseView: View {
         }
     }
 
+    @discardableResult
     @MainActor
-    private func reload(mode: ReloadMode) async {
+    private func reload(mode: ReloadMode) async -> Bool {
         let perf = KuroPerf.begin("browse.reload")
         reloadGeneration += 1
         let gen = reloadGeneration
@@ -488,7 +546,7 @@ struct BrowseView: View {
             animeCursorId = nil
 
             let fetched = await fetchAnimePage(cursorInt: nil, cursorDate: nil, cursorId: nil)
-            guard gen == reloadGeneration else { return }
+            guard gen == reloadGeneration else { return false }
             hasMore = true
             let page0 = fetched ?? []
 
@@ -498,7 +556,7 @@ struct BrowseView: View {
                 showBanner(KuroLocale.text("Couldn't refresh. Try again.", "Konnte nicht aktualisiert werden. Versuch es noch einmal."))
                 loadError = false
                 hasMore = false
-                return
+                return false
             }
             let visibleAnime = selectedSort == .newlyAdded
                 ? page0.filter { ImagePipeline.hasRenderableArtwork($0.imageURL) }
@@ -517,13 +575,15 @@ struct BrowseView: View {
             if flags.isSocialActivityV1Enabled, !visibleAnime.isEmpty {
                 social.prefetchFriendCounts(items: visibleAnime.map { (mediaType: "ANIME", mediaId: $0.id) })
             }
+            if fetched != nil { freshness?.markLoaded(.browse) }
+            return fetched != nil
         } else {
             mangaCursorInt = nil
             mangaCursorDate = nil
             mangaCursorId = nil
 
             let fetched = await fetchMangaPage(cursorInt: nil, cursorDate: nil, cursorId: nil)
-            guard gen == reloadGeneration else { return }
+            guard gen == reloadGeneration else { return false }
             hasMore = true
             let page0 = fetched ?? []
 
@@ -532,7 +592,7 @@ struct BrowseView: View {
                 showBanner(KuroLocale.text("Couldn't refresh. Try again.", "Konnte nicht aktualisiert werden. Versuch es noch einmal."))
                 loadError = false
                 hasMore = false
-                return
+                return false
             }
             let visibleManga = selectedSort == .newlyAdded
                 ? page0.filter { ImagePipeline.hasRenderableArtwork($0.imageURL) }
@@ -551,6 +611,8 @@ struct BrowseView: View {
             if flags.isSocialActivityV1Enabled, !visibleManga.isEmpty {
                 social.prefetchFriendCounts(items: visibleManga.map { (mediaType: "MANGA", mediaId: $0.id) })
             }
+            if fetched != nil { freshness?.markLoaded(.browse) }
+            return fetched != nil
         }
     }
 
@@ -614,6 +676,13 @@ struct BrowseView: View {
     private func fetchAnimePage(cursorInt: Int?, cursorDate: Date?, cursorId: Int?) async -> [AnimeCard]? {
         let range = selectedLengthFilter?.episodeRange
         let yearRange = selectedDecade?.yearRange
+        let watchLang = flags.isStreamingAvailabilityV1Enabled ? selectedWatchLanguage : nil
+        let watchCountry: String? = if let _ = watchLang, selectedWatchScope == .myCountry {
+            availability.effectiveStreamingCountryCode
+        } else {
+            nil
+        }
+        let watchTrack: String? = (watchLang != nil && selectedWatchTrack != .any) ? selectedWatchTrack.rawValue : nil
         return await discovery.browseAnimePage(
             genre: selectedGenre,
             status: selectedStatusFilter?.statusValue,
@@ -626,7 +695,10 @@ struct BrowseView: View {
             minYear: yearRange?.min,
             maxYear: yearRange?.max,
             format: selectedFormat?.rawValue,
-            limit: pageSize
+            limit: pageSize,
+            watchLanguage: watchLang,
+            watchCountry: watchCountry,
+            watchTrack: watchTrack
         )
     }
 

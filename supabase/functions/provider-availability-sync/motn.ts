@@ -31,6 +31,8 @@ const SERVICE_ALIASES: Record<string, string> = {
   hbomax: "max",
   hidive: "hidive",
   youtube: "youtube",
+  rtl: "rtlplus",
+  rtlplus: "rtlplus",
 };
 
 const ISO_639_2_TO_1: Record<string, string> = {

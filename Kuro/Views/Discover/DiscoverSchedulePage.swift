@@ -22,6 +22,7 @@ struct DiscoverSchedulePage: View {
 
     @Environment(DiscoveryStore.self) private var discovery
     @Environment(NetworkMonitor.self) private var network: NetworkMonitor?
+    @Environment(SurfaceFreshnessLedger.self) private var freshness: SurfaceFreshnessLedger?
     @Environment(\.kuroRoutes) private var routes
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
@@ -32,7 +33,7 @@ struct DiscoverSchedulePage: View {
     @State private var mangaSlots: [Int: DiscoverMangaSlot]
     @State private var isLoading = false
     @State private var loadFailed = false
-    @State private var collapse: CGFloat = 0
+    @State private var collapse = DetailCollapseState()
     @State private var feedback = DiscoverFeedbackController()
     @State private var plans = TastePlanController()
     @State private var didSelectInitialBestDay = false
@@ -123,17 +124,18 @@ struct DiscoverSchedulePage: View {
                 .frame(width: width, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
-            .kuroCollapseTracking($collapse, start: 0, distance: KuroJourneyChrome.barHeight)
-            .refreshable { await reload() }
+            .kuroCollapseTracking(collapse, start: 0, distance: KuroJourneyChrome.barHeight)
+            .kuroRefreshable(surface: .schedule) { await reload() }
             .background(Color.kuroCanvasHome)
             .environment(\.discoverMissingArt, HomeInk.posterFill)
         }
         .discoverFeedbackHost(feedback, plans: plans)
-        .kuroJourneyChrome(title: pageTitle, collapseProgress: collapse)
+        .kuroJourneyChrome(title: pageTitle, collapse: collapse)
         .task {
             if animeItems.isEmpty || mangaItems.isEmpty {
                 await reload()
             } else {
+                freshness?.markLoaded(.schedule)
                 autoPickNonEmptyDayIfNeeded(now: Date())
             }
         }
@@ -427,25 +429,40 @@ struct DiscoverSchedulePage: View {
         }
     }
 
-    private func reload() async {
-        guard !isLoading else { return }
+    @discardableResult
+    private func reload() async -> Bool {
+        guard !isLoading else { return false }
         isLoading = true
         loadFailed = false
         defer { isLoading = false }
 
-        async let animeRead = discovery.fetchUpcomingAnimeSchedule(days: 7, limit: 80)
-        async let mangaRead = discovery.fetchUpcomingAndFreshManga(limit: 50)
-        let (aCards, aSlots) = await animeRead
-        let (mCards, mSlots) = await mangaRead
-        if aCards.isEmpty && mCards.isEmpty && animeItems.isEmpty && mangaItems.isEmpty {
-            loadFailed = true
-        } else {
-            animeItems = aCards
-            animeSlots.merge(aSlots) { _, new in new }
-            mangaItems = mCards
-            mangaSlots = mSlots
-            autoPickNonEmptyDayIfNeeded(now: Date())
+        // Detach the network fetch from SwiftUI's `.refreshable` gesture lifetime so releasing
+        // the pull-to-refresh gesture mid-flight doesn't cancel the query and wipe loaded data.
+        let (animeResult, mangaResult) = await Task { @MainActor in
+            async let animeRead = discovery.fetchUpcomingAnimeScheduleResult(days: 7, limit: 80)
+            async let mangaRead = discovery.fetchUpcomingAndFreshMangaResult(limit: 50)
+            return await (animeRead, mangaRead)
+        }.value
+
+        let outcome = DiscoverScheduleRefreshPolicy.reconcile(
+            currentAnime: animeItems,
+            currentAnimeSlots: animeSlots,
+            currentManga: mangaItems,
+            currentMangaSlots: mangaSlots,
+            animeResult: animeResult,
+            mangaResult: mangaResult
+        )
+        animeItems = outcome.animeItems
+        animeSlots = outcome.animeSlots
+        mangaItems = outcome.mangaItems
+        mangaSlots = outcome.mangaSlots
+        loadFailed = outcome.loadFailed
+        autoPickNonEmptyDayIfNeeded(now: Date())
+        let succeeded = (try? animeResult.get()) != nil || (try? mangaResult.get()) != nil
+        if succeeded && !outcome.loadFailed {
+            freshness?.markLoaded(.schedule)
         }
+        return succeeded && !outcome.loadFailed
     }
 
     private func autoPickNonEmptyDayIfNeeded(now: Date) {
@@ -457,5 +474,74 @@ struct DiscoverSchedulePage: View {
                 selectedTab = .day(first)
             }
         }
+    }
+}
+
+/// Pure reconciliation policy for `DiscoverSchedulePage` reloads: preserves previously loaded
+/// items and slots when a refresh fails, is cancelled, or returns transiently empty over populated items,
+/// and raises `loadFailed` only when no cached schedule content remains visible.
+nonisolated enum DiscoverScheduleRefreshPolicy {
+    struct Outcome {
+        let animeItems: [AnimeCard]
+        let animeSlots: [Int: DiscoverAiringSlot]
+        let mangaItems: [MangaCard]
+        let mangaSlots: [Int: DiscoverMangaSlot]
+        let loadFailed: Bool
+    }
+
+    static func reconcile(
+        currentAnime: [AnimeCard],
+        currentAnimeSlots: [Int: DiscoverAiringSlot],
+        currentManga: [MangaCard],
+        currentMangaSlots: [Int: DiscoverMangaSlot],
+        animeResult: Result<(cards: [AnimeCard], slots: [Int: DiscoverAiringSlot]), Error>,
+        mangaResult: Result<(cards: [MangaCard], slots: [Int: DiscoverMangaSlot]), Error>
+    ) -> Outcome {
+        let nextAnime: [AnimeCard]
+        let nextAnimeSlots: [Int: DiscoverAiringSlot]
+        let animeFailed: Bool
+        switch animeResult {
+        case .success(let fresh):
+            if fresh.cards.isEmpty && !currentAnime.isEmpty {
+                nextAnime = currentAnime
+                nextAnimeSlots = currentAnimeSlots
+            } else {
+                nextAnime = fresh.cards
+                nextAnimeSlots = fresh.slots
+            }
+            animeFailed = false
+        case .failure:
+            nextAnime = currentAnime
+            nextAnimeSlots = currentAnimeSlots
+            animeFailed = true
+        }
+
+        let nextManga: [MangaCard]
+        let nextMangaSlots: [Int: DiscoverMangaSlot]
+        let mangaFailed: Bool
+        switch mangaResult {
+        case .success(let fresh):
+            if fresh.cards.isEmpty && !currentManga.isEmpty {
+                nextManga = currentManga
+                nextMangaSlots = currentMangaSlots
+            } else {
+                nextManga = fresh.cards
+                nextMangaSlots = fresh.slots
+            }
+            mangaFailed = false
+        case .failure:
+            nextManga = currentManga
+            nextMangaSlots = currentMangaSlots
+            mangaFailed = true
+        }
+
+        let loadFailed = nextAnime.isEmpty && nextManga.isEmpty && (animeFailed || mangaFailed)
+        return Outcome(
+            animeItems: nextAnime,
+            animeSlots: nextAnimeSlots,
+            mangaItems: nextManga,
+            mangaSlots: nextMangaSlots,
+            loadFailed: loadFailed
+        )
     }
 }

@@ -7,7 +7,7 @@
 export type CronJob = {
   name: string;
   schedule: string;
-  handler: "wikidata" | "ann" | "mangaupdates" | "mangaupdates_new" | "pageviews" | "compose" | "publish" | "create";
+  handler: "wikidata" | "ann" | "mangaupdates" | "mangaupdates_new" | "pageviews" | "compose" | "publish" | "fill_empty" | "create";
   medium: "anime" | "manga";
   /** Extra payload fields (timeBudgetMs etc.). */
   extra?: Record<string, unknown>;
@@ -53,11 +53,15 @@ export const CRON_JOBS: readonly CronJob[] = [
   { name: "catalogue-intake-pageviews-manga-initial", schedule: "5-55/10 * * * *", handler: "pageviews", medium: "manga", phase: "initial" },
   { name: "catalogue-intake-pageviews-anime-weekly", schedule: "0-50/10 0-11 * * 0", handler: "pageviews", medium: "anime", phase: "refresh" },
   { name: "catalogue-intake-pageviews-manga-weekly", schedule: "5-55/10 0-11 * * 0", handler: "pageviews", medium: "manga", phase: "refresh" },
-  // compose hourly at :55 and publish hourly at :58 (the second medium one minute later: one lock per handler).
+  // compose hourly at :55/:57 (staggered 2 min apart for single lock, clear of */2 mangaupdates and :58 publish)
+  // and publish hourly at :58/:59.
   { name: "catalogue-intake-compose-anime", schedule: "55 * * * *", handler: "compose", medium: "anime" },
-  { name: "catalogue-intake-compose-manga", schedule: "56 * * * *", handler: "compose", medium: "manga" },
+  { name: "catalogue-intake-compose-manga", schedule: "57 * * * *", handler: "compose", medium: "manga" },
   { name: "catalogue-intake-publish-anime", schedule: "58 * * * *", handler: "publish", medium: "anime" },
   { name: "catalogue-intake-publish-manga", schedule: "59 * * * *", handler: "publish", medium: "manga" },
+  // Non-destructive fill_empty publish (runs after compose; odd minutes clear of */2 mangaupdates, 6 min apart for single lock).
+  { name: "catalogue-intake-fill-empty-anime", schedule: "3 * * * *", handler: "fill_empty", medium: "anime", extra: { limit: 50 } },
+  { name: "catalogue-intake-fill-empty-manga", schedule: "9 * * * *", handler: "fill_empty", medium: "manga", extra: { limit: 100 } },
 ];
 
 // ---------------------------------------------------------------------------------------------

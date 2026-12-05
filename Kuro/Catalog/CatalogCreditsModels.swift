@@ -140,6 +140,15 @@ struct MangaAuthorJoin: Codable {
     }
 }
 
+struct MangaStaffJoin: Codable {
+    let role: String?
+    let staff: Staff
+
+    enum CodingKeys: String, CodingKey {
+        case role, staff
+    }
+}
+
 // MARK: - Lightweight DTOs for Reverse Joins (entity sheets: join table → media)
 
 /// Lightweight row for reverse-join queries (entity → anime).

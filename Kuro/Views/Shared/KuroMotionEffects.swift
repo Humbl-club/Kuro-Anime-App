@@ -181,7 +181,9 @@ private struct KuroCountRollModifier<V: Equatable>: ViewModifier {
     func body(content: Content) -> some View {
         KuroMotionAllowance { plays in
             if plays {
-                content.keyframeAnimator(initialValue: KuroRollFrame(), trigger: value) { view, frame in
+                content
+                    .contentTransition(.numericText(countsDown: false))
+                    .keyframeAnimator(initialValue: KuroRollFrame(), trigger: value) { view, frame in
                     view
                         .opacity(frame.opacity)
                         .rotation3DEffect(.degrees(frame.tilt), axis: (x: 1, y: 0, z: 0),

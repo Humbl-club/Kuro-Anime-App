@@ -74,6 +74,17 @@ extension View {
         }
     }
 
+    /// Leaf-isolated collapse tracking into `@Observable DetailCollapseState` so 120 Hz vertical
+    /// scroll updates never invalidate the parent scroll content view body.
+    func kuroCollapseTracking(_ collapse: DetailCollapseState, start: CGFloat = 0, distance: CGFloat) -> some View {
+        onScrollGeometryChange(for: CGFloat.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top
+        } action: { _, offset in
+            let next = KuroCollapse.progress(offset: offset, start: start, distance: distance)
+            if abs(next - collapse.progress) > 0.001 { collapse.progress = next }
+        }
+    }
+
     /// The journey page chrome (back chevron when pushed, ✕, shrinking compact bar). See the file header.
     /// - Parameters:
     ///   - title: the page's one-line title for the compact bar.
@@ -81,6 +92,11 @@ extension View {
     ///   - material: the artwork material the round keys use (nil: the neutral paper key).
     func kuroJourneyChrome(title: String, collapseProgress: CGFloat = 1, material: ArtworkMaterial? = nil) -> some View {
         modifier(KuroJourneyChromeModifier(title: title, progress: collapseProgress, material: material))
+    }
+
+    /// Leaf-isolated journey chrome reading `@Observable DetailCollapseState` only inside the overlay bar.
+    func kuroJourneyChrome(title: String, collapse: DetailCollapseState, material: ArtworkMaterial? = nil) -> some View {
+        modifier(KuroObservableJourneyChromeModifier(title: title, collapse: collapse, material: material))
     }
 }
 
@@ -98,6 +114,33 @@ private struct KuroJourneyChromeModifier: ViewModifier {
                 KuroJourneyChrome(title: title, progress: progress, material: material)
             }
             .kuroJourneyEscape()
+    }
+}
+
+private struct KuroObservableJourneyChromeModifier: ViewModifier {
+    let title: String
+    let collapse: DetailCollapseState
+    let material: ArtworkMaterial?
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationBarBackButtonHidden(true)
+            .background(KuroInteractivePopEnabler())
+            .overlay(alignment: .top) {
+                KuroJourneyChromeObserver(title: title, collapse: collapse, material: material)
+            }
+            .kuroJourneyEscape()
+    }
+}
+
+private struct KuroJourneyChromeObserver: View {
+    let title: String
+    let collapse: DetailCollapseState
+    let material: ArtworkMaterial?
+
+    var body: some View {
+        KuroJourneyChrome(title: title, progress: collapse.progress, material: material)
     }
 }
 

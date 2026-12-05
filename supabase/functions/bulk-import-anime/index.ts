@@ -7,6 +7,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { fetchAniListAnimeData } from "./anilist.ts";
 import { run } from "./handler.ts";
 import { parseBooleanEnv } from "./persistence.ts";
+import { hasValidImportSecret } from "../_shared/secret_auth.ts";
 
 serve(async (req) => {
   // Secret header auth: pg_cron/pg_net can't send JWTs, so verify a shared secret instead.
@@ -14,8 +15,7 @@ serve(async (req) => {
   if (!IMPORT_SECRET) {
     return new Response(JSON.stringify({ error: "Server misconfigured" }), { status: 500, headers: { "Content-Type": "application/json" } });
   }
-  const authHeader = req.headers.get("x-import-secret");
-  if (authHeader !== IMPORT_SECRET) {
+  if (!hasValidImportSecret(req, IMPORT_SECRET)) {
     return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { "Content-Type": "application/json" } });
   }
 

@@ -92,5 +92,152 @@ export function publishModel(log: { name: string; args: Row }[] = []) {
       }
       return ok({ restored: mine.length, remaining: (tables[SNAPSHOT_TABLE] ?? []).filter((s) => s.field_group === group && s.medium === medium).length });
     },
+
+    catalogue_fill_empty_batch_v1(args: Row, tables: Record<string, Row[]>): Result {
+      log.push({ name: "catalogue_fill_empty_batch_v1", args });
+      const medium = String(args.p_medium);
+      const groups = (args.p_groups as string[] | undefined) ?? ["titles", "facts", "credits", "relations"];
+      const withDataSources = args.p_with_data_sources !== false;
+      const rows = (tables[medium] ??= []);
+      const shadow = (tables.catalogue_shadow_values ??= []);
+      const mediaIds = (args.p_media_ids as number[]) ?? [];
+      let columnsUpdated = 0;
+      let tablesFilled = 0;
+      const byTable: Record<string, number> = {};
+      const incTable = (tbl: string) => {
+        byTable[tbl] = (byTable[tbl] ?? 0) + 1;
+        tablesFilled++;
+      };
+
+      for (const id of mediaIds) {
+        const row = rows.find((r) => r.id === id);
+        if (!row) continue;
+        const getShadow = (f: string) => shadow.find((s) => s.medium === medium && s.media_id === id && s.field === f)?.value;
+
+        if (groups.includes("titles")) {
+          for (const c of ["title_english", "title_romaji", "title_native"]) {
+            const v = getShadow(c);
+            const cur = typeof row[c] === "string" ? String(row[c]).trim() : "";
+            if (!cur && typeof v === "string" && v.trim()) {
+              row[c] = v.trim();
+              columnsUpdated++;
+            }
+          }
+          const syn = getShadow("title_synonyms");
+          const curSyn = Array.isArray(row.title_synonyms) ? (row.title_synonyms as unknown[]) : [];
+          if (curSyn.length === 0 && Array.isArray(syn) && syn.length > 0) {
+            row.title_synonyms = syn;
+            columnsUpdated++;
+          }
+        }
+
+        if (groups.includes("facts")) {
+          const textCols = medium === "anime" ? ["format", "season", "country_of_origin"] : ["format", "country_of_origin"];
+          const numCols = medium === "anime"
+            ? ["episodes", "duration", "season_year", "start_date_year", "end_date_year"]
+            : ["chapters", "volumes", "start_date_year", "end_date_year"];
+          for (const c of textCols) {
+            const v = getShadow(c);
+            const cur = typeof row[c] === "string" ? String(row[c]).trim() : "";
+            if (!cur && typeof v === "string" && v.trim()) {
+              row[c] = v.trim();
+              columnsUpdated++;
+            }
+          }
+          for (const c of numCols) {
+            const v = getShadow(c);
+            if ((row[c] === null || row[c] === undefined) && typeof v === "number") {
+              row[c] = v;
+              columnsUpdated++;
+            }
+          }
+          const st = getShadow("status");
+          const curSt = typeof row.status === "string" ? String(row.status).trim() : "";
+          if (typeof st === "string" && st.trim() && (!curSt || (curSt === "NOT_YET_RELEASED" && (st === "RELEASING" || st === "FINISHED"))) && curSt !== st.trim()) {
+            row.status = st.trim();
+            columnsUpdated++;
+          }
+          for (const c of ["start_date_month", "start_date_day", "end_date_month", "end_date_day"]) {
+            const prefix = c.replace(/_(month|day)$/, "");
+            const sv = getShadow(c);
+            const sy = getShadow(`${prefix}_year`);
+            if ((row[c] === null || row[c] === undefined) && typeof row[`${prefix}_year`] === "number" && row[`${prefix}_year`] === sy && typeof sv === "number") {
+              row[c] = sv;
+              columnsUpdated++;
+            }
+          }
+        }
+
+        if (withDataSources) {
+          const ds = getShadow("data_sources");
+          const curDs = Array.isArray(row.data_sources) ? (row.data_sources as unknown[]) : [];
+          if (curDs.length === 0 && Array.isArray(ds) && ds.length > 0) {
+            row.data_sources = ds;
+            columnsUpdated++;
+          }
+        }
+
+        if (groups.includes("credits")) {
+          const specs = medium === "anime"
+            ? [
+                { tbl: "anime_staff", titleCol: "anime_id", entityCol: "staff_id", field: "credits:staff" },
+                { tbl: "anime_studios", titleCol: "anime_id", entityCol: "studio_id", field: "credits:studios" },
+                { tbl: "anime_characters", titleCol: "anime_id", entityCol: "character_id", field: "credits:characters" },
+              ]
+            : [{ tbl: "manga_authors", titleCol: "manga_id", entityCol: "author_id", field: "credits:authors" }];
+          for (const sp of specs) {
+            const cur = (tables[sp.tbl] ??= []);
+            if (cur.some((r) => r[sp.titleCol] === id)) continue;
+            const sv = getShadow(sp.field);
+            if (!Array.isArray(sv) || sv.length === 0) continue;
+            let added = 0;
+            for (const c of sv as { kuro_id?: number; role?: string | null }[]) {
+              if (typeof c.kuro_id !== "number") continue;
+              if (!cur.some((r) => r[sp.titleCol] === id && r[sp.entityCol] === c.kuro_id)) {
+                cur.push({ [sp.titleCol]: id, [sp.entityCol]: c.kuro_id, role: c.role ?? null });
+                added++;
+              }
+            }
+            if (added > 0) incTable(sp.tbl);
+          }
+          if (medium === "anime") {
+            const vas = (tables.character_voice_actors ??= []);
+            const ac = (tables.anime_characters ??= []);
+            if (!vas.some((r) => r.anime_id === id)) {
+              const sv = getShadow("credits:voice_actors");
+              if (Array.isArray(sv) && sv.length > 0) {
+                let added = 0;
+                for (const c of sv as { character_id?: number; staff_id?: number; language?: string; sort_order?: number }[]) {
+                  if (typeof c.character_id !== "number" || typeof c.staff_id !== "number" || !c.language) continue;
+                  if (!ac.some((r) => r.anime_id === id && r.character_id === c.character_id)) continue;
+                  vas.push({ anime_id: id, character_id: c.character_id, staff_id: c.staff_id, language: c.language, sort_order: c.sort_order ?? 0 });
+                  added++;
+                }
+                if (added > 0) incTable("character_voice_actors");
+              }
+            }
+          }
+        }
+
+        if (groups.includes("relations")) {
+          const rels = (tables.media_relations ??= []);
+          if (!rels.some((r) => r.from_media_id === id)) {
+            const sv = getShadow("relations");
+            if (Array.isArray(sv) && sv.length > 0) {
+              let added = 0;
+              for (const c of sv as { type: string; kind: string; target_id: number; status?: string }[]) {
+                if ((c.status ?? "accepted") === "accepted" && c.target_id !== id) {
+                  rels.push({ from_media_type: medium.toUpperCase(), from_media_id: id, relation_type: c.type, to_media_type: c.kind.toUpperCase(), to_media_id: c.target_id, source: "kuro" });
+                  added++;
+                }
+              }
+              if (added > 0) incTable("media_relations");
+            }
+          }
+        }
+      }
+
+      return ok({ titles: mediaIds.length, columns_updated: columnsUpdated, tables_filled: tablesFilled, by_table: byTable });
+    },
   };
 }

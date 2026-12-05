@@ -630,32 +630,43 @@ struct KuroAnimation {
 // Usage: withAnimation(KuroMotion.resolve(.editorial)) { ... }
 //   or:  .kuroAnimation(.editorial, value: someValue)
 struct KuroMotion {
-    /// A subtle cross-fade used when Reduce Motion is enabled.
-    static let reducedMotionFallback: Animation = .easeInOut(duration: 0.2)
+    /// A subtle cross-fade used when Reduce Motion or Low Power Mode is enabled.
+    static let reducedMotionFallback: Animation = .easeInOut(duration: 0.16)
 
     /// The prototype's ease, `cubic-bezier(.2,.8,.25,1)` (`--ease`), over `duration` seconds.
     static func ease(_ duration: Double) -> Animation {
         .timingCurve(0.2, 0.8, 0.25, 1, duration: duration)
     }
 
-    /// Press contact: immediate, reversible (`--motion-contact` 120 ms, prototype ease).
-    static let contact: Animation = ease(0.12)
-    /// Settle after a press or a small state change (`--motion-settle` 220 ms, prototype ease).
-    static let settle: Animation = ease(0.22)
-    /// A medium change, e.g. the canvas colour on a medium switch (`--motion-medium` 320 ms).
-    static let medium: Animation = ease(0.32)
-    /// A progress count change (the Stamp, 160 ms).
-    static let stamp: Animation = .easeOut(duration: 0.16)
+    // Critically damped springs (Rulebook §8: bounce: 0.0 — zero visible overshoot,
+    // interruptible, velocity-conserving).
+    /// Press contact: immediate, reversible (140 ms perceptual settle).
+    static let contact: Animation = .spring(duration: 0.14, bounce: 0.0)
+    /// Settle after a press, inline morph, filter chip, or card promotion (260 ms).
+    static let settle: Animation = .spring(duration: 0.26, bounce: 0.0)
+    /// Major context, deck transition, or undo return (360 ms).
+    static let medium: Animation = .spring(duration: 0.36, bounce: 0.0)
+    /// Direct finger-tracking / press release handoff (critically damped, zero overshoot).
+    static let interactive: Animation = .interactiveSpring(response: 0.22, dampingFraction: 1.0, blendDuration: 0)
+    /// A progress count change (the Stamp, 180 ms).
+    static let stamp: Animation = .spring(duration: 0.18, bounce: 0.0)
     /// A clear context change: medium switch, season selection (220 ms crossfade, no overshoot).
     static let contextChange: Animation = .easeInOut(duration: 0.22)
 
-    /// Returns the given animation, or a subtle cross-fade when Reduce Motion is on.
-    /// Call from within a View body or anywhere UIAccessibility is available.
-    static func resolve(_ animation: Animation) -> Animation {
+    /// Velocity-conserving critically damped spring for gesture release (e.g., Taste Deck).
+    static func gestureRelease(duration: Double = 0.30, initialVelocity: Double = 0) -> Animation {
+        let clamped = max(-8.0, min(8.0, initialVelocity))
+        return .interpolatingSpring(duration: duration, bounce: 0.0, initialVelocity: clamped)
+    }
+
+    /// Returns the given animation, or a subtle cross-fade when Reduce Motion or Low Power Mode is on.
+    static func resolve(_ animation: Animation, reduceMotion: Bool? = nil, lowPower: Bool? = nil) -> Animation {
         #if os(iOS)
-        UIAccessibility.isReduceMotionEnabled ? reducedMotionFallback : animation
+        let rm = reduceMotion ?? UIAccessibility.isReduceMotionEnabled
+        let lp = lowPower ?? ProcessInfo.processInfo.isLowPowerModeEnabled
+        return (rm || lp) ? reducedMotionFallback : animation
         #else
-        animation
+        return animation
         #endif
     }
 
@@ -667,8 +678,7 @@ struct KuroMotion {
 }
 
 extension View {
-    /// Apply an animation that automatically respects Reduce Motion.
-    /// When reduce motion is enabled, uses a subtle cross-fade instead of the full animation.
+    /// Apply an animation that automatically respects both Reduce Motion and Low Power Mode.
     func kuroAnimation<V: Equatable>(_ animation: Animation, value: V) -> some View {
         self.modifier(KuroReduceMotionModifier(base: animation, value: value))
     }
@@ -678,9 +688,11 @@ private struct KuroReduceMotionModifier<V: Equatable>: ViewModifier {
     let base: Animation
     let value: V
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.kuroLowPowerMode) private var rootLowPower
 
     func body(content: Content) -> some View {
-        content.animation(reduceMotion ? KuroMotion.reducedMotionFallback : base, value: value)
+        let lowPower = rootLowPower ?? ProcessInfo.processInfo.isLowPowerModeEnabled
+        content.animation((reduceMotion || lowPower) ? KuroMotion.reducedMotionFallback : base, value: value)
     }
 }
 
@@ -817,9 +829,9 @@ struct KuroiOS26 {
         impactFeedback.impactOccurred()
     }
 
-    // Advanced animations
+    // Advanced animations (critically damped, Rulebook §8)
     static var advancedSpring: Animation {
-        .spring(response: 0.3, dampingFraction: 0.7, blendDuration: 0.1)
+        KuroMotion.settle
     }
 
     // Dynamic Island integration
@@ -863,14 +875,16 @@ struct KuroCardMetrics {
 /// to keep all skeletons in sync without per-element timers.
 struct KuroShimmerModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.kuroLowPowerMode) private var rootLowPower
     var active: Bool = true
 
     @State private var phase: CGFloat = -1
 
     func body(content: Content) -> some View {
+        let lowPower = rootLowPower ?? ProcessInfo.processInfo.isLowPowerModeEnabled
         content
             .overlay {
-                if active && !reduceMotion {
+                if active && KuroMotion.playsMotion(reduceMotion: reduceMotion, lowPower: lowPower) {
                     GeometryReader { geo in
                         let w = geo.size.width
                         LinearGradient(

@@ -97,12 +97,9 @@ struct AuthView: View {
         #endif
     }
 
-    /// Curtain-rise curve: scene exits up, form rises from below (kept; rulebook §14.8).
+    /// Curtain-rise curve: scene exits up, form rises from below (kept; rulebook §8 critically damped).
     private var curtainAnimation: Animation {
-        if reduceMotion {
-            return KuroMotion.resolve(KuroAnimation.editorial)
-        }
-        return .spring(response: 0.55, dampingFraction: 0.90)
+        KuroMotion.resolve(.spring(duration: 0.55, bounce: 0.0), reduceMotion: reduceMotion)
     }
 
     var body: some View {
@@ -571,11 +568,9 @@ struct AuthView: View {
                             .modifier(AuthStaggerEnter(revealed: show, delay: 0.35))
                         }
 
-                        if mode != .signIn {
-                            AuthLegalLine(context: .signUp)
-                                .padding(.top, 16)
-                                .modifier(AuthStaggerEnter(revealed: show, delay: 0.35))
-                        }
+                        AuthLegalLine(context: mode == .signIn ? .signIn : .signUp)
+                            .padding(.top, 16)
+                            .modifier(AuthStaggerEnter(revealed: show, delay: 0.35))
 
                         Spacer(minLength: 40)
                     }
@@ -1278,27 +1273,43 @@ private struct AuthMessageLine: View {
     }
 }
 
-/// Terms of Service and Privacy Policy as real links (they open in the browser).
+/// Terms of Service, Privacy Policy and Legal Notice as real links (they open in the browser).
 private struct AuthLegalLine: View {
-    enum Context { case welcome, signUp }
+    enum Context { case welcome, signUp, signIn }
 
     let context: Context
 
     /// One source of truth for legal links (`KuroLegalLinks`). Terms stays unlinked until the owner
     /// confirms a real page, so the sentence never points at an invented URL.
     private var markdown: String {
-        let privacy = KuroLegalLinks.privacy?.absoluteString
-        if let terms = KuroLegalLinks.terms?.absoluteString, let privacy {
+        let german = KuroLocale.isGerman
+        let privacy = KuroLegalLinks.privacy(german: german)?.absoluteString
+        let impressum = KuroLegalLinks.impressum(german: german)?.absoluteString
+        if let terms = KuroLegalLinks.terms(german: german)?.absoluteString, let privacy {
+            let impressumSuffix = impressum.map {
+                KuroLocale.text(" [Legal notice](\($0)).", " [Impressum](\($0)).")
+            } ?? ""
             switch context {
             case .welcome:
                 return KuroLocale.text(
-                    "By continuing, you agree to Kuro’s [Terms of Service](\(terms)) and [Privacy Policy](\(privacy)).",
-                    "Mit dem Fortfahren stimmst du den [Nutzungsbedingungen](\(terms)) und der [Datenschutzerklärung](\(privacy)) von Kuro zu."
+                    "By continuing, you confirm you are 16+ (or have parental consent) and agree to Kuro’s [Terms of Service](\(terms)) and [Privacy Policy](\(privacy)).\(impressumSuffix)",
+                    "Mit dem Fortfahren bestätigst du, dass du mindestens 16 Jahre alt bist (oder elterliche Zustimmung hast), und stimmst den [Nutzungsbedingungen](\(terms)) und der [Datenschutzerklärung](\(privacy)) zu.\(impressumSuffix)"
                 )
             case .signUp:
                 return KuroLocale.text(
-                    "By creating an account, you agree to Kuro’s [Terms of Service](\(terms)) and [Privacy Policy](\(privacy)).",
-                    "Mit deinem Konto stimmst du den [Nutzungsbedingungen](\(terms)) und der [Datenschutzerklärung](\(privacy)) von Kuro zu."
+                    "By creating an account, you confirm you are 16+ (or have parental consent) and agree to Kuro’s [Terms of Service](\(terms)) and [Privacy Policy](\(privacy)).\(impressumSuffix)",
+                    "Mit deinem Konto bestätigst du, dass du mindestens 16 Jahre alt bist (oder elterliche Zustimmung hast), und stimmst den [Nutzungsbedingungen](\(terms)) und der [Datenschutzerklärung](\(privacy)) zu.\(impressumSuffix)"
+                )
+            case .signIn:
+                if let impressum {
+                    return KuroLocale.text(
+                        "[Terms of Service](\(terms)) · [Privacy Policy](\(privacy)) · [Legal notice](\(impressum))",
+                        "[Nutzungsbedingungen](\(terms)) · [Datenschutz](\(privacy)) · [Impressum](\(impressum))"
+                    )
+                }
+                return KuroLocale.text(
+                    "[Terms of Service](\(terms)) · [Privacy Policy](\(privacy))",
+                    "[Nutzungsbedingungen](\(terms)) · [Datenschutz](\(privacy))"
                 )
             }
         }
@@ -1609,7 +1620,7 @@ private struct AuthGenieHero: View {
         .position(x: w * nx, y: h * ny)
         .offset(x: floatX, y: floatY)
         .opacity(nodeFade)
-        .animation(.spring(response: 0.6, dampingFraction: 0.78).delay(stagger), value: assembleGrow)
+        .animation(.spring(duration: 0.55, bounce: 0.0).delay(stagger), value: assembleGrow)
         .animation(.easeInOut(duration: 0.55).delay(stagger * 0.7), value: mediaRevealed)
         .animation(.easeInOut(duration: 1.25).delay(stagger * 0.5), value: converge)
         .animation(.easeInOut(duration: 1.05), value: darken)
@@ -1667,7 +1678,7 @@ private struct AuthGenieHero: View {
         .position(x: w * x, y: h * y)
         .animation(.easeInOut(duration: 1.05), value: darken)
         .animation(.easeInOut(duration: 0.85), value: bloom)
-        .animation(.spring(response: 0.75, dampingFraction: 0.85), value: logoLift)
+        .animation(.spring(duration: 0.68, bounce: 0.0), value: logoLift)
         .allowsHitTesting(false)
     }
 
@@ -1810,7 +1821,7 @@ private struct AuthGenieHero: View {
             promptIndex = idx
             typedCount = 0
             promptEnter = 0
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) { promptEnter = 1 }
+            withAnimation(KuroMotion.resolve(.spring(duration: 0.45, bounce: 0.0), reduceMotion: reduceMotion)) { promptEnter = 1 }
 
             let full = prompts[idx].lead + prompts[idx].highlight
             let charDelay = max(30, 620 / max(full.count, 1))

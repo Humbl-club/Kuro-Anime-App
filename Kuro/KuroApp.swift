@@ -6,6 +6,7 @@
 //
 
 @preconcurrency import CoreSpotlight
+import KuroCore
 import KuroLibrary
 import SwiftUI
 
@@ -48,8 +49,10 @@ struct KuroApp: App {
     @State private var notificationLinks = AppComposition.shared.notificationLinks
     @State private var pushTokens = AppComposition.shared.pushTokens
     @State private var spotlight = AppComposition.shared.spotlight
+    @State private var freshness = AppComposition.shared.freshness
     @State private var networkMonitor = AppComposition.shared.networkMonitor
     @State private var pendingDeepLink: DeepLink? = nil
+    @State private var lastBackgroundedAt: Date? = nil
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -102,6 +105,7 @@ struct KuroApp: App {
                 .environment(songPreview)
                 .environment(pushTokens)
                 .environment(spotlight)
+                .environment(freshness)
                 .environment(networkMonitor)
                 // The current design system is light-first (black-on-white editorial).
                 // Until we have a full dark palette, keep system appearance stable.
@@ -144,18 +148,26 @@ struct KuroApp: App {
                     }
                 }
                 .onChange(of: scenePhase) { _, newPhase in
-                    if newPhase == .active,
-                       identity.configError == nil,
-                       identity.isAuthenticated {
-                        clubs.invalidateSharedDisclosure()
-                        Task { await session.refreshSessionIfNeeded(); await home.restorePendingProjection(); await home.drain() }
-                        // Home Screen widget: apply queued +1 taps, refresh the snapshot; release
-                        // notifications: re-read permission (no prompt) and re-plan.
+                    if newPhase == .active {
+                        guard identity.configError == nil, identity.isAuthenticated else { return }
                         widgets.appDidBecomeActive()
-                        pushTokens.refreshOptInState()
-                        spotlight.syncFromCurrentGraph(library: library, collection: collection, home: home, catalog: catalog)
-                        Task { await releases.refreshReleaseNotifications() }
+                        let returnedAfterLongBackground = lastBackgroundedAt.map { Date().timeIntervalSince($0) >= 60 } ?? false
+                        if returnedAfterLongBackground {
+                            lastBackgroundedAt = nil
+                            Task {
+                                await session.refreshSessionIfNeeded()
+                                await home.restorePendingProjection()
+                                await home.drain()
+                                await clubs.refreshMyClubsIfStale()
+                                await releases.refreshReleaseNotifications()
+                            }
+                            pushTokens.refreshOptInState()
+                            spotlight.syncFromCurrentGraph(library: library, collection: collection, home: home, catalog: catalog)
+                        } else {
+                            Task { await home.drain() }
+                        }
                     } else if newPhase == .background {
+                        lastBackgroundedAt = Date()
                         widgets.appWillResignActive()
                     }
                 }

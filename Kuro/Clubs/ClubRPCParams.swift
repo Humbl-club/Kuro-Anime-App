@@ -153,3 +153,16 @@ struct RPCUpdateClubMemberRoleParams: Encodable, Sendable {
         try c.encode(p_role, forKey: .p_role)
     }
 }
+
+struct RPCRemoveClubMemberParams: Encodable, Sendable {
+    let p_club_id: String
+    let p_user_id: String
+
+    enum CodingKeys: String, CodingKey { case p_club_id, p_user_id }
+
+    nonisolated func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(p_club_id, forKey: .p_club_id)
+        try c.encode(p_user_id, forKey: .p_user_id)
+    }
+}

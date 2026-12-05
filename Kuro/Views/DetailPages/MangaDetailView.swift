@@ -117,18 +117,14 @@ struct MangaNextPickSection: View {
                     routes.openMedia(MediaRoute(kind: .manga, id: manga.id))
                 } label: {
                     HStack(spacing: 12) {
-                        KuroCachedAsyncImage(url: URL(string: manga.displayImage), maxPixelSize: 200) { phase in
-                            switch phase {
-                            case .success(let image):
-                                image.resizable().aspectRatio(contentMode: .fill)
-                            case .failure, .empty:
-                                Rectangle().fill(Color.kuroBlack08)
-                            @unknown default:
-                                EmptyView()
-                            }
+                        KuroMediaFrame(
+                            url: URL(string: manga.displayImage),
+                            maxPixelSize: 200,
+                            shape: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        ) {
+                            Color.kuroBlack08
                         }
                         .frame(width: 48, height: 68)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                         VStack(alignment: .leading, spacing: 4) {
                             Text(manga.displayTitle)
@@ -180,22 +176,14 @@ struct MangaHeroSection: View {
 
         ZStack(alignment: .bottom) {
             // Cover Image with Parallax
-            KuroCachedAsyncImage(url: URL(string: manga.displayImage), maxPixelSize: 1100) { image in
-                image
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } placeholder: {
-                Rectangle()
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.kuroBlack08, Color.kuroBlack.opacity(0.15)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
+            KuroMediaFrame(url: URL(string: manga.displayImage), maxPixelSize: 1100) {
+                LinearGradient(
+                    colors: [Color.kuroBlack08, Color.kuroBlack.opacity(0.15)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             }
             .frame(width: geometry.size.width, height: baseHeight + stretch)
-            .clipped()
             .offset(y: parallax - stretch)
             
             LinearGradient(
@@ -208,15 +196,14 @@ struct MangaHeroSection: View {
             .allowsHitTesting(false)
             
             HStack(alignment: .bottom, spacing: 12) {
-                KuroCachedAsyncImage(url: URL(string: manga.displayImage), maxPixelSize: 520) { image in
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                } placeholder: {
-                    Rectangle().fill(Color.kuroBlack08)
+                KuroMediaFrame(
+                    url: URL(string: manga.displayImage),
+                    maxPixelSize: 520,
+                    shape: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                ) {
+                    Color.kuroBlack08
                 }
                 .frame(width: 92, height: 132)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(Color.white.opacity(0.65), lineWidth: 0.6)

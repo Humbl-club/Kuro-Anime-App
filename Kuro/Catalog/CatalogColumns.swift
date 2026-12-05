@@ -115,7 +115,10 @@ enum CatalogColumns {
 
     /// Row bound for an inline credits read. The importers keep 10 characters and 10 staff per title
     /// (`perPage: 10`), so the bound never changes what is shown; it only caps a pathological title.
-    static let creditsRowLimit = 50
+    static let creditsRowLimit = 40
+    static let charactersRowLimit = 40
+    static let staffRowLimit = 25
+    static let studiosRowLimit = 30
 
     /// Row bound for an entity sheet's works (studio, staff, author, character). The sheets sort
     /// client-side; the bound caps a very large studio. The read is ordered by `entityWorksOrder`

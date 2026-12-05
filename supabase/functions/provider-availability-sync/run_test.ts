@@ -850,3 +850,86 @@ Deno.test("dryRun with mediaId supports optional countryCode (global when omitte
   assertEquals(repo.deletedCalls.length, 0);
   assertEquals(repo.deletedGlobalCalls.length, 0);
 });
+
+Deno.test("rtlplus alias maps rtl service, tmdbHints + maxApiCalls=0 clones sibling with 0 API calls, and bad tmdbHints reject 400", async () => {
+  const show: MotnShow = {
+    id: "tv/1429",
+    title: "Attack on Titan",
+    streamingOptions: {
+      de: [
+        {
+          service: { id: "rtl", name: "RTL+" },
+          type: "subscription",
+          link: "https://plus.rtl.de/video-tv/serien/attack-on-titan-1",
+          audios: [{ language: "deu" }, { language: "jpn" }],
+          subtitles: [{ locale: { language: "deu" } }],
+        },
+      ],
+    },
+  };
+  const mapped = mapAllCountriesStreamingOptionsToRows({
+    mediaType: "ANIME",
+    mediaId: 2,
+    show,
+    activeSlugs: new Set(["crunchyroll", "rtlplus"]),
+    seenAtIso: "2026-12-03T01:00:00.000Z",
+  });
+  assertEquals(mapped.rows.length, 1);
+  assertEquals(mapped.rows[0].provider_slug, "rtlplus");
+
+  const repo = new FakeRepo();
+  repo.topCandidates = [
+    {
+      seed: { id: 10, title_english: "Attack on Titan Season 2", format: "TV", season_year: 2017 },
+      tmdbCandidates: [],
+    },
+  ];
+  repo.siblingFreshRows.set("tv/1429", mapped.rows);
+
+  let fetchCalls = 0;
+  const res = await handleProviderAvailabilitySync(
+    makeReq({
+      mode: "anime_ids",
+      animeIds: [10],
+      maxApiCalls: 0,
+      tmdbHints: { "10": "tv/1429" },
+    }),
+    {
+      syncSecret: "test-sync-secret",
+      apiKey: "test-key",
+      repo,
+      now: () => 1_764_723_600_000,
+      fetchImpl: () => {
+        fetchCalls += 1;
+        return Promise.resolve(new Response("unexpected", { status: 500 }));
+      },
+    },
+  );
+  const body = await res.json();
+  assertEquals(res.status, 200);
+  assertEquals(body.apiCalls, 0);
+  assertEquals(fetchCalls, 0);
+  assertEquals(body.reusedFromCache, 1);
+  assertEquals(body.ok, 1);
+  assertEquals(repo.savedSourceMaps.length, 1);
+  assertEquals(repo.savedSourceMaps[0].media_id, 10);
+  assertEquals(repo.savedSourceMaps[0].source_media_id, "tv/1429");
+  assertEquals(repo.upsertedBatches.length, 1);
+  assertEquals(repo.upsertedBatches[0][0].media_id, 10);
+  assertEquals(repo.upsertedBatches[0][0].provider_slug, "rtlplus");
+
+  const badRes = await handleProviderAvailabilitySync(
+    makeReq({
+      mode: "anime_ids",
+      animeIds: [10],
+      maxApiCalls: 0,
+      tmdbHints: { "10": "bad-id" },
+    }),
+    {
+      syncSecret: "test-sync-secret",
+      apiKey: "test-key",
+      repo,
+    },
+  );
+  assertEquals(badRes.status, 400);
+});

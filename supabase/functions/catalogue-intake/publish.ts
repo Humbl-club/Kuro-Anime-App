@@ -17,7 +17,7 @@ import type { SupabaseLike } from "../_shared/catalogue/intake_persistence.ts";
 import { FIELD_GROUP_COLUMNS, FIELD_GROUP_NAMES, type FieldGroup, type Mode, readCutoverModes } from "../_shared/catalogue/field_groups.ts";
 import { compose, type ComposeDeps, type ComposeResult } from "./compose.ts";
 import type { HandlerOutcome, RunContext } from "./context.ts";
-import { chunk, clampInt, cursorKey, readCursor, WRITE_BATCH, writeCursor, type Medium } from "./store.ts";
+import { chunk, clampInt, cursorKey, readCursor, selectAll, WRITE_BATCH, writeCursor, type Medium } from "./store.ts";
 
 export type PublishDeps = {
   supabase: SupabaseLike;
@@ -175,4 +175,152 @@ export async function runPublish(ctx: RunContext): Promise<HandlerOutcome> {
   if (modes.identity === "new" && !stoppedEarly) results.visibilityChanged = await applyVisibility(ctx.supabase, ctx.medium);
   await writeCursor(ctx.supabase, key, ctx.medium, { groups: state }, results, stoppedEarly ? `stopped_early:${stoppedEarly}` : null);
   return { results, stoppedEarly };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Non-destructive fill_empty publish (works before global cutover):
+//   - Pre-filters batch ids via titlesMissingAnyCredit so allowCreate compose runs ONLY for titles
+//     currently missing at least one credit table (never inserts orphan rows for rich AniList titles).
+//   - Calls catalogue_fill_empty_batch_v1 to fill empty columns/tables only.
+
+export const FILL_EMPTY_GROUPS = ["titles", "facts", "credits", "relations"] as const;
+export type FillEmptyGroup = (typeof FILL_EMPTY_GROUPS)[number];
+
+export type FillEmptyDeps = {
+  supabase: SupabaseLike;
+  groups?: FillEmptyGroup[];
+  withDataSources?: boolean;
+  compose?: (deps: ComposeDeps, medium: Medium, ids: number[]) => Promise<ComposeResult>;
+  now?: () => number;
+  deadlineMs?: number;
+};
+
+export type FillEmptyResult = {
+  titles: number;
+  columnsUpdated: number;
+  tablesFilled: number;
+  byTable: Record<string, number>;
+  composedForCredits: number;
+  stoppedEarly?: "budget";
+};
+
+const ANIME_CREDIT_CHECKS = [
+  { table: "anime_staff", titleCol: "anime_id", orderBy: ["anime_id", "staff_id"], selectCols: "anime_id, staff_id" },
+  { table: "anime_studios", titleCol: "anime_id", orderBy: ["anime_id", "studio_id"], selectCols: "anime_id, studio_id" },
+  { table: "anime_characters", titleCol: "anime_id", orderBy: ["anime_id", "character_id"], selectCols: "anime_id, character_id" },
+  { table: "character_voice_actors", titleCol: "anime_id", orderBy: ["anime_id", "character_id", "staff_id", "language"], selectCols: "anime_id, character_id, staff_id, language" },
+] as const;
+
+const MANGA_CREDIT_CHECKS = [
+  { table: "manga_authors", titleCol: "manga_id", orderBy: ["manga_id", "author_id"], selectCols: "manga_id, author_id" },
+] as const;
+
+export async function titlesMissingAnyCredit(supabase: SupabaseLike, medium: Medium, ids: number[]): Promise<number[]> {
+  if (ids.length === 0) return [];
+  const checks = medium === "anime" ? ANIME_CREDIT_CHECKS : MANGA_CREDIT_CHECKS;
+  const missing = new Set<number>();
+  for (const check of checks) {
+    const present = new Set<number>();
+    const rows = await selectAll<Record<string, number>>(
+      () => supabase.from(check.table).select(check.selectCols).in(check.titleCol, ids),
+      [...check.orderBy],
+      check.table,
+    );
+    for (const row of rows) {
+      const id = Number(row[check.titleCol]);
+      if (Number.isFinite(id)) present.add(id);
+    }
+    for (const id of ids) {
+      if (!present.has(id)) missing.add(id);
+    }
+  }
+  return ids.filter((id) => missing.has(id));
+}
+
+export async function fillEmpty(deps: FillEmptyDeps, medium: Medium, mediaIds: number[]): Promise<FillEmptyResult> {
+  const ids = [...new Set(mediaIds)].sort((a, b) => a - b);
+  const groups = (deps.groups && deps.groups.length > 0 ? deps.groups : [...FILL_EMPTY_GROUPS]) as FillEmptyGroup[];
+  const withDataSources = deps.withDataSources ?? true;
+  const result: FillEmptyResult = {
+    titles: ids.length,
+    columnsUpdated: 0,
+    tablesFilled: 0,
+    byTable: {},
+    composedForCredits: 0,
+  };
+  const nowFn = deps.now ?? Date.now;
+  for (const part of chunk(ids, WRITE_BATCH)) {
+    if (deps.deadlineMs !== undefined && nowFn() >= deps.deadlineMs) {
+      result.stoppedEarly = "budget";
+      break;
+    }
+    let batch = part;
+    if (groups.includes("credits")) {
+      const missing = await titlesMissingAnyCredit(deps.supabase, medium, part);
+      if (missing.length > 0) {
+        const composed = await (deps.compose ?? compose)(
+          { supabase: deps.supabase, now: deps.now, deadlineMs: deps.deadlineMs, allowCreate: true },
+          medium,
+          missing,
+        );
+        result.composedForCredits += composed.composedIds.length;
+        if (composed.stoppedEarly) {
+          result.stoppedEarly = composed.stoppedEarly;
+          const missingSet = new Set(missing);
+          const doneSet = new Set(composed.composedIds);
+          batch = part.filter((id) => !missingSet.has(id) || doneSet.has(id));
+        }
+      }
+    }
+    if (batch.length === 0) {
+      if (result.stoppedEarly) break;
+      continue;
+    }
+    const { data, error } = await deps.supabase.rpc("catalogue_fill_empty_batch_v1", {
+      p_medium: medium,
+      p_media_ids: batch,
+      p_groups: groups,
+      p_with_data_sources: withDataSources,
+    });
+    if (error) throw new Error(`catalogue_fill_empty_batch_v1 failed: ${error.message ?? error}`);
+    const r = (data ?? {}) as { columns_updated?: number; tables_filled?: number; by_table?: Record<string, number> };
+    result.columnsUpdated += Number(r.columns_updated ?? 0);
+    result.tablesFilled += Number(r.tables_filled ?? 0);
+    for (const [tbl, n] of Object.entries(r.by_table ?? {})) {
+      result.byTable[tbl] = (result.byTable[tbl] ?? 0) + Number(n ?? 0);
+    }
+    if (result.stoppedEarly) break;
+  }
+  return result;
+}
+
+export async function runFillEmpty(
+  ctx: RunContext,
+  opts: { mediaIds?: number[]; groups?: FillEmptyGroup[] } = {},
+): Promise<HandlerOutcome> {
+  if (opts.mediaIds && opts.mediaIds.length > 0) {
+    const r = await fillEmpty(
+      { supabase: ctx.supabase, groups: opts.groups, now: ctx.now, deadlineMs: ctx.deadlineMs },
+      ctx.medium,
+      opts.mediaIds,
+    );
+    return { results: { ...r, targeted: true }, stoppedEarly: r.stoppedEarly };
+  }
+  const key = cursorKey("fill_empty", ctx.medium);
+  const cursor = (await readCursor<{ since?: string | null; last_id?: number }>(ctx.supabase, key)) ?? {};
+  const since = typeof cursor.since === "string" ? cursor.since : null;
+  const lastId = typeof cursor.last_id === "number" ? cursor.last_id : 0;
+  const limit = clampInt(ctx.limit, PUBLISH_DEFAULT_LIMIT, 1, 5000);
+  const passStart = new Date(ctx.now()).toISOString();
+  const ids = await readShadowIds(ctx.supabase, ctx.medium, lastId, since, limit);
+  const r = ids.length > 0
+    ? await fillEmpty({ supabase: ctx.supabase, groups: opts.groups, now: ctx.now, deadlineMs: ctx.deadlineMs }, ctx.medium, ids)
+    : { titles: 0, columnsUpdated: 0, tablesFilled: 0, byTable: {}, composedForCredits: 0 } as FillEmptyResult;
+  const nextCursor = r.stoppedEarly
+    ? { since, last_id: lastId }
+    : ids.length < limit
+      ? { since: passStart, last_id: 0 }
+      : { since, last_id: ids[ids.length - 1] };
+  await writeCursor(ctx.supabase, key, ctx.medium, nextCursor, r, r.stoppedEarly ? `stopped_early:${r.stoppedEarly}` : null);
+  return { results: r, stoppedEarly: r.stoppedEarly };
 }

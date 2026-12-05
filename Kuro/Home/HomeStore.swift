@@ -73,6 +73,9 @@ final class HomeStore: AccountScopedState {
     private let library: LibraryStore
     /// Zero-I/O in-memory lookup wired by composition so adding a brand-new title populates Home at 0 ms.
     @ObservationIgnored var cardSeedLookup: (@MainActor (MediaKey) -> HomeCardSeed?)?
+    /// Forwards optional `club_disclosure_version` + `unread_club_activity_count` hints from `home_bundle_v1`.
+    @ObservationIgnored var clubDisclosureObserver: (@MainActor (_ version: Int64?, _ unreadCount: Int?) -> Void)?
+    @ObservationIgnored private var lastObservedClubDisclosureVersion: Int64? = nil
 
     #if canImport(Supabase)
     init(client: SupabaseClient?, accountSession: AccountSessionCoordinator, library: LibraryStore, outbox: ProgressOutbox? = nil, progressSender: (any HomeProgressSending)? = nil, progressWritesEnabled: @escaping @MainActor @Sendable () -> Bool = { true }, personalSnapshots: HomePersonalSnapshotCache = HomePersonalSnapshotCache()) {
@@ -172,6 +175,7 @@ final class HomeStore: AccountScopedState {
         statusMessage = nil
         lastAdvancedKey = nil
         lastAdvancedLifecycle = nil
+        lastObservedClubDisclosureVersion = nil
         medium = "anime"
         mediumSelectionGeneration = 0
     }
@@ -298,7 +302,7 @@ final class HomeStore: AccountScopedState {
         if stored == "manga" || stored == "anime" { medium = stored ?? "anime" }
     }
 
-    func load() async {
+    func load(silent: Bool = false) async {
         guard let account = accountSession.current else {
             loadState = .failed(KuroLocale.text("Sign in to see your Home.", "Melde dich an, um dein Home zu sehen."))
             return
@@ -312,11 +316,15 @@ final class HomeStore: AccountScopedState {
         loadGeneration += 1
         let request = loadGeneration
         let permissions = permissionGeneration
-        loadState = .loading
+        if !silent || self.bundle == nil {
+            loadState = .loading
+        }
         #if canImport(Supabase)
         guard let client else {
             failureIsOffline = false
-            loadState = .failed(HomeCopy.couldNotLoad)
+            if self.bundle == nil {
+                loadState = .failed(HomeCopy.couldNotLoad)
+            }
             return
         }
         do {
@@ -342,14 +350,26 @@ final class HomeStore: AccountScopedState {
             staleMedia.remove(requested)
             cachedSnapshotDates[requested] = nil
             statusMessage = nil
+            if let version = bundle.clubDisclosureVersion {
+                if let prev = lastObservedClubDisclosureVersion, version != prev {
+                    clubDisclosureObserver?(version, bundle.unreadClubActivityCount)
+                } else if lastObservedClubDisclosureVersion == nil {
+                    clubDisclosureObserver?(version, bundle.unreadClubActivityCount)
+                }
+                lastObservedClubDisclosureVersion = version
+            } else if let unread = bundle.unreadClubActivityCount {
+                clubDisclosureObserver?(nil, unread)
+            }
             await persistPersonalSnapshot(bundle, for: account)
         } catch {
             guard accountSession.current?.generation == generation, medium == requested,
                   request == loadGeneration, permissions == permissionGeneration else { return }
             failureIsOffline = HomeCopy.isOffline(error)
-            if isUsingCachedSnapshot, self.bundle != nil {
+            if self.bundle != nil {
                 loadState = .loaded
-                statusMessage = failureIsOffline ? HomeCopy.offlineShowingSaved : HomeCopy.showingSaved
+                statusMessage = isUsingCachedSnapshot
+                    ? (failureIsOffline ? HomeCopy.offlineShowingSaved : HomeCopy.showingSaved)
+                    : nil
             } else { loadState = .failed(failureIsOffline ? HomeCopy.offline : HomeCopy.couldNotLoad) }
             #if DEBUG
             print("[Home] bundle failed: \(error.localizedDescription)")
@@ -638,9 +658,9 @@ final class HomeStore: AccountScopedState {
         refreshTask?.cancel()
         let account=accountSession.current
         refreshTask=Task { [weak self] in
-            do { try await Task.sleep(for:.milliseconds(60)) } catch { return }
+            do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
             guard let self,!Task.isCancelled,self.accountSession.isCurrent(account) else { return }
-            await self.load()
+            await self.load(silent: true)
         }
     }
 
@@ -652,7 +672,7 @@ final class HomeStore: AccountScopedState {
         otherMediumRefreshTask?.cancel()
         let account = accountSession.current
         otherMediumRefreshTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
             guard let self, !Task.isCancelled, self.accountSession.isCurrent(account) else { return }
             await self.refreshOtherMedium(target, for: account)
         }

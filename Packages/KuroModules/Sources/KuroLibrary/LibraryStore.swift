@@ -209,6 +209,61 @@ public final class LibraryStore: LibraryReading, LibraryWriting {
         entries = next
     }
 
+    /// Captures the current monotonic local change sequence before an asynchronous delta fetch.
+    public func beginDeltaSyncSequence() -> Int {
+        sequence
+    }
+
+    /// Applies an incremental server delta (upserts and tombstoned deletes) without replacing untouched rows.
+    public func applyDelta(
+        upserts: [LibraryEntry],
+        deletedKeys: [MediaKey],
+        startedAtSequence: Int,
+        for account: AccountContext
+    ) {
+        guard context == account else { return }
+        var next = entries
+        var changes: [LibraryChange] = []
+
+        for key in deletedKeys where !isLocallyNewer(key, than: startedAtSequence) {
+            if let previous = next.removeValue(forKey: key) {
+                changes.append(LibraryChange(
+                    key: key,
+                    kind: .removed,
+                    previous: previous,
+                    current: nil,
+                    mutationId: UUID(),
+                    account: account
+                ))
+            }
+        }
+
+        for entry in upserts where !isLocallyNewer(entry.key, than: startedAtSequence) {
+            let previous = next[entry.key]
+            if previous != entry {
+                next[entry.key] = entry
+                changes.append(LibraryChange(
+                    key: entry.key,
+                    kind: previous == nil ? .added : .updated,
+                    previous: previous,
+                    current: entry,
+                    mutationId: UUID(),
+                    account: account
+                ))
+            }
+        }
+
+        if next != entries {
+            entries = next
+        }
+        if loadState != .loaded {
+            loadState = .loaded
+        }
+        for change in changes {
+            for sink in sinks { sink.libraryDidChange(change) }
+        }
+    }
+
     /// The outbox uses the same FIFO admission as edits/removals. Reserve the complete batch
     /// synchronously, before any suspension; disjoint keys continue independently.
     public func withMutationReservation<T: Sendable>(

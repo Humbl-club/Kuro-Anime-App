@@ -52,13 +52,41 @@ struct BrowseControlBar: View {
     @Binding var selectedGenre: String?
     @Binding var selectedDecade: BrowseView.DecadeFilter?
     @Binding var selectedFormat: BrowseView.FormatFilter?
+    @Binding var selectedWatchLanguage: String?
+    @Binding var selectedWatchScope: BrowseWatchScope
+    @Binding var selectedWatchTrack: BrowseWatchTrack
 
+    let activeRegionCode: String
+    let isWatchLanguageEnabled: Bool
     let allGenres: [String]
     let hasActiveFilters: Bool
     let activeFiltersLabel: String
     var gutter: CGFloat = KuroDesignSpacing.padding
     let onOpenFilters: () -> Void
     let onClear: () -> Void
+
+    private var activeRegionName: String {
+        KuroStreamingRegion.localizedName(for: activeRegionCode, locale: KuroLocale.locale)
+    }
+
+    private func watchLanguageMenuLabel(code: String, selected: Bool) -> String {
+        let name = KuroStreamingLanguage.localizedName(for: code, locale: KuroLocale.locale)
+        return selected ? "✓ \(name)" : name
+    }
+
+    private func watchMenuWordTitle(german: Bool) -> String {
+        guard let lang = selectedWatchLanguage else {
+            return KuroLocale.text("Watch in", "Sprache")
+        }
+        var label = KuroStreamingLanguage.localizedName(for: lang, locale: KuroLocale.locale)
+        if selectedWatchTrack != .any {
+            label += " · \(selectedWatchTrack.title(german: german))"
+        }
+        if selectedWatchScope == .worldwide {
+            label += german ? " · Weltweit" : " · Worldwide"
+        }
+        return label
+    }
 
     private var medium: Binding<MediaKind> {
         Binding(
@@ -179,6 +207,55 @@ struct BrowseControlBar: View {
                         )
                     }
 
+                    if showAnime && isWatchLanguageEnabled {
+                        Menu {
+                            Button(KuroLocale.text("Any language", "Jede Sprache")) {
+                                selectedWatchLanguage = nil
+                            }
+                            Divider()
+                            ForEach(KuroStreamingLanguage.browseCoreLanguages, id: \.self) { code in
+                                Button(watchLanguageMenuLabel(code: code, selected: selectedWatchLanguage == code)) {
+                                    selectedWatchLanguage = code
+                                }
+                            }
+                            Menu(KuroLocale.text("More European", "Weitere europäische")) {
+                                ForEach(KuroStreamingLanguage.browseEuropeanLanguages, id: \.self) { code in
+                                    Button(watchLanguageMenuLabel(code: code, selected: selectedWatchLanguage == code)) {
+                                        selectedWatchLanguage = code
+                                    }
+                                }
+                            }
+                            Divider()
+                            Button(watchLanguageMenuLabel(
+                                code: KuroStreamingLanguage.browseOriginalLanguage,
+                                selected: selectedWatchLanguage == KuroStreamingLanguage.browseOriginalLanguage
+                            )) {
+                                selectedWatchLanguage = KuroStreamingLanguage.browseOriginalLanguage
+                            }
+                            if selectedWatchLanguage != nil {
+                                Divider()
+                                ForEach(BrowseWatchScope.allCases, id: \.self) { scope in
+                                    let label = scope.title(regionName: activeRegionName, german: german)
+                                    Button(selectedWatchScope == scope ? "✓ \(label)" : label) {
+                                        selectedWatchScope = scope
+                                    }
+                                }
+                                Divider()
+                                ForEach(BrowseWatchTrack.allCases, id: \.self) { track in
+                                    let label = track.title(german: german)
+                                    Button(selectedWatchTrack == track ? "✓ \(label)" : label) {
+                                        selectedWatchTrack = track
+                                    }
+                                }
+                            }
+                        } label: {
+                            BrowseMenuWord(
+                                title: watchMenuWordTitle(german: german),
+                                isActive: selectedWatchLanguage != nil
+                            )
+                        }
+                    }
+
                     if hasActiveFilters {
                         Button {
                             KuroAccessibility.impactHaptic(.light)
@@ -224,6 +301,7 @@ struct BrowseControlBar: View {
         if selectedGenre != nil { n += 1 }
         if selectedDecade != nil { n += 1 }
         if selectedFormat != nil { n += 1 }
+        if showAnime && selectedWatchLanguage != nil { n += 1 }
         return n
     }
 }
@@ -265,11 +343,16 @@ struct BrowseFiltersSheet: View {
         var genre: String?
         var decade: BrowseView.DecadeFilter?
         var format: BrowseView.FormatFilter?
+        var watchLanguage: String?
+        var watchScope: BrowseWatchScope
+        var watchTrack: BrowseWatchTrack
     }
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft: Selection
 
+    let activeRegionCode: String
+    let isWatchLanguageEnabled: Bool
     let allGenres: [String]
     let onApply: (Selection) -> Void
 
@@ -281,12 +364,34 @@ struct BrowseFiltersSheet: View {
         selectedGenre: String?,
         selectedDecade: BrowseView.DecadeFilter?,
         selectedFormat: BrowseView.FormatFilter?,
+        selectedWatchLanguage: String? = nil,
+        selectedWatchScope: BrowseWatchScope = .myCountry,
+        selectedWatchTrack: BrowseWatchTrack = .any,
+        activeRegionCode: String = KuroStreamingRegion.automaticCountryCode(),
+        isWatchLanguageEnabled: Bool = false,
         allGenres: [String],
         onApply: @escaping (Selection) -> Void
     ) {
-        self._draft = State(initialValue: Selection(showAnime: showAnime, sort: selectedSort, status: selectedStatusFilter, length: selectedLengthFilter, genre: selectedGenre, decade: selectedDecade, format: selectedFormat))
+        self._draft = State(initialValue: Selection(
+            showAnime: showAnime,
+            sort: selectedSort,
+            status: selectedStatusFilter,
+            length: selectedLengthFilter,
+            genre: selectedGenre,
+            decade: selectedDecade,
+            format: selectedFormat,
+            watchLanguage: showAnime ? selectedWatchLanguage : nil,
+            watchScope: selectedWatchScope,
+            watchTrack: selectedWatchTrack
+        ))
+        self.activeRegionCode = activeRegionCode
+        self.isWatchLanguageEnabled = isWatchLanguageEnabled
         self.allGenres = allGenres
         self.onApply = onApply
+    }
+
+    private var activeRegionName: String {
+        KuroStreamingRegion.localizedName(for: activeRegionCode, locale: KuroLocale.locale)
     }
 
     private var medium: Binding<MediaKind> {
@@ -302,6 +407,9 @@ struct BrowseFiltersSheet: View {
                 }
                 if let format = draft.format, !format.applies(toAnime: draft.showAnime) {
                     draft.format = nil
+                }
+                if !draft.showAnime {
+                    draft.watchLanguage = nil
                 }
             }
         )
@@ -383,6 +491,46 @@ struct BrowseFiltersSheet: View {
                         ForEach(BrowseView.FormatFilter.allCases.filter { $0.applies(toAnime: draft.showAnime) }, id: \.self) { f in
                             DiscoverWordButton(title: f.title(german: german), isSelected: draft.format == f) {
                                 draft.format = f
+                            }
+                        }
+                    }
+
+                    if draft.showAnime && isWatchLanguageEnabled {
+                        group(KuroLocale.text("Watch in", "Verfügbar auf")) {
+                            DiscoverWordButton(title: KuroLocale.text("Any", "Alle"), isSelected: draft.watchLanguage == nil) {
+                                draft.watchLanguage = nil
+                            }
+                            ForEach(KuroStreamingLanguage.browseAllLanguages, id: \.self) { code in
+                                DiscoverWordButton(
+                                    title: KuroStreamingLanguage.localizedName(for: code, locale: KuroLocale.locale),
+                                    isSelected: draft.watchLanguage == code
+                                ) {
+                                    draft.watchLanguage = (draft.watchLanguage == code) ? nil : code
+                                }
+                            }
+                        }
+
+                        if draft.watchLanguage != nil {
+                            group(KuroLocale.text("Country", "Land")) {
+                                ForEach(BrowseWatchScope.allCases, id: \.self) { scope in
+                                    DiscoverWordButton(
+                                        title: scope.title(regionName: activeRegionName, german: german),
+                                        isSelected: draft.watchScope == scope
+                                    ) {
+                                        draft.watchScope = scope
+                                    }
+                                }
+                            }
+
+                            group(KuroLocale.text("Audio & subtitles", "Ton & Untertitel")) {
+                                ForEach(BrowseWatchTrack.allCases, id: \.self) { track in
+                                    DiscoverWordButton(
+                                        title: track.title(german: german),
+                                        isSelected: draft.watchTrack == track
+                                    ) {
+                                        draft.watchTrack = track
+                                    }
+                                }
                             }
                         }
                     }

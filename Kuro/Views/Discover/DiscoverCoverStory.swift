@@ -180,6 +180,10 @@ struct DiscoverCoverStory: View {
                 .discoverMenu(for: DiscoverCardItem(card: story.card, position: 0))
                 if kind != .feature { tab }
             }
+            .overlay(alignment: .topTrailing) {
+                KuroCardRatingBadge(rating: story.card.media.rating)
+                    .padding(10)
+            }
             .clipShape(UnevenRoundedRectangle(topLeadingRadius: Self.radius, topTrailingRadius: Self.radius, style: .continuous))
             foot
             if kind != .feature { factRow }
@@ -324,6 +328,10 @@ struct DiscoverCoverStory: View {
                                     placeholder: HomeInk.posterFill, seedHex: story.card.media.coverImageColor,
                                     usesMaterialWash: true)
                             .frame(width: cover.width - 8, height: insetCoverHeight - 8)
+                            .overlay(alignment: .topTrailing) {
+                                KuroCardRatingBadge(rating: story.card.media.rating)
+                                    .padding(4)
+                            }
                             .padding(4)
                             .background(Color.white)
                             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
@@ -348,6 +356,10 @@ struct DiscoverCoverStory: View {
                                     placeholder: HomeInk.posterFill, seedHex: story.card.media.coverImageColor,
                                     usesMaterialWash: true)
                             .frame(width: cover.width, height: insetCoverHeight)
+                            .overlay(alignment: .topTrailing) {
+                                KuroCardRatingBadge(rating: story.card.media.rating)
+                                    .padding(6)
+                            }
                             .clipShape(RoundedRectangle(cornerRadius: usesWarmPaperSpread ? 8 : 0, style: .continuous))
                             .overlay {
                                 if usesWarmPaperSpread {

@@ -81,6 +81,14 @@ final class SocialActivityStore: AccountScopedState {
         let reaction_type: String
     }
 
+    nonisolated struct BlockedUser: Decodable, Sendable, Identifiable, Equatable {
+        let blocked_id: String
+        let display_name: String?
+        let created_at: String
+
+        var id: String { blocked_id.lowercased() }
+    }
+
     /// The app's single SDK client (shared by every owner); nil when the configuration is
     /// missing, and then every request fails like a transport error (`requiredClient()`).
     private let client: SupabaseClient?
@@ -115,6 +123,18 @@ final class SocialActivityStore: AccountScopedState {
     /// The friend-scope (permission) generation (F03): changes on every club revocation and every
     /// account transition, never returns to an earlier value. Views compare it for equality only.
     private(set) var friendScopeGeneration = 0
+    /// Accounts blocked by the current user (UGC moderation, Apple Guideline 1.2).
+    private(set) var blockedUsers: [BlockedUser] = []
+    @ObservationIgnored private var loadedBlocksAccount: AccountContext?
+    @ObservationIgnored private var blockLoadTask: Task<Void, Never>?
+
+    var blockedUserIds: Set<String> {
+        Set(blockedUsers.map { $0.blocked_id.lowercased() })
+    }
+
+    func isBlocked(_ userId: String) -> Bool {
+        blockedUserIds.contains(userId.lowercased())
+    }
 
     // MARK: AccountScopedState
 
@@ -124,11 +144,15 @@ final class SocialActivityStore: AccountScopedState {
         for task in friendCountPrefetchTasks.values { task.cancel() }
         friendCountPrefetchTasks.removeAll()
         friendCountInFlight.removeAll()
+        blockLoadTask?.cancel()
+        blockLoadTask = nil
     }
 
     func clearPrivateState() {
         friendTrackingCounts.removeAll()
         friendCountFetchedAt.removeAll()
+        blockedUsers.removeAll()
+        loadedBlocksAccount = nil
         friendScopeGeneration += 1
     }
 
@@ -260,6 +284,79 @@ final class SocialActivityStore: AccountScopedState {
             guard accountSession.isCurrent(context) else { throw CancellationError() }
             throw error
         }
+    }
+
+    // MARK: - User Blocking (Guideline 1.2)
+
+    /// Loads blocked users at most once per signed-in account unless forced/mutated.
+    func loadBlockedUsersIfNeeded() async {
+        guard let current = accountSession.current else { return }
+        if loadedBlocksAccount == current { return }
+        await loadBlockedUsers()
+    }
+
+    func loadBlockedUsers() async {
+        guard let context = accountSession.current else { return }
+        let client: SupabaseClient
+        do {
+            client = try requiredClient()
+        } catch {
+            return
+        }
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let rows: [BlockedUser] = try await self.accountSession.withCredentialLease(for: context) {
+                    try await client.rpc("list_blocked_users_v1").execute().value
+                }
+                guard !Task.isCancelled, self.accountSession.isCurrent(context) else { return }
+                self.blockedUsers = rows
+                self.loadedBlocksAccount = context
+            } catch {
+                #if DEBUG
+                print("[SocialActivity] loadBlockedUsers skipped/failed: \(error.localizedDescription)")
+                #endif
+            }
+        }
+        blockLoadTask = task
+        await task.value
+        if blockLoadTask == task { blockLoadTask = nil }
+    }
+
+    func blockUser(userId: String, displayName: String? = nil) async throws {
+        guard let context = accountSession.current else { throw CancellationError() }
+        let params = RPCBlockUserParams(p_blocked_user_id: userId)
+        try await accountWrite(context) { client in
+            _ = try await client
+                .rpc("block_user_v1", params: params)
+                .execute()
+        }
+        let normalized = userId.lowercased()
+        let entry = BlockedUser(
+            blocked_id: normalized,
+            display_name: displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+            created_at: ISO8601DateFormatter().string(from: Date())
+        )
+        blockedUsers.removeAll { $0.blocked_id.lowercased() == normalized }
+        blockedUsers.insert(entry, at: 0)
+        loadedBlocksAccount = context
+        friendScopeGeneration += 1
+        invalidateFriendCountFreshness()
+    }
+
+    func unblockUser(userId: String) async throws {
+        guard let context = accountSession.current else { throw CancellationError() }
+        let params = RPCBlockUserParams(p_blocked_user_id: userId)
+        try await accountWrite(context) { client in
+            _ = try await client
+                .rpc("unblock_user_v1", params: params)
+                .execute()
+        }
+        let normalized = userId.lowercased()
+        blockedUsers.removeAll { $0.blocked_id.lowercased() == normalized }
+        loadedBlocksAccount = context
+        friendScopeGeneration += 1
+        invalidateFriendCountFreshness()
     }
 
     // Friend count cache for card indicators

@@ -21,6 +21,7 @@ import {
   uniq,
   type UserConstraints,
 } from "./router.ts";
+import type { UserTasteProfileSnapshot } from "./catalog_repository.ts";
 
 export type ModePick = { id: string; title: string; confidence: number; reason: string };
 
@@ -100,6 +101,22 @@ export function compileQuality(quality: QualityFloor, mode: ConciergeMode | null
   return { minScore, minPopularity, maxPopularity, excludeFormats };
 }
 
+export function computeBoundedTasteBoost(
+  genres: unknown,
+  tasteProfile?: UserTasteProfileSnapshot | null,
+): number {
+  if (!tasteProfile || tasteProfile.evidence <= 0) return 0;
+  const gs = Array.isArray(genres) ? genres.map((x: unknown) => String(x).trim().toLowerCase()).filter(Boolean) : [];
+  if (!gs.length) return 0;
+  let score = 0;
+  for (const g of gs) {
+    const w = tasteProfile.vector[`genre:${g}`];
+    if (typeof w === "number" && Number.isFinite(w)) score += w;
+    if (tasteProfile.avoidedTags.includes(`genre:${g}`)) score -= 0.15;
+  }
+  return Math.max(-0.20, Math.min(0.25, score * 0.35));
+}
+
 export function buildItemsFromRows(mt: MediaType, rows: CandidateRow[], ctx: MediaContext, opts: {
   limit: number;
   requiredGenres: string[];
@@ -109,6 +126,7 @@ export function buildItemsFromRows(mt: MediaType, rows: CandidateRow[], ctx: Med
   quality: CompiledQuality;
   prioritizeClassicBoost?: boolean;
   constraints?: UserConstraints;
+  tasteProfile?: UserTasteProfileSnapshot | null;
 }): RailItem[] {
   const hasGenres = (m: Media, required: string[]) => {
     if (!required.length) return true;
@@ -194,12 +212,35 @@ export function buildItemsFromRows(mt: MediaType, rows: CandidateRow[], ctx: Med
       .map((x) => x.r);
   };
 
+  const skippedSet = new Set<number>(
+    mt === "ANIME" ? (opts.tasteProfile?.skippedAnimeIds ?? []) : (opts.tasteProfile?.skippedMangaIds ?? []),
+  );
+
+  const rankTier = (arr: CandidateRow[]): CandidateRow[] => {
+    const diversified = stableDiversify(arr);
+    if (!opts.tasteProfile || opts.tasteProfile.evidence <= 0 || diversified.length <= 1) return diversified;
+    return diversified
+      .map((r, idx) => {
+        const m = ctx.byId.get(r.media_id);
+        const boost = computeBoundedTasteBoost(m?.genres, opts.tasteProfile);
+        const baseScore = typeof r.score === "number" && Number.isFinite(r.score) ? r.score : 0;
+        return { r, idx, ovl: overlapCount(m), combined: baseScore + boost };
+      })
+      .sort((a, b) => {
+        if (a.ovl !== b.ovl) return a.ovl - b.ovl;
+        if (a.combined !== b.combined) return b.combined - a.combined;
+        return a.idx - b.idx;
+      })
+      .map((x) => x.r);
+  };
+
   // Prefer: genre match + quality; then quality; then anything (no hard failures).
   let primary: CandidateRow[] = [];
   let secondary: CandidateRow[] = [];
   let tertiary: CandidateRow[] = [];
 
   for (const r of rows) {
+    if (skippedSet.has(r.media_id)) continue;
     const m = ctx.byId.get(r.media_id);
     if (!m) continue;
     if (passes(m) && hasGenres(m, opts.requiredGenres)) primary.push(r);
@@ -207,9 +248,9 @@ export function buildItemsFromRows(mt: MediaType, rows: CandidateRow[], ctx: Med
     else tertiary.push(r);
   }
 
-  primary = stableDiversify(primary);
-  secondary = stableDiversify(secondary);
-  tertiary = stableDiversify(tertiary);
+  primary = rankTier(primary);
+  secondary = rankTier(secondary);
+  tertiary = rankTier(tertiary);
 
   let ordered = [...primary, ...secondary, ...tertiary];
   if (opts.prioritizeClassicBoost) {

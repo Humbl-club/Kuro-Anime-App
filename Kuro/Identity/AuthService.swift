@@ -65,10 +65,13 @@ final class AuthService {
     @ObservationIgnored private let client: SupabaseClient?
     /// Receives the configuration error as the auth message when a call cannot run.
     @ObservationIgnored private let identity: IdentityStore
+    /// Scoped preferences used for per-account profile-row memoization (`UserDefaults.standard` in app, isolated in tests).
+    @ObservationIgnored private let userDefaults: UserDefaults
 
-    init(client: SupabaseClient?, identity: IdentityStore) {
+    init(client: SupabaseClient?, identity: IdentityStore, userDefaults: UserDefaults = .standard) {
         self.client = client
         self.identity = identity
+        self.userDefaults = userDefaults
     }
 
     /// The failure thrown when the app has no SDK client.
@@ -89,7 +92,11 @@ final class AuthService {
     /// Sign-up; the session the SDK holds afterwards, or nil when there is none (email confirmation on).
     func signUp(email: String, password: String) async throws -> AuthSessionIdentity? {
         guard let client else { throw missingConfiguration() }
-        _ = try await client.auth.signUp(email: email, password: password)
+        _ = try await client.auth.signUp(
+            email: email,
+            password: password,
+            redirectTo: Self.authCallbackURL
+        )
         // With email confirmation disabled, the session is immediately available.
         guard let session = (try? await client.auth.session) else { return nil }
         return AuthSessionIdentity(userId: session.user.id.uuidString, email: session.user.email)
@@ -190,9 +197,17 @@ final class AuthService {
         }
     }
 
-    /// Ensures the signed-in user's `profiles` row exists (best effort).
+    private static func profileRowEnsuredKey(userId: String) -> String {
+        "kuro.profileRowEnsured.\(userId.lowercased())"
+    }
+
+    /// Ensures the signed-in user's `profiles` row exists (best effort, memoized per account).
     func ensureProfileRow() async {
         guard let client, let user = try? await client.auth.session.user else { return }
+        let defaultsKey = Self.profileRowEnsuredKey(userId: user.id.uuidString)
+        if userDefaults.bool(forKey: defaultsKey) {
+            return
+        }
         struct ProfilePayload: Encodable {
             let id: UUID
             let adult_opt_in: Bool
@@ -202,6 +217,7 @@ final class AuthService {
                 .from("profiles")
                 .upsert(ProfilePayload(id: user.id, adult_opt_in: false), onConflict: "id", ignoreDuplicates: true)
                 .execute()
+            userDefaults.set(true, forKey: defaultsKey)
         } catch {
             #if DEBUG
             print("⚠️ ensureProfileRow failed: \(error)")
@@ -238,12 +254,16 @@ final class AuthService {
         if let appleAuthorizationCode {
             body["apple_authorization_code"] = appleAuthorizationCode
         }
+        let currentUid = (try? await client.auth.session.user.id.uuidString)
         let response: DeleteResponse = try await client.functions.invoke(
             "delete-account",
             options: .init(body: body)
         )
         if response.success != true {
             throw AuthFailure.deletionFailed(response.error ?? response.message ?? "Account deletion failed")
+        }
+        if let currentUid {
+            userDefaults.removeObject(forKey: Self.profileRowEnsuredKey(userId: currentUid))
         }
     }
 

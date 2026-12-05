@@ -7,11 +7,11 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { createMirrorRepository } from "./mirror_repository.ts";
 import { createMirrorStorage } from "./mirror_storage.ts";
 import { runMirrorImages } from "./mirror_run.ts";
+import { hasValidImportSecret } from "../_shared/secret_auth.ts";
 
 serve(async (req) => {
   const importSecret = Deno.env.get("IMPORT_SECRET");
-  const reqSecret = req.headers.get("x-import-secret");
-  if (!importSecret || reqSecret !== importSecret) {
+  if (!importSecret || !hasValidImportSecret(req, importSecret)) {
     return new Response(JSON.stringify({ error: "Unauthorized" }), {
       status: 401,
       headers: { "Content-Type": "application/json" },

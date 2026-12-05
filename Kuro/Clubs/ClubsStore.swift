@@ -215,6 +215,8 @@ final class ClubsStore: AccountScopedState {
     /// Per-club write epoch (F07): moves on with every successful club write, so a read after the write
     /// never joins a bundle load started before it.
     @ObservationIgnored private var clubWriteEpochs: [String: Int] = [:]
+    /// Last Home disclosure version observed from `home_bundle_v1` so unchanged polls never flap caches/badges.
+    @ObservationIgnored private var lastHomeDisclosureVersion: Int64? = nil
 
     private func nextSignal() -> Int {
         signalCounter += 1
@@ -237,6 +239,7 @@ final class ClubsStore: AccountScopedState {
         acceptedBundleOrder.removeAll()
         clubWriteEpochs.removeAll()
         revocationEpochs.removeAll()
+        lastHomeDisclosureVersion = nil
         accountSignal = nextSignal()
         myClubs = []
         myClubsPhase = .idle
@@ -622,6 +625,20 @@ final class ClubsStore: AccountScopedState {
         didWrite(scope)
     }
 
+    /// Removes a member (or admin, by owner) from a club and blocks rejoin until restored.
+    func removeClubMember(clubId: String, userId: String) async throws {
+        let scope = requestScope(clubId: clubId)
+        let params = RPCRemoveClubMemberParams(p_club_id: clubId, p_user_id: userId)
+        let _: SimpleSuccessResponse = try await clubWrite(scope) { client in
+            try await client
+                .rpc("remove_club_member", params: params)
+                .execute()
+                .value
+        }
+        didWrite(scope)
+        social.invalidateFriendProjection()
+    }
+
     /// Joins a club with an invite code (same account rule as `createClub`).
     func joinClub(inviteCode: String) async throws -> JoinClubResponse {
         let scope = requestScope(clubId: nil)
@@ -847,6 +864,18 @@ final class ClubsStore: AccountScopedState {
             }
         }
         guard !affected.isEmpty else { return }
+        if change.isProgressOnly {
+            let nextProgress = change.current?.progress
+            for entry in affected {
+                let patched = entry.value.value.patchingProgress(
+                    mediaType: mediaType,
+                    mediaId: change.key.id,
+                    progress: nextProgress
+                )
+                clubBundleCache[entry.key] = TimedCache(value: patched, storedAt: entry.value.storedAt)
+            }
+            return
+        }
         for entry in affected {
             clubBundleCache[entry.key] = TimedCache(value: entry.value.value, storedAt: .distantPast)
         }
@@ -928,6 +957,30 @@ final class ClubsStore: AccountScopedState {
             #if DEBUG
             print("❌ checkClubNotifications: \(error)")
             #endif
+        }
+    }
+
+    func applyHomeDisclosureHint(version: Int64?, unreadCount: Int?) {
+        let previous = lastHomeDisclosureVersion
+        let versionChanged = version != nil && previous != nil && version != previous
+        if let version {
+            lastHomeDisclosureVersion = version
+        }
+        if versionChanged {
+            for (key, cached) in clubBundleCache {
+                clubBundleCache[key] = TimedCache(value: cached.value, storedAt: .distantPast)
+            }
+        }
+        if let unreadCount, unreadCount > 0 {
+            if versionChanged {
+                hasUnseenClubActivity = true
+            } else if previous == nil {
+                let lastCheck = accountScopedDefaultsKey("clubNotificationLastCheck")
+                    .map { userDefaults.double(forKey: $0) } ?? 0
+                if lastCheck <= 0 || Date().timeIntervalSince1970 - lastCheck >= 86_400 {
+                    hasUnseenClubActivity = true
+                }
+            }
         }
     }
 

@@ -78,3 +78,9 @@
 # 2026-12-01 Country-scoped streaming availability v3: promoted 2026-12-02 as 20261202230000_streaming_availability_country_scope_v3.sql for authorized deploy.
 
 # 2026-12-01 v1.1 Waves 1/2/5 migrations (20261201110000, 20261201120000, 20261201130000): promoted to supabase/migrations/ for authorized deploy.
+
+# 2026-12-03 Phase 1 security, UGC moderation & abuse hardening: promoted 2026-12-03 as supabase/migrations/20261203120000_phase1_security_ugc_and_abuse_hardening_v1.sql for authorized deploy.
+
+# 2026-12-03 Catalogue non-destructive fill-empty publish + ANN character_voice_actors publish/restore + get_media_ladder pre-cutover fallback: promoted 2026-12-04 as supabase/migrations/20261203140000_catalogue_fill_empty_and_va_publish_v1.sql for authorized deploy.
+
+# 2026-12-03 / 2026-12-04 Phase 2 Scaling, Zero-N+1 Delta, Taste v3, Snapshot Bucket & Cron (M1-M5): promoted to supabase/migrations/ for authorized live deployment.

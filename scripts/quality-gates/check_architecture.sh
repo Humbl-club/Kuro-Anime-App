@@ -73,6 +73,14 @@ fi
 report "no SupabaseClient construction or client.auth/database/functions/channel call in Kuro/Views or ContentView.swift" \
   "$(rg -n 'SupabaseClient[[:space:]]*\(|\bclient\??\.(auth|database|functions|channel)\b' "${view_paths[@]}" --glob '*.swift' | strip_comments)"
 
+section "8 hit-test-safe media frames"
+report "no raw .scaledToFill() or contentMode: .fill in Kuro/Views outside KuroMediaFrame and allowlisted non-interactive renderers" \
+  "$(rg -n '\.scaledToFill\(\)|contentMode:[[:space:]]*\.fill' Kuro/Views --glob '*.swift' --glob '!Kuro/Views/Shared/KuroMediaFrame.swift' --glob '!Kuro/Views/Home/HomePagePicture.swift' --glob '!Kuro/Views/KuroSceneryLoop.swift' --glob '!Kuro/Views/AuthView.swift' --glob '!Kuro/Views/Share/KuroShareCard.swift' | strip_comments)"
+
+section "9 critically damped motion"
+report "no underdamped overshoot springs in Kuro/Views or ContentView.swift" \
+  "$(rg -n 'KuroAnimation\.(editorialBounce|springBouncy)|dampingFraction:[[:space:]]*0?\.[0-9]+|(extraB|b)ounce:[[:space:]]*0?\.[0-9]*[1-9]' Kuro/Views Kuro/ContentView.swift --glob '*.swift' | strip_comments)"
+
 echo
 if [[ $fail -ne 0 ]]; then
   echo "Architecture boundaries FAILED."

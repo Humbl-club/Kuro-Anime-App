@@ -104,6 +104,8 @@ final class AppComposition {
     var pushTokens: PushTokenManager { graph.pushTokens }
     /// Account-scoped CoreSpotlight index manager for tracked library items.
     var spotlight: KuroSpotlightIndexer { graph.spotlight }
+    /// Session-scoped freshness and pull-to-refresh cooldown ledger across top-level surfaces.
+    var freshness: SurfaceFreshnessLedger { graph.freshness }
 
     private init() {
         // The client is chosen BEFORE it is built: a test host or `--kuro-fixture-host` run gets the
@@ -138,6 +140,14 @@ final class AppComposition {
         let networkMonitor = NetworkMonitor()
         var exportSeams = LibraryExportSeams()
         exportSeams.isOnline = { networkMonitor.isConnected }
+        let publicSnapshotURL: URL?
+        #if DEBUG
+        publicSnapshotURL = FixtureHost.isActive()
+            ? nil
+            : AppConfig.supabaseURL?.appendingPathComponent("storage/v1/object/public/public-snapshots/discover/v1/bundle.json")
+        #else
+        publicSnapshotURL = AppConfig.supabaseURL?.appendingPathComponent("storage/v1/object/public/public-snapshots/discover/v1/bundle.json")
+        #endif
         let graph = Self.makeGraph(
             client: client,
             configError: configError,
@@ -157,7 +167,8 @@ final class AppComposition {
             malRegistration: malRegistration,
             widgetDirectory: widgetDirectory,
             libraryExportSeams: exportSeams,
-            spotlightWriter: spotlightWriter
+            spotlightWriter: spotlightWriter,
+            publicSnapshotURL: publicSnapshotURL
         )
         self.graph = graph
         self.networkMonitor = networkMonitor
@@ -222,7 +233,8 @@ final class AppComposition {
         widgetReloader: any WidgetTimelineReloading = LiveWidgetTimelineReloader(),
         widgetThumbnails: any WidgetThumbnailFetching = LiveWidgetThumbnailFetcher(),
         libraryExportSeams: LibraryExportSeams = LibraryExportSeams(),
-        spotlightWriter: any SpotlightIndexWriting = LiveSpotlightIndexWriter()
+        spotlightWriter: any SpotlightIndexWriting = LiveSpotlightIndexWriter(),
+        publicSnapshotURL: URL? = nil
     ) -> AppGraph {
         let accountSession = AccountSessionCoordinator()
         let shell = makeShell(
@@ -236,7 +248,12 @@ final class AppComposition {
             dateAutofillEnabled: { [flags] in flags.libraryDateAutofillV1Enabled },
             credentialLease: AccountSessionLibraryLease(accountSession: accountSession)
         )
-        let publicData = makePublicData(client: client, accountSession: accountSession, library: wiring.store)
+        let publicData = makePublicData(
+            client: client,
+            accountSession: accountSession,
+            library: wiring.store,
+            publicSnapshotURL: publicSnapshotURL
+        )
         publicData.search.adultNoticeEnabled = { shell.flags.searchAdultNoticeV1Enabled }
         publicData.catalog.sourceCreditEnabled = { shell.flags.catalogueSourceCreditV1Enabled }
         let personalData = makePersonalData(
@@ -265,6 +282,11 @@ final class AppComposition {
             malCredentials: malCredentials,
             userDefaults: userDefaults
         )
+        let epochProvider: @MainActor () -> Int = { [weak taste = assistant.taste] in
+            taste?.tasteProfileEpoch ?? 0
+        }
+        assistant.concierge.tasteProfileEpochProvider = epochProvider
+        publicData.discovery.tasteProfileEpochProvider = epochProvider
         let collection = makeCollection(client: client, accountSession: accountSession, userDefaults: userDefaults,
                                         groupingEnabled: { shell.flags.collectionSeriesGroupingV1Enabled })
         let support = makeSupport(client: client, accountSession: accountSession)
@@ -329,6 +351,7 @@ final class AppComposition {
             return discovery?.cachedHomeCardSeed(for: key)
         }
         let libraryActions = makeLibraryActions(
+            client: client,
             accountSession: accountSession,
             library: wiring.store,
             collection: collection,
@@ -361,13 +384,16 @@ final class AppComposition {
         let upNext = UpNextStore(client: client, accountSession: accountSession, library: wiring.store,
                                  actions: libraryActions, taste: assistant.taste, flags: shell.flags)
         clubs.home = home
+        home.clubDisclosureObserver = { [weak clubs] version, unreadCount in
+            clubs?.applyHomeDisclosureHint(version: version, unreadCount: unreadCount)
+        }
         collection.home = home
         collection.library = wiring.store
         collection.catalog = publicData.catalog
         assistant.libraryHook.connect(to: libraryActions)
 
         let identity = IdentityStore(configError: client == nil ? configError : nil)
-        let auth = AuthService(client: client, identity: identity)
+        let auth = AuthService(client: client, identity: identity, userDefaults: userDefaults)
         // W5: guest state + the one pending intent (not account-scoped: it holds no account data).
         let guest = GuestSession(identity: identity, flags: shell.flags, libraryActions: libraryActions,
                                  library: wiring.store, taste: assistant.taste, clubs: clubs, banner: shell.banner)
@@ -456,6 +482,7 @@ final class AppComposition {
             outboundLinks: shell.outboundLinks,
             artworkMaterials: shell.artworkMaterials,
             songPreview: shell.songPreview,
+            freshness: shell.freshness,
             memoryPressure: MemoryPressureRelief(owners: memoryPressureOwners(publicData: publicData, assistant: assistant)),
             widgets: widgets,
             pushTokens: pushTokens,
@@ -544,7 +571,7 @@ final class AppComposition {
         [libraryActions, home, collection, libraryTags, customLists, upNext] + publicData.accountScopedStates
             + personalData.accountScopedStates + [clubs] + assistant.accountScopedStates
             + [support, libraryExport, widgets, pushTokens, spotlight]
-            + [shell.songPreview, shell.interactionTelemetry]
+            + [shell.songPreview, shell.freshness, shell.interactionTelemetry]
     }
 
     /// The Library writer mapping and refresh paths over `library` (account-scoped: refreshes,
@@ -552,6 +579,7 @@ final class AppComposition {
     /// Collection refresh goes through `collection`; tracking copies held by `assistant.imports` are
     /// dropped after server-side writes. Connect `assistant.libraryHook` to it.
     static func makeLibraryActions(
+        client: SupabaseClient? = nil,
         accountSession: AccountSessionCoordinator,
         library: LibraryStore,
         collection: CollectionStore,
@@ -563,7 +591,8 @@ final class AppComposition {
             accountSession: accountSession,
             collection: collection,
             imports: assistant.imports,
-            banner: shell.banner
+            banner: shell.banner,
+            client: client
         )
     }
 
@@ -583,7 +612,8 @@ final class AppComposition {
             interactionTelemetry: interactionTelemetry,
             outboundLinks: OutboundLinkTelemetry(client: client, accountSession: accountSession),
             artworkMaterials: ArtworkMaterialStore(),
-            songPreview: SongPreviewPlayer()
+            songPreview: SongPreviewPlayer(),
+            freshness: SurfaceFreshnessLedger()
         )
     }
 
@@ -717,10 +747,17 @@ final class AppComposition {
     static func makePublicData(
         client: SupabaseClient?,
         accountSession: AccountSessionCoordinator,
-        library: LibraryStore
+        library: LibraryStore,
+        publicSnapshotURL: URL? = nil
     ) -> PublicDataOwners {
         let catalog = CatalogStore(client: client, accountSession: accountSession)
-        let discovery = DiscoveryStore(client: client, accountSession: accountSession, library: library)
+        let discovery = DiscoveryStore(
+            client: client,
+            accountSession: accountSession,
+            library: library,
+            publicSnapshotURL: publicSnapshotURL,
+            publicDiscoverCache: publicSnapshotURL != nil ? KuroPublicDiscoverCache() : nil
+        )
         // "More like this" excludes the caller's own list: per account, cleared on every transition.
         let recommendations = RecommendationsReader(client: client, catalog: catalog, accountSession: accountSession)
         return PublicDataOwners(
@@ -861,6 +898,8 @@ struct AppGraph {
     let artworkMaterials: ArtworkMaterialStore
     /// Theme-song previews (account-scoped: stopped on every transition).
     let songPreview: SongPreviewPlayer
+    /// Surface pull-to-refresh cooldown and staleness ledger.
+    let freshness: SurfaceFreshnessLedger
     let memoryPressure: MemoryPressureRelief
     /// Home Screen widgets: the App Group snapshot writer and the +1 inbox (account-scoped).
     let widgets: WidgetSnapshotWriter
@@ -896,6 +935,8 @@ struct ShellOwners {
     /// Theme-song previews: one at a time, AVPlayer over Apple's preview URL; stopped on background,
     /// audio interruption and every account transition.
     let songPreview: SongPreviewPlayer
+    /// Surface staleness and manual PTR cooldown ledger.
+    let freshness: SurfaceFreshnessLedger
 }
 
 /// The public-data owners built by `AppComposition.makePublicData`.
@@ -971,5 +1012,9 @@ nonisolated struct UnconfiguredLibraryBackend: LibraryBackend {
     func remove(_ key: MediaKey, account: AccountContext) async throws {
         throw Self.error
     }
+}
+
+extension SurfaceFreshnessLedger: AccountScopedState {
+    func cancelAccountWork() {}
 }
 #endif

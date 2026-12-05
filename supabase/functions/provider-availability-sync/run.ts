@@ -606,7 +606,7 @@ export async function handleProviderAvailabilitySync(
   const dryRun = payload.dryRun === true;
   const probeFirst = payload.probeFirst === true;
   const limit = clampInt(payload.limit, mode === "top_anime" ? 20 : 10, 1, mode === "top_anime" ? 100 : 50);
-  const maxApiCalls = clampInt(payload.maxApiCalls, 15, 1, 100);
+  const maxApiCalls = clampInt(payload.maxApiCalls, 15, 0, 100);
   const timeBudgetMs = clampInt(payload.timeBudgetMs, 45_000, 5_000, 120_000);
   const leaseSeconds = clampInt(payload.leaseSeconds, 300, 60, 1800);
   const staleDays = clampInt(payload.staleDays, 30, 1, 90);
@@ -614,6 +614,39 @@ export async function handleProviderAvailabilitySync(
   const requireWikidataId = typeof payload.requireWikidataId === "boolean"
     ? payload.requireWikidataId
     : mode === "top_anime";
+
+  const tmdbHints = new Map<number, string[]>();
+  if (payload.tmdbHints !== undefined) {
+    if (
+      mode !== "anime_ids" ||
+      !payload.tmdbHints ||
+      typeof payload.tmdbHints !== "object" ||
+      Array.isArray(payload.tmdbHints)
+    ) {
+      return json(400, {
+        error: "tmdbHints must be an object mapping mediaId to tv/<id> or movie/<id> in anime_ids mode",
+      });
+    }
+    for (const [rawKey, rawVal] of Object.entries(payload.tmdbHints as Record<string, unknown>)) {
+      const parsedId = Number(rawKey);
+      if (!Number.isInteger(parsedId) || parsedId <= 0 || String(parsedId) !== rawKey.trim()) {
+        return json(400, { error: `Invalid tmdbHints mediaId key: ${rawKey}` });
+      }
+      const rawList = Array.isArray(rawVal) ? rawVal : [rawVal];
+      const validList: string[] = [];
+      for (const entry of rawList) {
+        if (typeof entry !== "string" || !/^(tv|movie)\/[0-9]+$/.test(entry.trim())) {
+          return json(400, {
+            error: `Invalid tmdbHints candidate for ${parsedId}; expected tv/<id> or movie/<id>`,
+          });
+        }
+        validList.push(entry.trim());
+      }
+      if (validList.length > 0) {
+        tmdbHints.set(parsedId, Array.from(new Set(validList)));
+      }
+    }
+  }
 
   const rawCountry = typeof payload.countryCode === "string"
     ? payload.countryCode.trim().toUpperCase()
@@ -1060,8 +1093,9 @@ export async function handleProviderAvailabilitySync(
 
       try {
         const cachedId = await deps.repo.loadCachedSourceId("ANIME", mediaId);
+        const hintedIds = tmdbHints.get(mediaId) ?? [];
         const allIdCandidates = Array.from(
-          new Set([cachedId, ...candidate.tmdbCandidates].filter((v): v is string => Boolean(v))),
+          new Set([...hintedIds, cachedId, ...candidate.tmdbCandidates].filter((v): v is string => Boolean(v))),
         );
 
         let resolvedShow: MotnShow | null = null;

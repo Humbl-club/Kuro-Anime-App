@@ -25,6 +25,7 @@ struct EditorialCollectionView: View {
     @Environment(LibraryActions.self) private var libraryActions
     @Environment(HomeStore.self) private var home
     @Environment(FeatureFlags.self) private var flags
+    @Environment(SurfaceFreshnessLedger.self) private var freshness: SurfaceFreshnessLedger?
     /// W10: optional, so hosts that do not inject it keep rendering (the section then hides).
     @Environment(UpNextStore.self) private var upNext: UpNextStore?
     /// W9: tags and custom lists; absent in hosts that do not inject them (nothing then shows).
@@ -33,6 +34,7 @@ struct EditorialCollectionView: View {
     @Environment(\.kuroRoutes) private var routes
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.kuroIsCurrentPagerSection) private var isCurrentPagerSection
 
     @State private var medium: MediaKind = .anime
     /// The last medium chosen here (a per-device convenience; "" until the first choice).
@@ -242,7 +244,10 @@ struct EditorialCollectionView: View {
             }
             .scrollPosition($scrollPosition)
             .scrollDismissesKeyboard(.interactively)
-            .refreshable { await reload(refreshLibrary: true) }
+            .kuroRefreshable(surface: .collection) {
+                await reload(refreshLibrary: true)
+                return collection.collectionErrorMessage == nil
+            }
             .onChange(of: scrollToTopTick) { _, _ in
                 let animation = KuroMotion.playsMotionNow(reduceMotion: reduceMotion) ? KuroMotion.settle : nil
                 withAnimation(animation) { scrollPosition.scrollTo(edge: .top) }
@@ -351,8 +356,8 @@ struct EditorialCollectionView: View {
             mountedAccount = nil
             noticeTask?.cancel()
         }
-        .task {
-            guard !didInitialLoad else { return }
+        .task(id: isCurrentPagerSection) {
+            guard isCurrentPagerSection, !didInitialLoad else { return }
             didInitialLoad = true
             if let request = collection.consumeListRequest() {
                 apply(request)
@@ -857,6 +862,9 @@ struct EditorialCollectionView: View {
             preserveExisting: refreshLibrary
         )
         guard collection.accountSession.isCurrent(context) else { return }
+        if collection.collectionErrorMessage == nil {
+            freshness?.markLoaded(.collection)
+        }
         customLists?.cacheMedia(collection.displayedFeedItems)
         let isScenes = density.wrappedValue == .scenes
         let prefetchBucket = isScenes ? 1200 : (density.wrappedValue == .shelf ? 640 : 240)

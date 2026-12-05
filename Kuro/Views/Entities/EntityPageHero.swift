@@ -69,22 +69,15 @@ struct EntityPortrait: View {
     var cornerRadius: CGFloat = 4
 
     var body: some View {
-        let tile = KuroBrandedTile(kind: "", initials: KuroBrandedTile.initials(name), style: .ink, cornerRadius: cornerRadius)
-        Group {
-            if let raw = imageURL, !raw.isEmpty, let url = URL(string: raw) {
-                KuroCachedAsyncImage(url: url, maxPixelSize: Int(max(width, height))) { phase in
-                    switch phase {
-                    case .success(let image): image.resizable().scaledToFill()
-                    default: tile
-                    }
-                }
-            } else {
-                tile
-            }
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        KuroMediaFrame(
+            url: imageURL.flatMap { !$0.isEmpty ? URL(string: $0) : nil },
+            maxPixelSize: Int(max(width, height)),
+            shape: shape
+        ) {
+            KuroBrandedTile(kind: "", initials: KuroBrandedTile.initials(name), style: .ink, cornerRadius: cornerRadius)
         }
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .accessibilityHidden(true)
     }
 }
 
@@ -98,22 +91,15 @@ struct EntityCover: View {
     var cornerRadius: CGFloat = 4
 
     var body: some View {
-        let tile = KuroBrandedTile(kind: kind, title: title, style: .paper, cornerRadius: cornerRadius)
-        Group {
-            if let raw = imageURL, !raw.isEmpty, let url = URL(string: raw) {
-                KuroCachedAsyncImage(url: url, maxPixelSize: Int(max(width, height))) { phase in
-                    switch phase {
-                    case .success(let image): image.resizable().scaledToFill()
-                    default: tile
-                    }
-                }
-            } else {
-                tile
-            }
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        KuroMediaFrame(
+            url: imageURL.flatMap { !$0.isEmpty ? URL(string: $0) : nil },
+            maxPixelSize: Int(max(width, height)),
+            shape: shape
+        ) {
+            KuroBrandedTile(kind: kind, title: title, style: .paper, cornerRadius: cornerRadius)
         }
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .accessibilityHidden(true)
     }
 
     /// The tile's kind word: "Anime · TV", "Manga", "Light novel".

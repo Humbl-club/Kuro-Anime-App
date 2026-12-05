@@ -72,24 +72,14 @@ struct GridAnimeCard: View {
                 let imageHeight = max(100, floor(cardWidth / 0.7))
 
                 ZStack(alignment: .top) {
-                    KuroCachedAsyncImage(url: URL(string: media.imageURL ?? ""), maxPixelSize: 520) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: cardWidth, height: imageHeight)
-                                .clipped()
-                        case .failure, .empty:
-                            Rectangle()
-                                .fill(Color.black.opacity(0.05))
-                                .frame(width: cardWidth, height: imageHeight)
-                        @unknown default:
-                            EmptyView()
-                        }
+                    KuroMediaFrame(
+                        url: URL(string: media.imageURL ?? ""),
+                        maxPixelSize: 520,
+                        shape: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    ) {
+                        Color.black.opacity(0.05)
                     }
                     .frame(width: cardWidth, height: imageHeight)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                     HStack(alignment: .top) {
                         Spacer()

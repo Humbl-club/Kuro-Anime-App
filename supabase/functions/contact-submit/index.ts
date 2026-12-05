@@ -29,7 +29,7 @@ async function sendViaResend(apiKey: string, from: string, to: string[], n: Cont
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from, to, subject: n.subject, text: n.text, reply_to: n.replyTo }),
+    body: JSON.stringify({ from, to, subject: n.subject, text: n.text, html: n.html, reply_to: n.replyTo }),
     signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
   });
   // Drain the body; never log it (it may echo addresses).

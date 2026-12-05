@@ -74,15 +74,19 @@ extension ProviderAvailabilityStore {
         }
         let preferredAudio: String
         let preferredSubtitle: String?
+        let rpcAudioFilter: String?
         if explicitVariant == "sub" {
             preferredAudio = Self.normalizedAudioLanguageCode(originalLanguage) ?? "ja"
             preferredSubtitle = localeLang
+            rpcAudioFilter = preferredAudio
         } else if explicitVariant == "dub" {
             preferredAudio = localeLang
             preferredSubtitle = nil
+            rpcAudioFilter = localeLang
         } else {
             preferredAudio = localeLang
             preferredSubtitle = localeLang
+            rpcAudioFilter = nil
         }
         let nextEpisode = max(1, (progress ?? 0) + 1)
         let episodeLink = await catalog.getStreamLinkForEpisode(animeId: animeId, episodeNumber: nextEpisode)
@@ -94,6 +98,7 @@ extension ProviderAvailabilityStore {
             ranking: animeProviderRanking,
             preferredAudio: preferredAudio,
             preferredSubtitle: preferredSubtitle,
+            rpcAudioFilter: rpcAudioFilter,
             originalLanguage: originalLanguage,
             catalogSubtitle: KuroLocale.text("From the provider's catalogue. Availability may vary by region.", "Aus dem Katalog des Anbieters. Die Verfügbarkeit kann je nach Region abweichen."),
             unverifiedNote: KuroLocale.text("Availability, audio and subtitles may vary by region.", "Verfügbarkeit, Ton und Untertitel können je nach Region abweichen."),
@@ -116,6 +121,7 @@ extension ProviderAvailabilityStore {
             ranking: mangaProviderRanking,
             preferredAudio: preferredAudio,
             preferredSubtitle: nil,
+            rpcAudioFilter: nil,
             originalLanguage: nil,
             catalogSubtitle: KuroLocale.text("From the provider's catalogue. Reading rights may vary by region and publisher.", "Aus dem Katalog des Anbieters. Leserechte können je nach Region und Verlag abweichen."),
             unverifiedNote: KuroLocale.text("Reading availability may vary by region and publisher.", "Die Verfügbarkeit zum Lesen kann je nach Region und Verlag abweichen."),
@@ -131,6 +137,7 @@ extension ProviderAvailabilityStore {
         ranking: [String],
         preferredAudio: String,
         preferredSubtitle: String?,
+        rpcAudioFilter: String?,
         originalLanguage: String?,
         catalogSubtitle: String,
         unverifiedNote: String,
@@ -141,24 +148,27 @@ extension ProviderAvailabilityStore {
         var availabilityStatus: MediaAvailabilityStatus? = nil
         var requestedRefresh = false
         if isStreamingAvailabilityEnabled {
+            let isAuthenticated = accountSession.current != nil
             // One status read per media id (and country when v3 enabled) within `detailAvailabilityTTL`
             // (the anime page re-resolves on every progress change); the enqueue decision reuses it
             // instead of reading it again, and a requested refresh is reported by `requestedRefresh`
             // (the caption keeps saying "Checking" also on later resolutions within the cooldown).
-            let statusRows = await detailAvailabilityStatusRows(mediaType: mediaType, mediaId: mediaId, countryCode: regionCode)
+            let statusRows: [MediaAvailabilityStatus]? = isAuthenticated
+                ? await detailAvailabilityStatusRows(mediaType: mediaType, mediaId: mediaId, countryCode: regionCode)
+                : nil
             availabilityStatus = statusRows?.first
-            if shouldFetchDetailProviderAvailability(mediaType: mediaType, mediaId: mediaId, audio: preferredAudio, countryCode: regionCode) {
+            if shouldFetchDetailProviderAvailability(mediaType: mediaType, mediaId: mediaId, audio: rpcAudioFilter, countryCode: regionCode) {
                 let loaded = await loadProviderAvailabilityV2(
                     items: [(mediaType: mediaType, mediaId: mediaId)],
-                    preferredAudioLang: preferredAudio,
+                    preferredAudioLang: rpcAudioFilter,
                     preferredSubLang: nil,
                     includeUnknown: true
                 )
                 if loaded {
-                    markDetailProviderAvailabilityFetched(mediaType: mediaType, mediaId: mediaId, audio: preferredAudio, countryCode: regionCode)
+                    markDetailProviderAvailabilityFetched(mediaType: mediaType, mediaId: mediaId, audio: rpcAudioFilter, countryCode: regionCode)
                 }
             }
-            if let statusRows {
+            if isAuthenticated, let statusRows {
                 let enqueued = await enqueueAvailabilityRefresh(
                     mediaType: mediaType,
                     mediaId: mediaId,

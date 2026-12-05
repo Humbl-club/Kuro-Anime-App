@@ -229,9 +229,17 @@ struct ProfileLaneTests {
         #expect(ProfileListsPolicy.rows.map(\.status) == [.current, .planning, .completed])
     }
 
-    @Test("Data sources: four credited sources on their fixed hosts, every use line in EN and DE")
+    @Test("Data sources: credited sources on their fixed hosts without AniList, every use line in EN and DE")
     func dataSources() {
-        #expect(KuroDataSource.all.map(\.name) == ["AniList", "MangaDex", "MangaUpdates", "AnimeThemes"])
+        #expect(KuroDataSource.all.map(\.name) == [
+            "Anime News Network",
+            "Wikidata",
+            "MangaUpdates",
+            "MangaDex",
+            "AnimeThemes",
+            "Movie of the Night",
+        ])
+        #expect(!KuroDataSource.all.contains { $0.id.lowercased().contains("anilist") || $0.name.lowercased().contains("anilist") })
         for source in KuroDataSource.all {
             #expect(source.url?.host()?.hasSuffix(source.host) == true)
             #expect(!source.use(german: true).isEmpty && source.use(german: true) != source.use(german: false))

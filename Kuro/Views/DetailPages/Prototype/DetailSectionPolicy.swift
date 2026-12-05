@@ -10,7 +10,7 @@ import SwiftUI
 
 /// The prototype's sections, in page order (spec §5.2 table).
 enum DetailSection: String, CaseIterable, Equatable, Sendable {
-    case hero, story, clubPresence, seasons, progress, units, source, songs, characters, credits, moreLikeThis, betweenUs
+    case hero, story, clubPresence, seasons, progress, units, source, songs, characters, credits, moreLikeThis, whereToWatch, betweenUs
 }
 
 /// What the page knows about a title, as counts and flags (no view state).
@@ -19,6 +19,8 @@ struct DetailInput: Equatable, Sendable {
     var hasSynopsis = false
     /// An editorial hook from `detail_copy` (never sample copy).
     var hasHook = false
+    /// Verified or catalogue watch links exist for inline `"Where to watch."` presentation.
+    var hasWhereToWatch = false
     /// People in the viewer's clubs who track this title.
     var clubPeopleCount = 0
     /// Entries in the proven season chain (numbered seasons and "Also in this story" extras).
@@ -55,6 +57,7 @@ enum DetailSectionPolicy {
             switch section {
             case .hero: return true
             case .story: return input.hasSynopsis || input.hasHook
+            case .whereToWatch: return input.hasWhereToWatch
             // The roster comes from title activity: off with the social kill switch.
             case .clubPresence: return input.socialEnabled && input.clubPeopleCount > 0
             // One entry is not a series: no "Seasons" heading for a single title.
