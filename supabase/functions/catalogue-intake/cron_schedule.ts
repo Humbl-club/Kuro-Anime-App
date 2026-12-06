@@ -44,9 +44,9 @@ export const CRON_JOBS: readonly CronJob[] = [
   { name: "catalogue-intake-mangaupdates-new-a", schedule: "7,37 0-2,5-23 * * *", handler: "mangaupdates_new", medium: "manga" },
   { name: "catalogue-intake-mangaupdates-new-b", schedule: "7 3 * * *", handler: "mangaupdates_new", medium: "manga" },
   { name: "catalogue-intake-mangaupdates-new-c", schedule: "37 4 * * *", handler: "mangaupdates_new", medium: "manga" },
-  // create (Task 15c), manga, REPORT mode (the payload has no mode, so the default applies; insert mode is the separate,
-  // owner-approved Task 17 Step 2b change). DB only, no source request: it reads the records mangaupdates_new stored.
-  { name: "catalogue-intake-create-manga", schedule: "20 * * * *", handler: "create", medium: "manga" },
+  // create (Task 15c): DB only + local title match, minYear 2024 insert mode, staggered 3 min apart for single lock.
+  { name: "catalogue-intake-create-manga", schedule: "20 * * * *", handler: "create", medium: "manga", extra: { mode: "insert", minYear: 2024, limit: 25 } },
+  { name: "catalogue-intake-create-anime", schedule: "23 * * * *", handler: "create", medium: "anime", extra: { mode: "insert", minYear: 2024, limit: 300 } },
   // Pageviews: about 200 serial calls per 50 s run. Initial pass: both media every 10 min (offset 5 min),
   // i.e. one run every 5 min. Refresh: Sunday 00:00-12:00 on the same grid.
   { name: "catalogue-intake-pageviews-anime-initial", schedule: "0-50/10 * * * *", handler: "pageviews", medium: "anime", phase: "initial" },
@@ -55,7 +55,7 @@ export const CRON_JOBS: readonly CronJob[] = [
   { name: "catalogue-intake-pageviews-manga-weekly", schedule: "5-55/10 0-11 * * 0", handler: "pageviews", medium: "manga", phase: "refresh" },
   // compose hourly at :55/:57 (staggered 2 min apart for single lock, clear of */2 mangaupdates and :58 publish)
   // and publish hourly at :58/:59.
-  { name: "catalogue-intake-compose-anime", schedule: "55 * * * *", handler: "compose", medium: "anime" },
+  { name: "catalogue-intake-compose-anime", schedule: "55 * * * *", handler: "compose", medium: "anime", extra: { limit: 200 } },
   { name: "catalogue-intake-compose-manga", schedule: "57 * * * *", handler: "compose", medium: "manga" },
   { name: "catalogue-intake-publish-anime", schedule: "58 * * * *", handler: "publish", medium: "anime" },
   { name: "catalogue-intake-publish-manga", schedule: "59 * * * *", handler: "publish", medium: "manga" },
