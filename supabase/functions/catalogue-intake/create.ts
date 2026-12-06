@@ -299,7 +299,7 @@ async function loadCandidatesViaRpc(
   const yearMin = years.length > 0 ? Math.min(...years) - 2 : null;
   const yearMax = years.length > 0 ? Math.max(...years) + 2 : null;
   const byId = new Map<number, Record<string, unknown> & { id: number }>();
-  for (const part of chunk(titles, 120)) {
+  for (const part of chunk(titles, 40)) {
     const { data, error } = await supabase.rpc("catalogue_find_title_candidates_v1", {
       p_medium: medium,
       p_titles: part,

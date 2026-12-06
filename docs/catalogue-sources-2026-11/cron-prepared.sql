@@ -75,7 +75,14 @@ select cron.schedule('catalogue-intake-create-manga', '20 * * * *', format(
   $cmd$select net.http_post(url := %L || '/functions/v1/catalogue-intake',
     headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || %L, 'x-import-secret', %L),
     body := %L::jsonb)$cmd$,
-  :'project_url', :'service_jwt', :'import_secret', '{"handler":"create","medium":"manga"}'));
+  :'project_url', :'service_jwt', :'import_secret', '{"handler":"create","medium":"manga","mode":"insert","minYear":2024,"limit":25}'));
+
+-- create anime
+select cron.schedule('catalogue-intake-create-anime', '23 * * * *', format(
+  $cmd$select net.http_post(url := %L || '/functions/v1/catalogue-intake',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || %L, 'x-import-secret', %L),
+    body := %L::jsonb)$cmd$,
+  :'project_url', :'service_jwt', :'import_secret', '{"handler":"create","medium":"anime","mode":"insert","minYear":2024,"limit":300}'));
 
 -- pageviews anime (initial)
 select cron.schedule('catalogue-intake-pageviews-anime-initial', '0-50/10 * * * *', format(
@@ -110,7 +117,7 @@ select cron.schedule('catalogue-intake-compose-anime', '55 * * * *', format(
   $cmd$select net.http_post(url := %L || '/functions/v1/catalogue-intake',
     headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || %L, 'x-import-secret', %L),
     body := %L::jsonb)$cmd$,
-  :'project_url', :'service_jwt', :'import_secret', '{"handler":"compose","medium":"anime"}'));
+  :'project_url', :'service_jwt', :'import_secret', '{"handler":"compose","medium":"anime","limit":200}'));
 
 -- compose manga
 select cron.schedule('catalogue-intake-compose-manga', '57 * * * *', format(

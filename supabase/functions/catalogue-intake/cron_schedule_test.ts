@@ -122,6 +122,19 @@ Deno.test("passLengthsMatchSpecTable: initial pass and refresh recomputed from t
   assert.deepEqual(minuteOfHour("compose", "manga"), [57]);
   assert.deepEqual(minuteOfHour("publish", "anime"), [58]);
   assert.equal(jobMinutes(jobs("compose", "anime"), 1).size, 24, "hourly");
+  assert.equal(jobs("compose", "anime")[0]?.extra?.limit, 200, "compose anime capped at 200 per hourly run to avoid Edge CPU limits");
+  // create: hourly on :20 manga and :23 anime (3 min apart for single lock; :23 collides with no other non-initial job)
+  assert.deepEqual(minuteOfHour("create", "manga"), [20]);
+  assert.deepEqual(minuteOfHour("create", "anime"), [23]);
+  assert.equal(jobMinutes(jobs("create", "anime"), 1).size, 24, "create anime hourly");
+  const createAnimeMinutes = jobMinutes(jobs("create", "anime"), 1);
+  const nonInitialWithoutCreateAnime = jobMinutes(
+    CRON_JOBS.filter((j) => j.phase !== "initial" && !(j.handler === "create" && j.medium === "anime")),
+    1,
+  );
+  for (const m of createAnimeMinutes) {
+    assert.equal(nonInitialWithoutCreateAnime.has(m), false, `create anime minute ${m} collides with another non-initial job`);
+  }
   // fill_empty: hourly on odd minutes (:03 anime, :09 manga), 6 min apart for single lock, clear of other non-initial jobs
   assert.deepEqual(minuteOfHour("fill_empty", "anime"), [3]);
   assert.deepEqual(minuteOfHour("fill_empty", "manga"), [9]);
