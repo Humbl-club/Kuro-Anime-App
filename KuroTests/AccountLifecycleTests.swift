@@ -219,9 +219,6 @@ enum LifecycleFixtures {
         service.imports.conciergeParseCache["concierge_parse|\(userA)"] = .init(value: try decode(
             ConciergeParseResponse.self, #"{"success":true,"userId":"a","items":[]}"#
         ), storedAt: now)
-        service.concierge.conciergeRecommendCache["concierge_recommend|\(userA)"] = .init(value: try decode(
-            ConciergeRecommendResponse.self, #"{"success":true}"#
-        ), storedAt: now)
         // Clubs + social
         service.clubs.clubBundleCache[ClubsStore.BundleKey(context: service.accountSession.current, clubId: "club-1")] = .init(value: try decode(ClubBundle.self, """
             {"club":{"id":"club-1","name":"A's club","description":null,"sharing_level":"status","max_members":20,
@@ -269,7 +266,6 @@ enum LifecycleFixtures {
         check("upcomingBackoff", service.releases.upcomingBackoff.failures == 0 && service.releases.upcomingBackoff.until == nil)
         check("discoverBundleCache", service.discovery.discoverBundleCache.isEmpty)
         check("conciergeParseCache", service.imports.conciergeParseCache.isEmpty)
-        check("conciergeRecommendCache", service.concierge.conciergeRecommendCache.isEmpty)
         check("clubBundleCache", service.clubs.clubBundleCache.isEmpty)
         check("clubActivityForMedia", service.clubs.clubActivityForMedia(mediaId: 101, mediaType: "ANIME").isEmpty)
         check("myClubs", service.clubs.myClubs.isEmpty)
@@ -402,7 +398,6 @@ struct PrivateStateResetTests {
         try await LifecycleFixtures.seedPrivateState(on: harness)
 
         #expect(!service.imports.conciergeParseCache.isEmpty)
-        #expect(!service.concierge.conciergeRecommendCache.isEmpty)
         #expect(!service.clubs.myClubs.isEmpty)
         #expect(!service.clubs.clubBundleCache.isEmpty)
         #expect(!service.collection.collectionFeedItems.isEmpty)
@@ -410,7 +405,6 @@ struct PrivateStateResetTests {
         await service.session.applySession(userId: LifecycleFixtures.userB, email: "b@example.com")
 
         #expect(service.imports.conciergeParseCache.isEmpty)
-        #expect(service.concierge.conciergeRecommendCache.isEmpty)
         #expect(service.clubs.myClubs.isEmpty)
         #expect(service.clubs.clubBundleCache.isEmpty)
         #expect(service.clubs.hasUnseenClubActivity == false)

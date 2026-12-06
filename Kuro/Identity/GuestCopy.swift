@@ -58,7 +58,7 @@ enum GuestCopy {
             return german ? "Deine Sammlung beginnt mit einem Konto" : "Your collection starts with an account"
         case .clubs:
             return german ? "Clubs beginnen mit einem Konto" : "Clubs start with an account"
-        case .concierge, .discover, .browse:
+        case .discover, .browse:
             return german ? "Erstelle ein Konto" : "Create an account"
         }
     }

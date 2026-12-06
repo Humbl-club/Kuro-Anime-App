@@ -9,7 +9,6 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { createAniListClient, INTAKE_USER_AGENT, parseRetryAfter } from "../_shared/anilist_client.ts";
 import { createPoliteClient, PoliteLimiter } from "../_shared/polite_fetch.ts";
-import { createMangaDexClient } from "../manga-chapter-enrich/mangadex.ts";
 import { hasValidImportSecret } from "../_shared/secret_auth.ts";
 import { run } from "./handler.ts";
 
@@ -57,12 +56,6 @@ serve(async (req) => {
 
   const startedMs = Date.now();
   const budgetMs = Number(payload?.timeBudgetMs) > 0 ? Number(payload.timeBudgetMs) : 50_000;
-  const dex = createMangaDexClient({
-    fetch: globalThis.fetch.bind(globalThis),
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    withinBudget: (started, budget) => Date.now() - started < budget,
-  });
-  const metrics = { api_429_count: 0, rate_limiter_wait_ms: 0, "429_cooldown_count": 0 };
 
   return run(payload, {
     supabase,
@@ -71,10 +64,8 @@ serve(async (req) => {
     muOfficialGroupIds: parseGroupIds(Deno.env.get("MU_OFFICIAL_GROUP_IDS")),
     syoboiFetch: createPoliteFetch(syoboiLimiter, startedMs + budgetMs),
     jikanFetch: createPoliteFetch(jikanLimiter, startedMs + budgetMs),
-    readMangaDexLinks: async (mangaDexId) => {
-      const { manga } = await dex.fetchMappedMangaDexTitle(mangaDexId, metrics, startedMs, budgetMs);
-      return manga?.attributes?.links ?? null;
-    },
+    // Commercial cutover (Wave 3): MangaDex runtime calls are permanently stripped.
+    readMangaDexLinks: () => Promise.resolve(null),
   });
 });
 

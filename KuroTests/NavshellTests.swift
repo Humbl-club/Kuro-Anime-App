@@ -25,7 +25,7 @@ struct NavshellTests {
     @Test("Title and club links open a journey; page links switch the pager; join switches to Clubs")
     func linkTargets() {
         let action = { (link: DeepLink) in
-            ShellLinkPolicy.action(for: link, onboardingOpen: false, conciergeInPager: false)
+            ShellLinkPolicy.action(for: link, onboardingOpen: false)
         }
         #expect(action(.anime(id: 7)) == .openJourney(.media(MediaRoute(kind: .anime, id: 7))))
         #expect(action(.manga(id: 7)) == .openJourney(.media(MediaRoute(kind: .manga, id: 7))))
@@ -37,23 +37,21 @@ struct NavshellTests {
         #expect(action(.authCallback(AuthCallbackPayload(code: "x"))) == .none)
     }
 
-    @Test("Concierge links route safely to Discover now that Concierge UI is retired")
-    func conciergeLinks() {
-        #expect(ShellLinkPolicy.action(for: .concierge(prompt: "mood"), onboardingOpen: false, conciergeInPager: false)
-                == .switchPage(.discover))
-        #expect(ShellLinkPolicy.action(for: .concierge(prompt: nil), onboardingOpen: false, conciergeInPager: true)
-                == .switchPage(.discover))
+    @Test("Retired kuro://concierge links are ignored cleanly")
+    func retiredConciergeDeepLinkReturnsNil() {
+        #expect(DeepLink.from(url: URL(string: "kuro://concierge")!) == nil)
+        #expect(DeepLink.from(url: URL(string: "kuro://concierge?prompt=mood")!) == nil)
     }
 
     @Test("While onboarding shows, every app link waits for the cover (auth callbacks never reach the shell)")
     func onboardingFirst() {
         let links: [DeepLink] = [.anime(id: 1), .manga(id: 2), .club(id: "c"), .collection, .discover,
-                                 .concierge(prompt: nil), .joinClub(code: "AB12CD34")]
+                                 .joinClub(code: "AB12CD34")]
         for link in links {
-            #expect(ShellLinkPolicy.action(for: link, onboardingOpen: true, conciergeInPager: false) == .waitForOnboarding)
+            #expect(ShellLinkPolicy.action(for: link, onboardingOpen: true) == .waitForOnboarding)
         }
         #expect(ShellLinkPolicy.action(for: .authCallback(AuthCallbackPayload(code: "x")),
-                                       onboardingOpen: true, conciergeInPager: false) == .none)
+                                       onboardingOpen: true) == .none)
     }
 
     @Test("Coordinator: a link while Search or Concierge is open closes the sheet, then opens the target")
@@ -94,8 +92,6 @@ struct NavshellTests {
         let pages: [(JourneyPage, String)] = [
             (ShellJourneyPages.search(), "custom:search"),
             (ShellJourneyPages.profile(onImportNavigation: { _ in }, onOpenCollection: {}), "custom:profile"),
-            (ShellJourneyPages.concierge(onImportNavigation: nil), "custom:concierge"),
-            (ShellJourneyPages.concierge(prompt: "list", review: true, onImportNavigation: nil), "custom:concierge:review"),
             (ShellJourneyPages.dataSources, "custom:profile:dataSources"),
             (ShellJourneyPages.clubs, "custom:profile:clubs"),
         ]
@@ -148,24 +144,24 @@ struct NavshellTests {
     @Test("A covered page stays alive; a popped page or an ended journey does not")
     func pageLifetime() {
         let profileID = "custom:\(ShellPageID.profile)"
-        let conciergeID = "custom:\(ShellPageID.concierge)"
+        let searchID = "custom:\(ShellPageID.search)"
         let navigator = JourneyNavigator(root: ShellJourneyPages.profile(onImportNavigation: { _ in }, onOpenCollection: {}))
         let lifetime = ShellJourneyLifetime(navigator: navigator)
         #expect(lifetime.contains(pageID: profileID))
-        #expect(!lifetime.contains(pageID: conciergeID))
+        #expect(!lifetime.contains(pageID: searchID))
 
-        navigator.open(ShellJourneyPages.concierge(onImportNavigation: nil))
+        navigator.open(ShellJourneyPages.search())
         navigator.open(JourneyPage.media(MediaRoute(kind: .anime, id: 1)))
         #expect(lifetime.contains(pageID: profileID))      // covered by pushes
-        #expect(lifetime.contains(pageID: conciergeID))
+        #expect(lifetime.contains(pageID: searchID))
         navigator.pop()
         navigator.pop()
-        #expect(!lifetime.contains(pageID: conciergeID))   // popped: tears down
+        #expect(!lifetime.contains(pageID: searchID))      // popped: tears down
 
         var ran: [String] = []
         lifetime.onEnd(profileID) { ran.append("profile") }
-        lifetime.onEnd(conciergeID) { ran.append("concierge") }
-        lifetime.cancel(conciergeID)                        // it tore itself down when popped
+        lifetime.onEnd(searchID) { ran.append("search") }
+        lifetime.cancel(searchID)                          // it tore itself down when popped
         lifetime.end()
         lifetime.end()
         #expect(ran == ["profile"])

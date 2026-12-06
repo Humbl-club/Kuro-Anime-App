@@ -34,6 +34,9 @@ enum KuroLegalLinks {
         return URL(string: "\(universalLinkBase)/join/\(trimmed)")
     }
 
+    /// Public Movie of the Night Streaming Availability API attribution URL.
+    static let movieOfTheNightAPI = URL(string: "https://www.movieofthenight.com/about/api")!
+
     static let privacy = URL(string: legalSiteBase + "/privacy")
 
     static func privacy(german: Bool) -> URL? {
@@ -88,18 +91,14 @@ struct KuroDataSource: Identifiable, Equatable {
             germanUse: "Informationen zu Manga-Veröffentlichungen, wo verfügbar."
         ),
         KuroDataSource(
-            id: "mangadex", name: "MangaDex", host: "mangadex.org", url: URL(string: "https://mangadex.org"),
-            englishUse: "Manga chapter information, where available.",
-            germanUse: "Informationen zu Manga-Kapiteln, wo verfügbar."
-        ),
-        KuroDataSource(
-            id: "animethemes", name: "AnimeThemes", host: "animethemes.moe", url: URL(string: "https://animethemes.moe"),
-            englishUse: "Opening and ending song information, where available.",
-            germanUse: "Informationen zu Vor- und Abspannliedern, wo verfügbar."
+            id: "dnb", name: "Deutsche Nationalbibliothek", host: "dnb.de",
+            url: URL(string: "https://www.dnb.de/EN/Professionell/Metadatendienste/Datenbezug/SRU/sru_node.html"),
+            englishUse: "German manga edition and ISBN metadata under CC0 1.0, where available.",
+            germanUse: "Metadaten zu deutschen Manga-Ausgaben und ISBNs unter CC0 1.0, wo verfügbar."
         ),
         KuroDataSource(
             id: "movieofthenight", name: "Movie of the Night", host: "movieofthenight.com",
-            url: URL(string: "https://www.movieofthenight.com/about/api"),
+            url: KuroLegalLinks.movieOfTheNightAPI,
             englishUse: "Country-scoped streaming availability, audio and subtitles, where available.",
             germanUse: "Länderspezifische Streaming-Verfügbarkeit sowie Ton- und Untertitelsprachen, wo verfügbar."
         )

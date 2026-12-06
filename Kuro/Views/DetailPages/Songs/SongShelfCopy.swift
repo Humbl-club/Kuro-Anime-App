@@ -42,7 +42,7 @@ nonisolated enum SongShelfCopy {
     /// The data lane's player stops (it has no pause): the words say what happens.
     static func stopLabel(german: Bool) -> String { german ? "Vorschau anhalten" : "Stop preview" }
     static func previewUnavailable(german: Bool) -> String { german ? "Vorschau nicht verfügbar." : "Preview unavailable." }
-    static func songListSource(german: Bool) -> String { german ? "Songliste: AnimeThemes" : "Song list: AnimeThemes" }
+    static func songListSource(german: Bool) -> String { german ? "Katalog-Songliste" : "Catalogue song list" }
     static func appleMusicLink(german: Bool) -> String { "Apple Music ↗" }
     static func spotifyLink(german: Bool) -> String { "Spotify ↗" }
     static func openInAppleMusicLink(german: Bool) -> String { openInAppleMusic(german: german) + " ↗" }

@@ -261,7 +261,7 @@ struct CompositionGraphTests {
     static func expectedAccountScopedStates(_ g: AppGraph) -> [ObjectIdentifier] {
         let owners: [any AccountScopedState] = [
             g.libraryActions, g.home, g.collection, g.libraryTags, g.customLists, g.upNext, g.discovery, g.recommendations, g.releases, g.social, g.availability,
-            g.clubs, g.imports, g.concierge, g.taste, g.support, g.libraryExport, g.widgets, g.pushTokens, g.spotlight, g.songPreview, g.freshness, g.interactionTelemetry,
+            g.clubs, g.imports, g.taste, g.support, g.libraryExport, g.widgets, g.pushTokens, g.spotlight, g.songPreview, g.freshness, g.interactionTelemetry,
         ]
         return owners.map { ObjectIdentifier($0) }
     }
@@ -298,7 +298,7 @@ struct CompositionGraphTests {
         #expect(g.session.identity === g.identity)
         #expect(g.session.accountSession === g.accountSession)
         #expect(g.memoryPressure.owners.map { ObjectIdentifier($0) }
-                == [ObjectIdentifier(g.catalog), ObjectIdentifier(g.discovery), ObjectIdentifier(g.imports), ObjectIdentifier(g.concierge)])
+                == [ObjectIdentifier(g.catalog), ObjectIdentifier(g.discovery), ObjectIdentifier(g.imports), ObjectIdentifier(g.commerce)])
         if kind == .testing {
             #expect(!g.identity.isAuthBootstrapping, "a testing graph never starts a launch restore")
             #expect(g.flags !== AppComposition.shared.flags, "a testing graph never shares the app's flags")

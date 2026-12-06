@@ -880,11 +880,9 @@ struct DetailProviderLinksTests {
         #expect(snap.all.map(\.title) == ["RTL+"])
         #expect(global.map(\.slug) == ["rtlplus"])
 
-        // Browse watch language catalog order & RTL+ allowlist/ranking
+        // Browse watch language catalog order (Wave 6: focused core + original languages) & RTL+ allowlist/ranking
         #expect(KuroStreamingLanguage.browseCoreLanguages == ["en", "de", "fr", "es"])
-        #expect(KuroStreamingLanguage.browseAllLanguages.prefix(4).map { $0 } == ["en", "de", "fr", "es"])
-        #expect(KuroStreamingLanguage.browseAllLanguages.contains("it"))
-        #expect(KuroStreamingLanguage.browseAllLanguages.contains("pl"))
+        #expect(KuroStreamingLanguage.browseAllLanguages == ["en", "de", "fr", "es", "ja"])
         #expect(KuroStreamingLanguage.browseAllLanguages.last == "ja")
         #expect(harness.availability.animeProviderRanking.contains("rtlplus"))
         #expect(harness.availability.animeLegalProviderAllowlist.contains("rtl+"))

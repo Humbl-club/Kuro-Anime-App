@@ -63,7 +63,7 @@ extension ImportsService {
             // Parsing is CPU/file work. The mounted account is checked again before any journal/RPC.
             let parsed = try await Task.detached(priority: .utility) {
                 try Task.checkCancellation()
-                return LibraryImportBatch.prepareForReview(try MALExportParser.parse(data).map { $0.draft() })
+                return LibraryImportBatch.prepareForReview(try LibraryFileImportParser.parse(data, filename: label).map { $0.draft() })
             }.value
             try self.checkWorkflow(origin)
             let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()

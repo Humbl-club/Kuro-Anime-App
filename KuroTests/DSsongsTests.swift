@@ -335,7 +335,7 @@ struct SongShelfTests {
         #expect(SongShelfCopy.attribution(german: KuroLocale.isGerman) == SongPreviewCopy.attribution)
         #expect(SongShelfCopy.openInAppleMusic(german: KuroLocale.isGerman) == SongPreviewCopy.openInAppleMusic)
         #expect(SongShelfCopy.attribution(german: false) == "Preview courtesy of Apple Music")
-        #expect(SongShelfCopy.songListSource(german: true) == "Songliste: AnimeThemes")
+        #expect(SongShelfCopy.songListSource(german: true) == "Katalog-Songliste")
         #expect(SongShelfCopy.playLabel("Akari", german: false) == "Play preview of Akari")
         #expect(SongShelfCopy.playLabel("Akari", german: true) == "Vorschau von Akari abspielen")
         #expect(SongShelfCopy.previewUnavailable(german: true) == "Vorschau nicht verfügbar.")

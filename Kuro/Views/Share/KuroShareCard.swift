@@ -3,20 +3,46 @@ import KuroLibrary
 import SwiftUI
 import UIKit
 
-// MARK: - Editorial Share Cards (4:5 portrait, synchronous ImageRenderer-safe)
+// MARK: - Editorial Share Cards (4:5 Feed & 9:16 Story, synchronous ImageRenderer-safe)
 // Every card receives already-loaded `UIImage?` artwork (never async network images) so
 // `KuroShareCardRenderer` renders deterministically on frame 0 in light editorial paper palette.
 
+nonisolated enum KuroShareCardAspect: String, CaseIterable, Identifiable, Sendable {
+    /// 4:5 editorial feed card (`360 x 450` pt -> `1080 x 1350` px @3x).
+    case feed
+    /// 9:16 vertical story card (`360 x 640` pt -> `1080 x 1920` px @3x).
+    case story
+
+    var id: String { rawValue }
+
+    var size: CGSize {
+        switch self {
+        case .feed: return CGSize(width: 360, height: 450)
+        case .story: return CGSize(width: 360, height: 640)
+        }
+    }
+
+    func label(german: Bool) -> String {
+        switch self {
+        case .feed: return german ? "4:5 Beitrag" : "4:5 Feed"
+        case .story: return "9:16 Story"
+        }
+    }
+}
+
 enum KuroShareCardMetrics {
-    static let size = CGSize(width: 360, height: 450)
+    static let size = KuroShareCardAspect.feed.size
+    static let storySize = KuroShareCardAspect.story.size
 }
 
 private struct ShareCardShell<Content: View>: View {
     let kicker: String
     let linkLabel: String
+    var aspect: KuroShareCardAspect = .feed
     @ViewBuilder let content: () -> Content
 
     var body: some View {
+        let isStory = aspect == .story
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
                 Text(kicker)
@@ -39,7 +65,7 @@ private struct ShareCardShell<Content: View>: View {
 
             content()
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(.vertical, 18)
+                .padding(.vertical, isStory ? 26 : 18)
 
             Rectangle()
                 .fill(Color.kuroHairline)
@@ -59,14 +85,14 @@ private struct ShareCardShell<Content: View>: View {
             }
             .padding(.top, 12)
         }
-        .padding(24)
-        .frame(width: KuroShareCardMetrics.size.width, height: KuroShareCardMetrics.size.height)
+        .padding(.horizontal, isStory ? 28 : 24)
+        .padding(.vertical, isStory ? 44 : 24)
+        .frame(width: aspect.size.width, height: aspect.size.height)
         .background(Color.kuroCanvasPage)
         .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.kuroHairline, lineWidth: 1)
+            Rectangle()
+                .strokeBorder(isStory ? Color.clear : Color.kuroHairline, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .environment(\.colorScheme, .light)
     }
 }
@@ -207,58 +233,119 @@ struct KuroMediaShareCard: View {
     let linkPath: String
     let artwork: UIImage?
     let german: Bool
+    var aspect: KuroShareCardAspect = .feed
 
     var body: some View {
         ShareCardShell(
             kicker: kind == .anime ? "ANIME" : "MANGA",
-            linkLabel: linkPath
+            linkLabel: linkPath,
+            aspect: aspect
         ) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 14) {
-                    artworkView
-                        .frame(width: 96, height: 140)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.kuroHairline, lineWidth: 0.5)
-                        )
+            if aspect == .story {
+                storyLayout
+            } else {
+                feedLayout
+            }
+        }
+    }
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(title)
-                            .font(.system(size: 21, weight: .semibold, design: .serif))
-                            .foregroundStyle(Color.kuroInk)
-                            .lineLimit(4)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        if let metadataLine, !metadataLine.isEmpty {
-                            Text(metadataLine)
-                                .font(.system(size: 12, weight: .regular))
-                                .foregroundStyle(Color.kuroInkSecondary)
-                                .lineLimit(2)
-                        }
-
-                        if let statusBadge, !statusBadge.isEmpty {
-                            Text(statusBadge)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(Color.kuroInk)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Color.kuroControlFill, in: Capsule())
-                        }
-                    }
-                }
-
-                if let excerpt, !excerpt.isEmpty {
-                    Text(excerpt)
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(Color.kuroInkSecondary)
-                        .lineSpacing(3)
-                        .lineLimit(6)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
+    private var storyLayout: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Spacer(minLength: 0)
+                artworkView
+                    .frame(width: 168, height: 244)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.kuroHairline, lineWidth: 0.75)
+                    )
                 Spacer(minLength: 0)
             }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title)
+                    .font(.system(size: 25, weight: .semibold, design: .serif))
+                    .foregroundStyle(Color.kuroInk)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let metadataLine, !metadataLine.isEmpty {
+                    Text(metadataLine)
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(Color.kuroInkSecondary)
+                        .lineLimit(2)
+                }
+
+                if let statusBadge, !statusBadge.isEmpty {
+                    Text(statusBadge)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.kuroInk)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.kuroControlFill, in: Capsule())
+                }
+            }
+
+            if let excerpt, !excerpt.isEmpty {
+                Text(excerpt)
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(Color.kuroInkSecondary)
+                    .lineSpacing(3.5)
+                    .lineLimit(5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var feedLayout: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 14) {
+                artworkView
+                    .frame(width: 96, height: 140)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.kuroHairline, lineWidth: 0.5)
+                    )
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(title)
+                        .font(.system(size: 21, weight: .semibold, design: .serif))
+                        .foregroundStyle(Color.kuroInk)
+                        .lineLimit(4)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let metadataLine, !metadataLine.isEmpty {
+                        Text(metadataLine)
+                            .font(.system(size: 12, weight: .regular))
+                            .foregroundStyle(Color.kuroInkSecondary)
+                            .lineLimit(2)
+                    }
+
+                    if let statusBadge, !statusBadge.isEmpty {
+                        Text(statusBadge)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.kuroInk)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Color.kuroControlFill, in: Capsule())
+                    }
+                }
+            }
+
+            if let excerpt, !excerpt.isEmpty {
+                Text(excerpt)
+                    .font(.system(size: 12.5, weight: .regular))
+                    .foregroundStyle(Color.kuroInkSecondary)
+                    .lineSpacing(3)
+                    .lineLimit(6)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 0)
         }
     }
 

@@ -28,15 +28,14 @@ struct KuroApp: App {
     @State private var releases = AppComposition.shared.releases
     @State private var social = AppComposition.shared.social
     @State private var availability = AppComposition.shared.availability
+    @State private var commerce = AppComposition.shared.commerce
     @State private var clubs = AppComposition.shared.clubs
     @State private var collection = AppComposition.shared.collection
     @State private var upNext = AppComposition.shared.upNext
     @State private var libraryTags = AppComposition.shared.libraryTags
     @State private var customLists = AppComposition.shared.customLists
     @State private var imports = AppComposition.shared.imports
-    @State private var concierge = AppComposition.shared.concierge
     @State private var taste = AppComposition.shared.taste
-    @State private var deviceIntelligence = AppComposition.shared.deviceIntelligence
     @State private var support = AppComposition.shared.support
     @State private var libraryExport = AppComposition.shared.libraryExport
     @State private var banner = AppComposition.shared.banner
@@ -86,15 +85,14 @@ struct KuroApp: App {
                 .environment(releases)
                 .environment(social)
                 .environment(availability)
+                .environment(commerce)
                 .environment(clubs)
                 .environment(collection)
                 .environment(upNext)
                 .environment(libraryTags)
                 .environment(customLists)
                 .environment(imports)
-                .environment(concierge)
                 .environment(taste)
-                .environment(deviceIntelligence)
                 .environment(support)
                 .environment(libraryExport)
                 .environment(banner)

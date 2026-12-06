@@ -142,6 +142,7 @@ struct AnimeDetailPage: View {
     @State private var toastTask: Task<Void, Never>?
     @State private var showVerdict = false
     @State private var showProviders = false
+    @State private var sharePayload: KuroMediaSharePayload? = nil
     @State private var watchLinks: ProviderLinkSnapshot?
     @State private var globalProviders: [ProviderAvailabilityProvider]
     @State private var providerSheetInitialScope: ProviderAvailabilityScope? = nil
@@ -429,6 +430,14 @@ struct AnimeDetailPage: View {
             .kuroLeavesJourney()
         }
         .kuroNavigationLayer("detail.providers", isPresented: $showProviders)
+        .sheet(item: $sharePayload) { payload in
+            KuroShareCardSheet(payload: payload)
+                .kuroLeavesJourney()
+        }
+        .kuroNavigationLayer("detail.share", isPresented: Binding(
+            get: { sharePayload != nil },
+            set: { if !$0 { sharePayload = nil } }
+        ))
         // No page-local presenter: inside a journey every tap pushes and tools open from the journey's
         // tool slot (navigation contract; `\.kuroRoutes` comes from the journey host).
     }
@@ -765,15 +774,14 @@ struct AnimeDetailPage: View {
 
     private func share() {
         let metadata = facts.filter { !$0.isScore }.prefix(3).map(\.text).joined(separator: " · ")
-        KuroShareCardRenderer.presentMediaCard(
+        sharePayload = KuroMediaSharePayload(
             kind: .anime,
             mediaId: anime.id,
             title: pageTitle,
             metadataLine: metadata.isEmpty ? nil : metadata,
             excerpt: hook ?? (anime.hasMeaningfulSynopsis ? anime.displayDescription : nil),
             entry: entry,
-            artworkURLs: [coverURL, heroURL],
-            german: german
+            artworkURLs: [coverURL, heroURL]
         )
     }
 

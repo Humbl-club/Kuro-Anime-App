@@ -114,7 +114,7 @@ struct KuroMainView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     enum Section: Int, CaseIterable {
-        case taste, concierge, discover, browse, collection, clubs, home
+        case taste, discover, browse, collection, clubs, home
 
         var title: String {
             switch self {
@@ -122,8 +122,6 @@ struct KuroMainView: View {
                 return "TASTE"
             case .home:
                 return "HOME"
-            case .concierge:
-                return "CONCIERGE"
             case .discover:
                 return "DISCOVER"
             case .browse:
@@ -140,7 +138,6 @@ struct KuroMainView: View {
             switch self {
             case .taste: return KuroLocale.text("Taste", "Geschmack")
             case .home: return KuroLocale.text("Home", "Start")
-            case .concierge: return "Concierge"
             case .discover: return KuroLocale.text("Discover", "Entdecken")
             case .browse: return KuroLocale.text("Browse", "Katalog")
             case .collection: return KuroLocale.text("Collection", "Sammlung")
@@ -207,10 +204,6 @@ struct KuroMainView: View {
     /// Isolated 120 Hz scroll state observed ONLY inside the header's tiny scrubbing indicator leaf.
     @State private var pagerDrag = KuroPagerDragState()
     @State private var pendingJoinCode: String? = nil
-    @State private var pendingConciergePrompt: String? = nil
-    @State private var pendingPromptClearTask: Task<Void, Never>? = nil
-    @State private var showConciergeSheet = false
-    @State private var conciergeSheetPrompt: String? = nil
     /// A deep link that arrived while the onboarding cover was showing: it runs once the cover has
     /// finished closing (N10: the cover finishes first).
     @State private var linkAfterOnboarding: DeepLink? = nil
@@ -252,21 +245,9 @@ struct KuroMainView: View {
                                                             entryCount: library.allEntries.count)
     }
 
-    private var conciergeEditorialV1Enabled: Bool {
-        // Concierge has fully migrated to the editorial shell.
-        true
-    }
-
-    private var hidesHeaderForConcierge: Bool {
-        // With the Deck at index 0 the header returns to standard behavior;
-        // the concierge hide rule only applies to the legacy (flag-off) pager.
-        !flags.tasteDeckV1Enabled && selection == .concierge && conciergeEditorialV1Enabled
-    }
-
     private func sectionFromLaunchArgument(_ raw: String) -> Section? {
         switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "taste": return .taste
-        case "concierge": return .concierge
         case "discover": return .discover
         case "browse": return .browse
         case "home": return .home
@@ -432,7 +413,6 @@ struct KuroMainView: View {
             section: section,
             isCurrent: currentTaskSection == section,
             isGuest: guest?.isGuest == true,
-            pendingConciergePrompt: pendingConciergePrompt,
             pendingJoinCode: $pendingJoinCode,
             actions: configuredPagerActions(),
             homeNewAccountLatch: homeNewAccountLatch,
@@ -446,30 +426,28 @@ struct KuroMainView: View {
 
     @ViewBuilder
     private var mainHeader: some View {
-        if !hidesHeaderForConcierge {
-            KuroHeaderNew(
-                selection: $selection,
-                showProfileSheet: $showProfileSheet,
-                showSearchSheet: $showSearchSheet,
-                onOpenSearch: {
-                    // Series Home: the selected medium is the default scope (rulebook 14.6).
-                    pendingSearchScope = flags.seriesHomeNativeV1Enabled
-                        ? (home.medium == "manga" ? .manga : .anime)
-                        : .all
-                    searchSession += 1
-                    showSearchSheet = true
-                },
-                onOpenGuestContact: {
-                    showGuestContactSheet = true
-                },
-                onPicture: homeInvitation,
-                tasteMedium: tasteMedium,
-                discoverIssue: discoverIssue,
-                onTitleTap: { triggerScrollToTop() },
-                dragState: pagerDrag,
-                pagerWidth: rootWidth
-            )
-        }
+        KuroHeaderNew(
+            selection: $selection,
+            showProfileSheet: $showProfileSheet,
+            showSearchSheet: $showSearchSheet,
+            onOpenSearch: {
+                // Series Home: the selected medium is the default scope (rulebook 14.6).
+                pendingSearchScope = flags.seriesHomeNativeV1Enabled
+                    ? (home.medium == "manga" ? .manga : .anime)
+                    : .all
+                searchSession += 1
+                showSearchSheet = true
+            },
+            onOpenGuestContact: {
+                showGuestContactSheet = true
+            },
+            onPicture: homeInvitation,
+            tasteMedium: tasteMedium,
+            discoverIssue: discoverIssue,
+            onTitleTap: { triggerScrollToTop() },
+            dragState: pagerDrag,
+            pagerWidth: rootWidth
+        )
     }
 
     var body: some View {
@@ -524,7 +502,6 @@ struct KuroMainView: View {
                             order: swipeOrder,
                             suppressCardTaps: suppressCardTaps,
                             tapGate: pagerTapGate,
-                            pendingConciergePrompt: pendingConciergePrompt,
                             pendingJoinCode: $pendingJoinCode,
                             actions: configuredPagerActions(),
                             homeNewAccountLatch: homeNewAccountLatch,
@@ -576,26 +553,11 @@ struct KuroMainView: View {
                    let value = kv.split(separator: "=", maxSplits: 1).last
                 {
                     let raw = String(value).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                    if raw == "concierge" && !swipeOrder.contains(.concierge) {
-                        // Archived concierge opens as a sheet when the Deck owns index 0.
-                        pageChosen = true
-                        conciergeSheetPrompt = nil
-                        showConciergeSheet = true
-                    } else if let target = sectionFromLaunchArgument(raw) {
+                    if let target = sectionFromLaunchArgument(raw) {
                         pageChosen = true
                         selection = target
                         currentTaskSection = target
                         mountedSections.insert(target)
-                    }
-                } else if args.contains("--kuro-start-concierge") {
-                    pageChosen = true
-                    if !swipeOrder.contains(.concierge) {
-                        conciergeSheetPrompt = nil
-                        showConciergeSheet = true
-                    } else {
-                        selection = .concierge
-                        currentTaskSection = .concierge
-                        mountedSections.insert(.concierge)
                     }
                 } else if flags.seriesHomeNativeV1Enabled, !pageChosen {
                     autoSelect(.home)
@@ -740,7 +702,7 @@ struct KuroMainView: View {
                     case .home:
                         await home.load()
                         await home.drain()
-                    case .discover, .concierge, .browse, .taste:
+                    case .discover, .browse, .taste:
                         // Discover reloads itself after a failed or empty load.
                         break
                     }
@@ -770,12 +732,6 @@ struct KuroMainView: View {
                     handleDeepLink(link)
                 }
             }
-            .sheet(isPresented: $showConciergeSheet) {
-                ShellJourneyHost(root: ShellJourneyPages.concierge(prompt: conciergeSheetPrompt,
-                                                                   onImportNavigation: navigateFromImport),
-                                 layer: "concierge")
-            }
-            .kuroNavigationLayer("concierge", isPresented: $showConciergeSheet)
             .fullScreenCover(isPresented: $showOnboarding, onDismiss: {
                 // N10: a link that arrived during onboarding runs after the cover has finished closing.
                 guard let link = linkAfterOnboarding else { return }
@@ -795,7 +751,7 @@ struct KuroMainView: View {
             if let transientBannerMessage = banner.message {
                 VStack {
                     KuroTransientBanner(message: transientBannerMessage)
-                        .padding(.top, hidesHeaderForConcierge ? 20 : 10)
+                        .padding(.top, 10)
                     Spacer()
                 }
                 .padding(.horizontal, 20)
@@ -833,7 +789,6 @@ struct KuroMainView: View {
         } else {
             showProfileSheet = false
             showSearchSheet = false
-            showConciergeSheet = false
             action()
         }
     }
@@ -841,9 +796,8 @@ struct KuroMainView: View {
     private func handleDeepLink(_ link: DeepLink) {
         // A link (also one stashed before this view existed) decides the page; hydrating flags won't.
         pageChosen = true
-        let linkAction = ShellLinkPolicy.action(for: link, onboardingOpen: showOnboarding,
-                                                conciergeInPager: swipeOrder.contains(.concierge))
-        // W5: a guest's club and Concierge links open the sign-up sheet instead (the club join is replayed
+        let linkAction = ShellLinkPolicy.action(for: link, onboardingOpen: showOnboarding)
+        // W5: a guest's club links open the sign-up sheet instead (the club join is replayed
         // after sign-up); title, Discover and every other link open normally.
         if guest?.isGuest == true {
             switch linkAction {
@@ -863,9 +817,6 @@ struct KuroMainView: View {
                     }
                     return
                 }
-            case .openConciergeSheet, .openConciergePage:
-                collapseThen { _ = GuestGate.allows(nil, guest: guest, routes: routes) }
-                return
             default:
                 break
             }
@@ -883,26 +834,6 @@ struct KuroMainView: View {
                 selection = page
                 mountedSections.insert(page)
             }
-        case .openConciergeSheet(let prompt):
-            // Archived: Concierge is a sheet; the prompt reaches a fresh ConciergeView's initialPrompt
-            // (consumed once on appear).
-            collapseThen {
-                conciergeSheetPrompt = prompt
-                showConciergeSheet = true
-            }
-        case .openConciergePage(let prompt):
-            collapseThen {
-                selection = .concierge
-                mountedSections.insert(.concierge)
-                pendingConciergePrompt = prompt
-                // Clear after next runloop so ConciergeView can consume it once
-                pendingPromptClearTask?.cancel()
-                pendingPromptClearTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 500_000_000)
-                    guard !Task.isCancelled else { return }
-                    pendingConciergePrompt = nil
-                }
-            }
         case .joinClub(let code):
             // ClubsView consumes pendingJoinCode and opens the join sheet prefilled.
             collapseThen {
@@ -918,7 +849,7 @@ struct KuroMainView: View {
 
 extension KuroMainView {
     private var keyboardShortcutsEnabled: Bool {
-        !showOnboarding && !showSearchSheet && !showProfileSheet && !showConciergeSheet && navigation?.slot.presented == nil
+        !showOnboarding && !showSearchSheet && !showProfileSheet && navigation?.slot.presented == nil
     }
 
     @ViewBuilder
@@ -1191,7 +1122,6 @@ private struct KuroSectionPager: View {
     let suppressCardTaps: Bool
     /// Drops page opens while the pager is mid-swipe (navigation contract N9).
     let tapGate: KuroPagerTapGate
-    var pendingConciergePrompt: String?
     @Binding var pendingJoinCode: String?
     let actions: KuroPagerActions
     /// Home's new-account decision (`KuroMainView.homeNewAccountLatch`).
@@ -1230,7 +1160,6 @@ private struct KuroSectionPager: View {
         order: [Section],
         suppressCardTaps: Bool,
         tapGate: KuroPagerTapGate,
-        pendingConciergePrompt: String?,
         pendingJoinCode: Binding<String?>,
         actions: KuroPagerActions,
         homeNewAccountLatch: Bool?,
@@ -1250,7 +1179,6 @@ private struct KuroSectionPager: View {
         self.order = order
         self.suppressCardTaps = suppressCardTaps
         self.tapGate = tapGate
-        self.pendingConciergePrompt = pendingConciergePrompt
         self._pendingJoinCode = pendingJoinCode
         self.actions = actions
         self.homeNewAccountLatch = homeNewAccountLatch
@@ -1418,7 +1346,6 @@ private struct KuroSectionPager: View {
                 section: section,
                 isCurrent: isSettledCurrent,
                 isGuest: guest?.isGuest == true,
-                pendingConciergePrompt: pendingConciergePrompt,
                 pendingJoinCode: $pendingJoinCode,
                 actions: actions,
                 homeNewAccountLatch: homeNewAccountLatch,
@@ -1446,7 +1373,6 @@ private struct KuroSectionPageContent: View {
     let section: Section
     let isCurrent: Bool
     let isGuest: Bool
-    var pendingConciergePrompt: String?
     @Binding var pendingJoinCode: String?
     let actions: KuroPagerActions
     var homeNewAccountLatch: Bool?
@@ -1471,9 +1397,6 @@ private struct KuroSectionPageContent: View {
                              onExploreTaste: actions.onExploreTaste, onOpenClubs: actions.onOpenClubs,
                              newAccountLatch: homeNewAccountLatch,
                              scrollToTopTick: sectionTopTicks[.home, default: 0])
-                case .concierge:
-                    ConciergeView(assistantEnabled: true, initialPrompt: pendingConciergePrompt,
-                                  onImportNavigation: actions.onImportNavigation)
                 case .discover:
                     EditorialDiscoverView(issue: $discoverIssue, scrollPosition: $discoverScroll,
                                           isCurrent: isCurrent, scrollToTopTick: discoverTopTick,
@@ -1524,9 +1447,10 @@ private struct HomeInvitationWash: View {
 
 /// The header's neighbour link between Home and Taste (pure; tested).
 enum KuroHeaderNeighbour {
-    /// Home links to Taste and Taste to Home, only when the pager holds both pages.
-    static func link(for section: KuroMainView.Section, order: [KuroMainView.Section]) -> KuroMainView.Section? {
-        guard order.contains(.home), order.contains(.taste) else { return nil }
+    /// Home links to Taste and Taste to Home, only when the pager holds both pages
+    /// and the user is signed in (Guest Mode already places Search, Sign in and Legal on the right).
+    static func link(for section: KuroMainView.Section, order: [KuroMainView.Section], isGuest: Bool = false) -> KuroMainView.Section? {
+        guard !isGuest, order.contains(.home), order.contains(.taste) else { return nil }
         switch section {
         case .home: return .taste
         case .taste: return .home
@@ -1570,6 +1494,14 @@ struct KuroHeaderRowLayout: Equatable {
     /// The prototype wordmark's tracking (SF 18 w800, tracking 3).
     static let wordmarkTracking: CGFloat = 3
 
+    /// Search (44), "Sign in" / "Anmelden" (min 44, +8 horizontal padding), and Legal menu (44),
+    /// minus the 6 pt trailing inset, plus breathing room before the centred page name.
+    static func guestActionsWidth(signInTitle: String, traits: UITraitCollection? = nil) -> CGFloat {
+        let signInSize = scaled(13, .footnote, max: 20, traits: traits)
+        let signInWidth = max(44, measure(signInTitle, size: signInSize, weight: .medium) + 8)
+        return 44 + signInWidth + 44 - 6 + wordmarkGap
+    }
+
     /// A font size scaled with Dynamic Type for `style`, capped. `traits` nil: the current text size.
     static func scaled(_ size: CGFloat, _ style: UIFont.TextStyle, max cap: CGFloat,
                        traits: UITraitCollection? = nil) -> CGFloat {
@@ -1605,6 +1537,7 @@ struct KuroHeaderRowLayout: Equatable {
         let widthBucket: Int
         let pageNames: [String]
         let neighbourTitle: String?
+        let actionsWidthBucket: Int
         let contentSizeCategory: String
         let isBoldTextEnabled: Bool
     }
@@ -1618,12 +1551,14 @@ struct KuroHeaderRowLayout: Equatable {
     /// centre, so the page name is never pushed past the leading edge.
     @MainActor
     static func resolve(rowWidth: CGFloat, pageNames: [String], neighbourTitle: String?,
+                        actionsWidth: CGFloat = Self.actionsWidth,
                         traits: UITraitCollection? = nil) -> KuroHeaderRowLayout {
-        let cacheKey: ResolveCacheKey? = (traits == nil && rowWidth.isFinite)
+        let cacheKey: ResolveCacheKey? = (traits == nil && rowWidth.isFinite && actionsWidth.isFinite)
             ? ResolveCacheKey(
                 widthBucket: Int(floor(rowWidth)),
                 pageNames: pageNames,
                 neighbourTitle: neighbourTitle,
+                actionsWidthBucket: Int(ceil(actionsWidth)),
                 contentSizeCategory: UIApplication.shared.preferredContentSizeCategory.rawValue,
                 isBoldTextEnabled: UIAccessibility.isBoldTextEnabled
             )
@@ -1738,7 +1673,7 @@ struct KuroHeaderNew: View {
     private static let neighbourFont = Font.kuroCustom(12, relativeTo: .footnote, maxSize: 20)
 
     private var neighbour: KuroMainView.Section? {
-        KuroHeaderNeighbour.link(for: selection, order: swipeOrder)
+        KuroHeaderNeighbour.link(for: selection, order: swipeOrder, isGuest: guest?.isGuest == true)
     }
 
     /// "Discover, 3 of 5" plus the Clubs activity note (VoiceOver value of the section control).
@@ -1765,10 +1700,14 @@ struct KuroHeaderNew: View {
             let roomy = !dynamicTypeSize.isAccessibilitySize
             return KuroHeaderRowLayout(showsWordmark: roomy, showsNeighbour: roomy && neighbour != nil, centreShift: 0)
         }
+        let trailingActionsWidth = guest?.isGuest == true
+            ? KuroHeaderRowLayout.guestActionsWidth(signInTitle: KuroLocale.text("Sign in", "Anmelden"))
+            : KuroHeaderRowLayout.actionsWidth
         return KuroHeaderRowLayout.resolve(
             rowWidth: rowWidth,
             pageNames: swipeOrder.map(\.spokenName),
-            neighbourTitle: neighbour.map { KuroHeaderNeighbour.title(to: $0, german: KuroLocale.isGerman) }
+            neighbourTitle: neighbour.map { KuroHeaderNeighbour.title(to: $0, german: KuroLocale.isGerman) },
+            actionsWidth: trailingActionsWidth
         )
     }
 
@@ -1884,13 +1823,19 @@ struct KuroHeaderNew: View {
             if guest?.isGuest == true {
                 // W5: a guest has no profile or sign-out; one "Sign in" opens the sign-up sheet on Sign in,
                 // plus a quiet menu for Contact us and legal links required before sign-up (DDG § 5 / GDPR).
-                Button(KuroLocale.text("Sign in", "Anmelden")) {
+                Button {
                     KuroAccessibility.impactHaptic(.light)
                     _ = GuestGate.allows(nil, guest: guest, routes: routes, mode: .signIn)
+                } label: {
+                    Text(KuroLocale.text("Sign in", "Anmelden"))
+                        .font(.kuroCustom(13, weight: .medium, relativeTo: .footnote, maxSize: 20))
+                        .foregroundStyle(inkColor)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .font(.kuroCustom(13, weight: .medium, relativeTo: .footnote, maxSize: 20))
-                .foregroundStyle(inkColor)
-                .frame(minWidth: 44, minHeight: 44)
                 .buttonStyle(KuroHeaderIconButtonStyle())
                 .accessibilityIdentifier("header.signIn")
 

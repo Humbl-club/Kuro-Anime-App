@@ -250,7 +250,7 @@ nonisolated struct ThemeSong: Hashable, Sendable, Identifiable {
 
     init(kind: ThemeSongKind, sequence: Int?, title: String, artist: String?, episodes: String? = nil,
          version: Int? = nil, isSpoiler: Bool = false, isNSFW: Bool = false,
-         source: String = "animethemes", sourceURL: URL? = nil, apple: AppleSongMatch? = nil) {
+         source: String = "catalogue", sourceURL: URL? = nil, apple: AppleSongMatch? = nil) {
         self.kind = kind
         self.sequence = sequence
         self.title = title
@@ -379,7 +379,7 @@ extension ThemeSong: Decodable {
         self.version = try? c.decodeIfPresent(Int.self, forKey: .version)
         self.isSpoiler = (try c.decodeIfPresent(Bool.self, forKey: .isSpoiler)) ?? false
         self.isNSFW = (try c.decodeIfPresent(Bool.self, forKey: .isNSFW)) ?? false
-        self.source = (try c.decodeIfPresent(String.self, forKey: .source)) ?? "animethemes"
+        self.source = (try c.decodeIfPresent(String.self, forKey: .source)) ?? "catalogue"
         self.sourceURL = (try c.decodeIfPresent(String.self, forKey: .sourceURL)).flatMap(ReleaseScheduleItem.httpsURL)
         // Trailing Apple columns (20261103100200): optional, and an unreadable value is no match
         // (never a decode failure that would drop the song).

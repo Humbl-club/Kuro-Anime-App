@@ -83,6 +83,8 @@ final class FeatureFlags {
     var catalogueSourceCreditV1Enabled: Bool { evaluate("catalogue_source_credit_v1") }
     /// Wave 3 continuity bridge: selects/writes `started_at_progress` once prepared migration 20261121110000 is applied.
     var continuityStartOffsetV1Enabled: Bool { evaluate("continuity_start_offset_v1") }
+    /// Wave 5 physical manga commerce: Thalia DE/AT primary + Amazon DE secondary with UWG § 5a disclosure.
+    var affiliateLinksV1Enabled: Bool { evaluate("affiliate_links_v1") }
 
     // MARK: - Init
 

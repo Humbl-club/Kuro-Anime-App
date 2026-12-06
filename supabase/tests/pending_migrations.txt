@@ -86,3 +86,5 @@
 # 2026-12-03 / 2026-12-04 Phase 2 Scaling, Zero-N+1 Delta, Taste v3, Snapshot Bucket & Cron (M1-M5): promoted to supabase/migrations/ for authorized live deployment.
 
 # 2026-12-06 Catalogue create-anime cron + compose-anime CPU cap + candidate matcher timeout hardening: promoted to supabase/migrations/20261206010000_schedule_create_anime_and_compose_hardening_v1.sql for authorized live deployment.
+
+# 2026-12-06 Waves 1, 3, 5 migrations (20261206100000, 20261206110000, 20261206120000): promoted to supabase/migrations/ for authorized live deployment.

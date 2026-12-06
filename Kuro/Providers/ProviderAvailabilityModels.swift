@@ -350,14 +350,12 @@ nonisolated enum KuroStreamingRegion {
 
 /// Pure language normalization and cross-country filter helpers for where-to-watch discovery.
 nonisolated enum KuroStreamingLanguage {
-    private static let priorityOrder: [String] = ["en", "de", "es", "fr", "ja", "it", "pt", "ko", "zh"]
+    /// Focused anime streaming language order (Wave 6: pruned unused niche languages).
+    private static let priorityOrder: [String] = ["de", "en", "ja", "fr", "es"]
 
     static let browseCoreLanguages: [String] = ["en", "de", "fr", "es"]
-    static let browseEuropeanLanguages: [String] = [
-        "it", "pt", "nl", "pl", "sv", "no", "da", "fi", "cs", "hu", "ro", "el", "uk", "tr"
-    ]
     static let browseOriginalLanguage: String = "ja"
-    static let browseAllLanguages: [String] = browseCoreLanguages + browseEuropeanLanguages + [browseOriginalLanguage]
+    static let browseAllLanguages: [String] = browseCoreLanguages + [browseOriginalLanguage]
 
     static func normalize(_ raw: String?) -> String? {
         let normalized = ProviderAvailabilityNoteBuilder.normalizedLanguage(raw)

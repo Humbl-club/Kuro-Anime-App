@@ -12,6 +12,15 @@ serve(async (req) => {
     return json({ error: "Unauthorized" }, 401);
   }
 
+  // Commercial cutover (Wave 3): MangaDex is non-commercial and disabled by default in runtime.
+  if (Deno.env.get("ENABLE_NON_COMMERCIAL_MANGADEX") !== "true") {
+    return json({
+      ok: false,
+      disabled: true,
+      reason: "mangadex_disabled_for_commercial_cutover",
+    }, 410);
+  }
+
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!supabaseUrl || !serviceRoleKey) {

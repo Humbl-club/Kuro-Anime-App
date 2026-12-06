@@ -54,7 +54,8 @@ nonisolated enum GuestReadAllowlist {
         "rpc/batch_provider_availability_for_media_v3",
         "rpc/get_media_ladder", "rpc/get_manga_chapter_status", "rpc/media_release_schedule_v1",
         "rpc/media_themes_v1", "rpc/anime_cast_v1", "rpc/character_voice_actors_v1", "rpc/staff_voice_roles_v1",
-        "rpc/search_anime_page_v2", "rpc/search_manga_page_v2",
+        "rpc/search_anime_page_v2", "rpc/search_manga_page_v2", "rpc/search_media_page_v1",
+        "rpc/record_outbound_link", "rpc/manga_commerce_links_v1",
     ]
 
     static let tables: Set<String> = [

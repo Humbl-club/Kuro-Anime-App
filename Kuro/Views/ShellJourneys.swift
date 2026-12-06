@@ -21,10 +21,6 @@ import SwiftUI
 enum ShellPageID {
     static let profile = "profile"
     static let search = "search"
-    static let concierge = "concierge"
-    /// Concierge opened from an import result with the list to review (a different page from the plain
-    /// Concierge row, so the review is never popped back onto an earlier chat).
-    static let conciergeReview = "concierge:review"
     static let dataSources = "profile:dataSources"
     static let clubs = "profile:clubs"
 }
@@ -39,10 +35,6 @@ enum ShellLinkAction: Equatable {
     case openJourney(JourneyPage)
     /// Collapse everything, then switch the pager to this page.
     case switchPage(KuroMainView.Section)
-    /// Collapse everything, then open the Concierge sheet (a journey) with this prompt.
-    case openConciergeSheet(prompt: String?)
-    /// Collapse everything, then switch to the pager's Concierge page with this prompt (legacy order).
-    case openConciergePage(prompt: String?)
     /// Collapse everything, then switch to Clubs with the invite code prefilled.
     case joinClub(code: String)
     /// Handled elsewhere (auth callbacks are consumed at the app level).
@@ -50,9 +42,8 @@ enum ShellLinkAction: Equatable {
 }
 
 enum ShellLinkPolicy {
-    /// The action for `link`. `onboardingOpen`: the first-run cover is showing. `conciergeInPager`:
-    /// the pager has a Concierge page (legacy order) instead of the Concierge sheet.
-    static func action(for link: DeepLink, onboardingOpen: Bool, conciergeInPager: Bool) -> ShellLinkAction {
+    /// The action for `link`. `onboardingOpen`: the first-run cover is showing.
+    static func action(for link: DeepLink, onboardingOpen: Bool) -> ShellLinkAction {
         if case .authCallback = link { return .none }
         if onboardingOpen { return .waitForOnboarding }
         switch link {
@@ -61,8 +52,6 @@ enum ShellLinkPolicy {
         case .club(let id): return .openJourney(.club(id: id))
         case .collection: return .switchPage(.collection)
         case .discover: return .switchPage(.discover)
-        case .concierge:
-            return .switchPage(.discover)
         case .joinClub(let code): return .joinClub(code: code)
         case .authCallback: return .none
         }
@@ -221,7 +210,6 @@ enum ShellJourneyPages {
     static var profileTitle: String { KuroLocale.text("Profile", "Profil") }
     static var dataSourcesTitle: String { KuroLocale.text("Data sources", "Datenquellen") }
     static var clubsTitle: String { KuroLocale.text("Clubs", "Clubs") }
-    static let conciergeTitle = "Concierge"
 
     /// Search (header magnifier, Profile → Find): its result rows and Browse entry push.
     static func search(scope: EditorialSearchView.SearchScope = .all) -> JourneyPage {
@@ -233,7 +221,7 @@ enum ShellJourneyPages {
         })
     }
 
-    /// Profile (header avatar): its rows push Clubs, Data sources, Find and Concierge.
+    /// Profile (header avatar): its rows push Clubs, Data sources and Find.
     static func profile(
         onImportNavigation: @escaping (ImportResultDestination) -> Void,
         onOpenCollection: @escaping () -> Void
@@ -241,20 +229,6 @@ enum ShellJourneyPages {
         .custom(AnyJourneyPage(id: ShellPageID.profile, title: profileTitle) {
             ProfileView(onImportNavigation: onImportNavigation, onOpenCollection: onOpenCollection)
                 .shellPage("custom:\(ShellPageID.profile)")
-        })
-    }
-
-    /// Concierge (header sheet, Profile row, Profile import review): recommendations push their title.
-    static func concierge(
-        prompt: String? = nil,
-        review: Bool = false,
-        onImportNavigation: ((ImportResultDestination) -> Void)?
-    ) -> JourneyPage {
-        let id = review ? ShellPageID.conciergeReview : ShellPageID.concierge
-        return .custom(AnyJourneyPage(id: id, title: conciergeTitle) {
-            ConciergeView(assistantEnabled: true, initialPrompt: prompt, onImportNavigation: onImportNavigation)
-                .shellBarChrome(title: conciergeTitle)
-                .shellPage("custom:\(id)")
         })
     }
 

@@ -565,101 +565,6 @@ struct ImportsContractTests {
     }
 }
 
-// MARK: - Concierge
-
-@MainActor
-@Suite("Assistant: Concierge", .timeLimit(.minutes(1)))
-struct ConciergeContractTests {
-    static let userA = LifecycleFixtures.userA
-    static let userB = LifecycleFixtures.userB
-    nonisolated static let recommendJSON = #"{"success":true,"items":[{"mediaType":"ANIME","mediaId":101,"title":"A pick"}]}"#
-
-    @Test("Recommend cache is keyed by user and cleared on A -> B; A's late answer never publishes into B",
-          arguments: LateAnswer.allCases, AccountHandOver.allCases)
-    func lateRecommendOfPreviousAccountIsDropped(answer: LateAnswer, handOver: AccountHandOver) async throws {
-        let hold = HoldFirst()
-        let harness = try PublicDataHarness { request in
-            guard request.path == "/functions/v1/concierge-recommend" else { return .emptyArray }
-            guard edgeText(request) == "dark fantasy" else { return .json(Self.recommendJSON) }
-            switch answer {
-            case .success: return hold.answer(.json(Self.recommendJSON))
-            case .failure: return hold.answer(.json(#"{"error":"unavailable"}"#, status: 503))
-            }
-        }
-        let service = harness.service
-        let concierge = service.concierge
-        func recommendRequests() -> [RecordedRequest] {
-            harness.server.requests.filter { $0.path == "/functions/v1/concierge-recommend" }
-        }
-        await service.session.applySession(userId: Self.userA, email: "a@example.com")
-
-        // A's warm entry: a second identical request is served from the cache; the body is the contract.
-        _ = try await concierge.conciergeRecommend(text: "Cozy ", scope: .both, limit: 8)
-        _ = try await concierge.conciergeRecommend(text: "Cozy ", scope: .both, limit: 8)
-        #expect(recommendRequests().count == 1)
-        #expect(recommendRequests().first?.canonicalBody == #"{"limit":8,"narrate":true,"scope":"both","text":"Cozy "}"#)
-
-        let recommendA = Task.immediate { @MainActor in try await concierge.conciergeRecommend(text: "dark fantasy") }
-        _ = await harness.server.waitForRequest { edgeText($0) == "dark fantasy" }
-        switch handOver {
-        case .funnelSwitch:
-            await service.session.applySession(userId: Self.userB, email: "b@example.com")
-            _ = await harness.server.waitForStop { edgeText($0) == "dark fantasy" }
-            #expect(concierge.conciergeRecommendCache.isEmpty, "cleared on A -> B")
-        case .contextOnly:
-            _ = service.accountSession.begin(userId: Self.userB)
-        }
-        hold.gate.open()
-        await #expect(throws: CancellationError.self) { _ = try await recommendA.value }
-        #expect(!concierge.conciergeRecommendCache.keys.contains { $0.contains("dark fantasy") }, "A's late answer is never cached")
-        if handOver == .contextOnly {
-            #expect(harness.server.stoppedRequests.isEmpty, "the answer was delivered")
-        }
-
-        // B's own request for the same text is B's, never A's cached picks.
-        _ = try await concierge.conciergeRecommend(text: "Cozy ", scope: .both, limit: 8)
-        #expect(recommendRequests().count == 3)
-        #expect(concierge.conciergeRecommendCache.keys.contains { $0.contains(Self.userB) })
-        await harness.tearDown()
-    }
-
-    @Test("Request shape: the parse warmup and the retrieval feedback (empty optionals left out; a failed send never throws)")
-    func warmupAndFeedbackRequestShapes() async throws {
-        let failFeedback = Mutex(false)
-        let harness = try PublicDataHarness { request in
-            switch request.path {
-            case "/functions/v1/concierge-parse": return .json(#"{"ok":true}"#)
-            case "/functions/v1/concierge-retrieve-feedback":
-                return failFeedback.withLock { $0 } ? .json(#"{"error":"boom"}"#, status: 500) : .json(#"{"ok":true}"#)
-            default: return .emptyArray
-            }
-        }
-        let concierge = harness.service.concierge
-
-        await harness.service.session.applySession(userId: Self.userA, email: "a@example.com")
-        await concierge.conciergeWarmup(priority: .userInitiated)
-        await concierge.conciergeRetrieveFeedback(
-            query: "Frieren", locale: "de", selectedEntityId: "anime:52991", accepted: false, rejectedReason: "wrong_title"
-        )
-        await concierge.conciergeRetrieveFeedback(query: "cozy", locale: "en", selectedEntityId: "", accepted: true)
-        failFeedback.withLock { $0 = true }
-        await concierge.conciergeRetrieveFeedback(query: "cozy", locale: "en", selectedEntityId: nil, accepted: true)
-
-        let warmups = harness.server.requests.filter { $0.path == "/functions/v1/concierge-parse" }
-        #expect(warmups.count == 1)
-        let warmup = try #require(warmups.first)
-        #expect(warmup.method == "POST" && warmup.query("warmup") == "true" && warmup.canonicalBody == #"{"text":""}"#)
-        let feedback = harness.server.requests.filter { $0.path == "/functions/v1/concierge-retrieve-feedback" }
-        #expect(feedback.allSatisfy { $0.method == "POST" })
-        #expect(feedback.map(\.canonicalBody) == [
-            #"{"accepted":false,"locale":"de","query":"Frieren","rejected_reason":"wrong_title","selected_entity_id":"anime:52991"}"#,
-            #"{"accepted":true,"locale":"en","query":"cozy"}"#,
-            #"{"accepted":true,"locale":"en","query":"cozy"}"#,
-        ])
-        await harness.tearDown()
-    }
-}
-
 // MARK: - Taste
 
 @MainActor
@@ -1066,19 +971,14 @@ final class TestClock {
 @MainActor
 @Suite("Assistant: composition")
 struct AssistantCompositionTests {
-    @Test("DeviceIntelligence: every object graph builds its own FM service (a testing graph never shares the app's), and the session funnel clears exactly the assistant owners the composition injects")
-    func viewsGetTheInjectedFMService() throws {
+    @Test("Session funnel clears exactly the assistant owners the composition injects")
+    func sessionFunnelClearsInjectedAssistantOwners() throws {
         // Views read the owners from the environment (`KuroApp` injects the composition's instances);
         // the session funnel's account-scoped list must hold those same instances.
         let composition = AppComposition.shared
         let funnel = composition.session.accountScopedStates
-        let store = try TestDefaults()
-        let testing = AppComposition.testingGraph(testingUserDefaults: store.defaults, notificationCenter: FakeNotificationCenter())
-        #expect(testing.deviceIntelligence !== composition.deviceIntelligence, "one FM service per object graph")
         #expect(funnel.contains { $0 === composition.imports })
-        #expect(funnel.contains { $0 === composition.concierge })
         #expect(funnel.contains { $0 === composition.taste })
-        store.tearDown()
     }
 }
 

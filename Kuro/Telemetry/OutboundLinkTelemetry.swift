@@ -26,20 +26,35 @@ final class OutboundLinkTelemetry {
         self.accountSession = accountSession
     }
 
+    /// Supported `link_kind` values accepted by `public.record_outbound_link` (Wave 1 + Wave 5).
+    nonisolated static let allowedLinkKinds: Set<String> = [
+        "watch",
+        "read",
+        "provider_sheet",
+        "external_reference",
+        "trailer",
+        "where_to_watch_inline",
+        "chapter",
+        "official_site",
+        "buy_print",
+    ]
+
     /// Fire-and-forget: records a tap on an outbound link (WATCH/READ CTA, provider
-    /// sheet pick, external reference). Never blocks or delays navigation — errors
-    /// are swallowed and only printed in DEBUG builds. Returns the send (tests await it).
+    /// sheet pick, external reference, trailer, chapter, print commerce). Works for both
+    /// signed-in users and Guest Mode (`context == nil`, anonymous RPC with bounded rate cap).
+    /// Never blocks or delays navigation — errors are swallowed and only printed in DEBUG builds.
     @discardableResult
     func recordOutboundLink(mediaType: String, mediaId: Int, linkKind: String, provider: String) -> Task<Void, Never> {
+        let normalizedKind = Self.allowedLinkKinds.contains(linkKind) ? linkKind : "external_reference"
+        let trimmedProvider = String(provider.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+        guard mediaId > 0, !trimmedProvider.isEmpty else { return Task {} }
         let params = RPCRecordOutboundLinkParams(
             p_media_type: mediaType,
             p_media_id: mediaId,
-            p_link_kind: linkKind,
-            p_provider: provider
+            p_link_kind: normalizedKind,
+            p_provider: trimmedProvider
         )
         let context = accountSession?.current
-        // W5: the RPC writes a per-account row and is not anonymous; a guest's link still opens, unrecorded.
-        if accountSession != nil, context == nil { return Task {} }
         return Task { [weak self] in
             guard let self, let client = self.client else { return }
             do {

@@ -123,13 +123,15 @@ struct BrandedStateTests {
 
     // MARK: header neighbour link
 
-    @Test("Home shows \"‹ Taste\" and Taste shows \"Home ›\" only when both pages are in the pager")
+    @Test("Home shows \"‹ Taste\" and Taste shows \"Home ›\" only when both pages are in the pager and signed in")
     @MainActor
     func headerNeighbourLink() {
         let order: [KuroMainView.Section] = [.taste, .home, .discover, .collection, .clubs]
         #expect(KuroHeaderNeighbour.link(for: .home, order: order) == .taste)
         #expect(KuroHeaderNeighbour.link(for: .taste, order: order) == .home)
         #expect(KuroHeaderNeighbour.link(for: .discover, order: order) == nil)
+        #expect(KuroHeaderNeighbour.link(for: .home, order: order, isGuest: true) == nil)
+        #expect(KuroHeaderNeighbour.link(for: .taste, order: order, isGuest: true) == nil)
         let liveOrder: [KuroMainView.Section] = [.taste, .discover, .browse, .collection, .clubs]
         #expect(KuroHeaderNeighbour.link(for: .taste, order: liveOrder) == nil)
         #expect(KuroHeaderNeighbour.title(to: .taste, german: false) == "‹ Taste")
@@ -153,6 +155,91 @@ struct BrandedStateTests {
             #expect(de.showsNeighbour || width < 375, "DE \(width): \(de)")
             let plain = KuroHeaderRowLayout.resolve(rowWidth: row, pageNames: german, neighbourTitle: nil)
             #expect(plain.showsWordmark && !plain.showsNeighbour, "DE \(width) without link: \(plain)")
+        }
+    }
+
+    @Test("Guest Mode budgets Search + Sign in + Legal so the centred title never overlaps trailing actions or KURO")
+    @MainActor
+    func guestHeaderKeepsTitleClearOfActions() {
+        let english = ["Taste", "Home", "Discover", "Collection", "Clubs"]
+        let german = ["Geschmack", "Start", "Entdecken", "Sammlung", "Clubs"]
+        let standard = UITraitCollection(preferredContentSizeCategory: .large)
+        let guestWidthEN = KuroHeaderRowLayout.guestActionsWidth(signInTitle: "Sign in", traits: standard)
+        let guestWidthDE = KuroHeaderRowLayout.guestActionsWidth(signInTitle: "Anmelden", traits: standard)
+        #expect(guestWidthEN > KuroHeaderRowLayout.actionsWidth)
+        #expect(guestWidthDE > KuroHeaderRowLayout.actionsWidth)
+
+        let wordmarkWidth = KuroHeaderRowLayout.measure(
+            "KURO",
+            size: KuroHeaderRowLayout.scaled(18, .headline, max: 26, traits: standard),
+            weight: .heavy,
+            tracking: KuroHeaderRowLayout.wordmarkTracking
+        )
+
+        for width: CGFloat in [320, 375, 390, 393, 402, 430] {
+            let row = width - 44
+            for (names, guestWidth, label) in [(english, guestWidthEN, "EN"), (german, guestWidthDE, "DE")] {
+                let layout = KuroHeaderRowLayout.resolve(
+                    rowWidth: row,
+                    pageNames: names,
+                    neighbourTitle: nil,
+                    actionsWidth: guestWidth,
+                    traits: standard
+                )
+                let metrics = KuroHeaderRowLayout.metrics(rowWidth: row, pageNames: names, traits: standard)
+                let leftEdge = (row - metrics.centreWidth) / 2 - layout.centreShift
+                let rightEdge = (row + metrics.centreWidth) / 2 - layout.centreShift
+                #expect(!layout.showsNeighbour, "\(label) \(width): \(layout)")
+                #expect(leftEdge >= 0, "\(label) \(width): leftEdge \(leftEdge)")
+                #expect(rightEdge <= row - guestWidth, "\(label) \(width): rightEdge \(rightEdge) > \(row - guestWidth)")
+                if layout.showsWordmark {
+                    #expect(leftEdge >= wordmarkWidth + KuroHeaderRowLayout.wordmarkGap,
+                            "\(label) \(width): leftEdge \(leftEdge) clears KURO \(wordmarkWidth)")
+                }
+            }
+            if width >= 393 {
+                let en = KuroHeaderRowLayout.resolve(
+                    rowWidth: row,
+                    pageNames: english,
+                    neighbourTitle: nil,
+                    actionsWidth: guestWidthEN,
+                    traits: standard
+                )
+                #expect(en.showsWordmark && en.centreShift == 0, "EN \(width) guest: \(en)")
+            }
+        }
+
+        let narrowWithLink = KuroHeaderRowLayout.resolve(
+            rowWidth: 320 - 44,
+            pageNames: english,
+            neighbourTitle: "‹ Taste",
+            actionsWidth: guestWidthEN,
+            traits: standard
+        )
+        #expect(!narrowWithLink.showsNeighbour)
+
+        let sizes: [UIContentSizeCategory] = [
+            .large, .extraExtraExtraLarge, .accessibilityMedium,
+            .accessibilityExtraLarge, .accessibilityExtraExtraExtraLarge,
+        ]
+        for size in sizes {
+            let traits = UITraitCollection(preferredContentSizeCategory: size)
+            for row: CGFloat in [276, 331, 349, 358, 386] {
+                for (names, signIn, link) in [(english, "Sign in", "‹ Taste"), (german, "Anmelden", "‹ Geschmack")] {
+                    let guestWidth = KuroHeaderRowLayout.guestActionsWidth(signInTitle: signIn, traits: traits)
+                    let layout = KuroHeaderRowLayout.resolve(
+                        rowWidth: row,
+                        pageNames: names,
+                        neighbourTitle: link,
+                        actionsWidth: guestWidth,
+                        traits: traits
+                    )
+                    #expect(layout.showsWordmark || !layout.showsNeighbour, "\(size.rawValue) \(row): \(layout)")
+                    let metrics = KuroHeaderRowLayout.metrics(rowWidth: row, pageNames: names, traits: traits)
+                    let leftEdge = (row - metrics.centreWidth) / 2 - layout.centreShift
+                    #expect(leftEdge >= 0 || metrics.centreWidth > row, "\(size.rawValue) \(row): leftEdge \(leftEdge)")
+                }
+            }
         }
     }
 

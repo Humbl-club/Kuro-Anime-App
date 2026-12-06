@@ -34,7 +34,6 @@ nonisolated enum DeepLink: Equatable {
     case joinClub(code: String)
     case collection
     case discover
-    case concierge(prompt: String?)
     case authCallback(AuthCallbackPayload)
 
     /// Parse a `kuro://` custom-scheme URL or `https://kuro.app/...` Universal Link into a `DeepLink`.
@@ -46,8 +45,6 @@ nonisolated enum DeepLink: Equatable {
     /// - `kuro://join/AB12CD34`
     /// - `kuro://collection`
     /// - `kuro://discover`
-    /// - `kuro://concierge`
-    /// - `kuro://concierge?prompt=hello`
     /// - `kuro://auth/callback?...` (strictly custom scheme only; never Universal Links)
     ///
     /// Supported Universal Link formats (`https://kuro.app/...` and `https://www.kuro.app/...`):
@@ -68,10 +65,6 @@ nonisolated enum DeepLink: Equatable {
                 guard pathComponents.first?.lowercased() == "callback" else { return nil }
                 let fragment = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedFragment
                 return Self.authCallbackPayload(fragment: fragment, queryItems: queryItems).map { .authCallback($0) }
-            }
-            if host == "concierge" {
-                let prompt = queryItems?.first(where: { $0.name == "prompt" })?.value
-                return .concierge(prompt: prompt)
             }
             return route(name: host, args: pathComponents)
         }

@@ -22,7 +22,9 @@ export function createMirrorStorage(supabase: any): MirrorStorage {
     async upload(bucket, path, bytes, opts) {
       if (bucket !== ALLOWED_BUCKET) return { error: { message: "invalid_bucket" } };
       if (!SAFE_OBJECT_PATH.test(path)) return { error: { message: "invalid_path" } };
-      const { error } = await supabase.storage.from(bucket).upload(path, new Blob([bytes], { type: opts.contentType }), {
+      const copy = new Uint8Array(new ArrayBuffer(bytes.byteLength));
+      copy.set(bytes);
+      const { error } = await supabase.storage.from(bucket).upload(path, new Blob([copy], { type: opts.contentType }), {
         upsert: opts.upsert,
         contentType: opts.contentType,
         cacheControl: opts.cacheControl,

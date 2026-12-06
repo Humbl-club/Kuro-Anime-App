@@ -218,13 +218,6 @@ struct BrowseControlBar: View {
                                     selectedWatchLanguage = code
                                 }
                             }
-                            Menu(KuroLocale.text("More European", "Weitere europäische")) {
-                                ForEach(KuroStreamingLanguage.browseEuropeanLanguages, id: \.self) { code in
-                                    Button(watchLanguageMenuLabel(code: code, selected: selectedWatchLanguage == code)) {
-                                        selectedWatchLanguage = code
-                                    }
-                                }
-                            }
                             Divider()
                             Button(watchLanguageMenuLabel(
                                 code: KuroStreamingLanguage.browseOriginalLanguage,

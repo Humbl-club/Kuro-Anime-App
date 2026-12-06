@@ -238,7 +238,7 @@ struct ProfileView: View {
             }
             .environment(\.shellPageLifetime, nil)
         }
-        .fileImporter(isPresented: $showMALImporter, allowedContentTypes: [.xml, .gzip]) { result in
+        .fileImporter(isPresented: $showMALImporter, allowedContentTypes: [.xml, .gzip, .json, .commaSeparatedText]) { result in
             profileImports?.receiveMALFile(result)
         }
         .sheet(isPresented: $showAniListImportSheet, onDismiss: {
@@ -614,8 +614,8 @@ struct ProfileView: View {
                 if flags.seriesFoundationV1Enabled {
                     rowHairline
                     ProfileQuietRow(
-                        title: german ? "MAL-Datei" : "MAL file",
-                        subtitle: german ? "XML oder .xml.gz wählen" : "Import XML or .xml.gz",
+                        title: german ? "Datei-Import" : "File import",
+                        subtitle: german ? "MAL XML, JSON oder CSV wählen" : "Import MAL XML, JSON, or CSV",
                         icon: "doc.text",
                         showsChevron: true
                     ) {

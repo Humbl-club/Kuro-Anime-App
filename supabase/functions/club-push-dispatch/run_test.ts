@@ -7,10 +7,10 @@ const ACTOR_ID = "22222222-2222-4222-8222-222222222222";
 const USER_B = "33333333-3333-4333-8333-333333333333";
 const USER_C = "44444444-4444-4444-8444-444444444444";
 
-function b64UrlToBytes(input: string): Uint8Array {
+function b64UrlToBytes(input: string): Uint8Array<ArrayBuffer> {
   const padded = input.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((input.length + 3) % 4);
   const bin = atob(padded);
-  const out = new Uint8Array(bin.length);
+  const out = new Uint8Array(new ArrayBuffer(bin.length));
   for (let i = 0; i < bin.length; i += 1) {
     out[i] = bin.charCodeAt(i);
   }

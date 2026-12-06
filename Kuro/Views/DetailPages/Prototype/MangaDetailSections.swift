@@ -95,6 +95,8 @@ struct MangaDetailPage: View {
     @Environment(ClubsStore.self) private var clubs
     @Environment(ProviderAvailabilityStore.self) private var availability
     @Environment(OutboundLinkTelemetry.self) private var outboundLinks
+    /// Optional: fixture hosts may not inject one (then print commerce stays hidden).
+    @Environment(MangaCommerceStore.self) private var commerce: MangaCommerceStore?
     /// Optional: fixture hosts may not inject one (then "More like this." stays hidden).
     @Environment(RecommendationsReader.self) private var recommendations: RecommendationsReader?
     @Environment(\.kuroRoutes) private var routes
@@ -117,6 +119,8 @@ struct MangaDetailPage: View {
     @State private var toastTask: Task<Void, Never>?
     @State private var showVerdict = false
     @State private var showProviders = false
+    @State private var sharePayload: KuroMediaSharePayload? = nil
+    @State private var commercePayload: MangaCommercePayload? = nil
     @State private var actionScope = AccountActionScope()
     @State private var confirmTrigger = 0
     @State private var savingNext = false
@@ -299,6 +303,17 @@ struct MangaDetailPage: View {
                             .padding(.top, 12)
                             .transition(.opacity)
                         }
+                        if pending.isEmpty, flags.affiliateLinksV1Enabled, let commercePayload {
+                            MangaCommerceSection(payload: commercePayload) { offer, url in
+                                outboundLinks.recordOutboundLink(
+                                    mediaType: "MANGA",
+                                    mediaId: manga.id,
+                                    linkKind: "buy_print",
+                                    provider: offer.merchantSlug
+                                )
+                                openURL(url)
+                            }
+                        }
                         if pending.isEmpty {
                             DetailSourceCreditLine(sources: manga.dataSources, mediaType: "MANGA", mediaId: manga.id)
                                 .padding(.top, 28)
@@ -341,6 +356,19 @@ struct MangaDetailPage: View {
         .task(id: "\(manga.id)-\(flags.isCreditsCastV1Enabled)-\(reloadKey)") { await loadCredits() }
         .task(id: "\(manga.id)-chapters-\(progress)-\(reloadKey)") { await loadChapters() }
         .task(id: "\(manga.id)-links-\(reloadKey)") { await loadReadLinks() }
+        .task(id: "\(manga.id)-commerce-\(flags.affiliateLinksV1Enabled)-\(availability.effectiveStreamingCountryCode)-\(reloadKey)") {
+            guard preview == nil, flags.affiliateLinksV1Enabled, let commerce else {
+                commercePayload = nil
+                return
+            }
+            let loaded = await commerce.fetchCommerceLinks(
+                mangaId: manga.id,
+                title: pageTitle,
+                market: availability.effectiveStreamingCountryCode
+            )
+            guard !Task.isCancelled else { return }
+            commercePayload = loaded
+        }
         // Not a primary read: it never holds the skeleton, and it is keyed by the account.
         .task(id: DetailMoreLikeThisRule.stateKey(account: accountId, kind: .manga, id: manga.id) + "-\(reloadKey)") {
             await loadSimilar()
@@ -377,6 +405,14 @@ struct MangaDetailPage: View {
             .kuroLeavesJourney()
         }
         .kuroNavigationLayer("detail.providers", isPresented: $showProviders)
+        .sheet(item: $sharePayload) { payload in
+            KuroShareCardSheet(payload: payload)
+                .kuroLeavesJourney()
+        }
+        .kuroNavigationLayer("detail.share", isPresented: Binding(
+            get: { sharePayload != nil },
+            set: { if !$0 { sharePayload = nil } }
+        ))
         // No page-local presenter: inside a journey every tap pushes and tools open from the journey's
         // tool slot (navigation contract; `\.kuroRoutes` comes from the journey host).
     }
@@ -677,15 +713,14 @@ struct MangaDetailPage: View {
 
     private func share() {
         let metadata = facts.filter { !$0.isScore }.prefix(3).map(\.text).joined(separator: " · ")
-        KuroShareCardRenderer.presentMediaCard(
+        sharePayload = KuroMediaSharePayload(
             kind: .manga,
             mediaId: manga.id,
             title: pageTitle,
             metadataLine: metadata.isEmpty ? nil : metadata,
             excerpt: hook ?? (manga.hasMeaningfulSynopsis ? manga.displayDescription : nil),
             entry: entry,
-            artworkURLs: [coverURL],
-            german: german
+            artworkURLs: [coverURL]
         )
     }
 

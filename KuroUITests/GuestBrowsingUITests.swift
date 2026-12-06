@@ -44,11 +44,24 @@ final class GuestBrowsingUITests: XCTestCase {
         app.buttons["journey.close"].firstMatch.tap()
         XCTAssertTrue(element("discover.page").waitForExistence(timeout: 10))
 
-        // Home (1 page back) and Taste (2 pages back) are invitations.
+        // Home (1 page back) and Taste (2 pages back) are invitations without header overlap.
+        let wordmark = app.buttons["KURO, scroll to top"]
         page(back: true)
         XCTAssertTrue(element("guest.invitation.home").waitForExistence(timeout: 5), "Home shows the invitation")
+        XCTAssertFalse(app.buttons["Go to Taste"].exists, "Guest header suppresses the neighbour link on Home")
+        let homeTitle = app.buttons["Home, switch section"]
+        XCTAssertTrue(homeTitle.waitForExistence(timeout: 5))
+        XCTAssertTrue(wordmark.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(wordmark.frame.maxX, homeTitle.frame.minX, "KURO wordmark must not overlap Home title")
+        XCTAssertLessThanOrEqual(homeTitle.frame.maxX, search.frame.minX, "Home title must not overlap trailing guest controls")
+
         page(back: true)
         XCTAssertTrue(element("guest.invitation.taste").waitForExistence(timeout: 5), "Taste shows the invitation")
+        XCTAssertFalse(app.buttons["Go to Home"].exists, "Guest header suppresses the neighbour link on Taste")
+        let tasteTitle = app.buttons["Taste, switch section"]
+        XCTAssertTrue(tasteTitle.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(wordmark.frame.maxX, tasteTitle.frame.minX, "KURO wordmark must not overlap Taste title")
+        XCTAssertLessThanOrEqual(tasteTitle.frame.maxX, search.frame.minX, "Taste title must not overlap trailing guest controls")
 
         // Back to Discover, then Collection (1 forward) and Clubs (2 forward).
         page(back: false)

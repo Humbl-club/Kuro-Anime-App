@@ -511,15 +511,18 @@ struct DetailWhereToWatchSection: View {
 
     private var watchboardFooter: some View {
         let count = matches.count
+        let countryText: String = totalCountryCount == 1
+            ? (german ? "1 Land" : "1 country")
+            : (german ? "\(totalCountryCount) Länder" : "\(totalCountryCount) countries")
         let leftTitle: String = if count > 3 {
             german
-                ? "Alle \(count) Anbieter · \(totalCountryCount) Länder"
-                : "All \(count) services · \(totalCountryCount) countries"
+                ? "Alle \(count) Anbieter · \(countryText)"
+                : "All \(count) services · \(countryText)"
         } else {
             KuroLocale.text("All countries & languages", "Alle Länder & Sprachen")
         }
         let rightMeta: String? = (count <= 3 && totalCountryCount > 0)
-            ? (german ? "\(totalCountryCount) Länder" : "\(totalCountryCount) countries")
+            ? countryText
             : nil
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -536,13 +539,8 @@ struct DetailWhereToWatchSection: View {
                 "Öffnet alle Länder und Sprachen."
             ))
 
-            Text(KuroLocale.text(
-                "Streaming availability: Movie of the Night",
-                "Streaming-Daten: Movie of the Night"
-            ))
-            .font(.detailSF(9, relativeTo: .caption2))
-            .foregroundStyle(DetailInk.note)
-            .padding(.top, 6)
+            MovieOfTheNightAttributionLink(compact: true)
+                .padding(.top, 6)
         }
     }
 
@@ -580,13 +578,8 @@ struct DetailWhereToWatchSection: View {
         }
 
         if fallbackLinks.allSatisfy(\.isVerified) {
-            Text(KuroLocale.text(
-                "Streaming availability: Movie of the Night",
-                "Streaming-Daten: Movie of the Night"
-            ))
-            .font(.detailSF(9, relativeTo: .caption2))
-            .foregroundStyle(DetailInk.note)
-            .padding(.top, 6)
+            MovieOfTheNightAttributionLink(compact: true)
+                .padding(.top, 6)
         }
     }
 
@@ -862,14 +855,9 @@ struct ProviderSelectionSheet: View {
                     }
 
                     if isVerifiedOnly && (hasVerifiedGlobalData || !links.isEmpty) {
-                        Text(KuroLocale.text(
-                            "Streaming availability data by Movie of the Night",
-                            "Streaming-Daten von Movie of the Night"
-                        ))
-                        .font(.detailSF(10, relativeTo: .caption2))
-                        .foregroundStyle(DetailInk.note)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 16)
+                        MovieOfTheNightAttributionLink(compact: false)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 16)
                     }
                 }
                 .padding(.horizontal, KuroDesignSpacing.padding)
@@ -1347,5 +1335,36 @@ private struct ProviderBrandMark: View {
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// Tappable Movie of the Night Streaming Availability API attribution link (required by MOTN API terms).
+private struct MovieOfTheNightAttributionLink: View {
+    let compact: Bool
+
+    var body: some View {
+        Link(destination: KuroLegalLinks.movieOfTheNightAPI) {
+            HStack(spacing: 4) {
+                Text(compact
+                    ? KuroLocale.text("Streaming availability: Movie of the Night", "Streaming-Daten: Movie of the Night")
+                    : KuroLocale.text("Streaming availability data by Movie of the Night", "Streaming-Daten von Movie of the Night"))
+                    .underline()
+                Image(systemName: "arrow.up.right")
+                    .font(.detailSF(compact ? 8 : 8.5, .medium, relativeTo: .caption2))
+            }
+            .font(.detailSF(compact ? 9 : 10, relativeTo: .caption2))
+            .foregroundStyle(DetailInk.note)
+            .frame(minHeight: 32, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(KuroLocale.text(
+            "Streaming availability data by Movie of the Night",
+            "Streaming-Daten von Movie of the Night"
+        ))
+        .accessibilityHint(KuroLocale.text(
+            "Opens Movie of the Night in your browser.",
+            "Öffnet Movie of the Night im Browser."
+        ))
     }
 }

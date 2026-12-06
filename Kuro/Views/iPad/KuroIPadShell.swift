@@ -11,7 +11,6 @@ nonisolated enum KuroIPadSidebarCopy {
         case .collection: return "books.vertical"
         case .clubs: return "person.2"
         case .browse: return "square.grid.2x2"
-        case .concierge: return "bubble.left.and.text.bubble.right"
         }
     }
 
@@ -23,7 +22,6 @@ nonisolated enum KuroIPadSidebarCopy {
         case .collection: return german ? "Sammlung" : "Collection"
         case .clubs: return "Clubs"
         case .browse: return german ? "Katalog" : "Browse"
-        case .concierge: return "Concierge"
         }
     }
 }

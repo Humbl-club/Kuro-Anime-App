@@ -210,12 +210,18 @@ class ThemePassContracts(unittest.TestCase):
     def test_themes_mode_requires_apply_and_reads_candidates(self):
         with patch('sys.argv',['worker','--themes']),patch.object(worker,'RPC',side_effect=AssertionError('RPC constructed')):
             worker.main()
+        # Wave 3 commercial cutover: --themes --apply without explicit opt-in must refuse before constructing RPC.
+        with patch('sys.argv',['worker','--themes','--apply','--allow-hosted']),\
+             patch.object(worker,'RPC',side_effect=AssertionError('RPC constructed')):
+            with self.assertRaises(SystemExit) as ctx:
+                worker.main()
+            self.assertIn('REFUSED', str(ctx.exception))
         paths=[]
         class Client:
             def select(self,path):
                 paths.append(path); return []
             def call(self,*a): raise AssertionError('no write without candidates')
-        with patch('sys.argv',['worker','--themes','--apply','--allow-hosted','--anilist-ids','16498,21']),\
+        with patch('sys.argv',['worker','--themes','--allow-non-commercial-animethemes','--apply','--allow-hosted','--anilist-ids','16498,21']),\
              patch.object(worker,'RPC',return_value=Client()):
             worker.main()
         self.assertEqual(paths,['anime?select=id,anilist_id&anilist_id=in.(16498,21)'])

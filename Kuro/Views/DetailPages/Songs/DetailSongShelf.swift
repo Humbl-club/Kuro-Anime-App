@@ -55,51 +55,59 @@ struct DetailSongShelf: View {
 
     private var german: Bool { KuroLocale.isGerman }
 
+    /// Commercial-clean songs only: rows sourced from non-commercial AnimeThemes are excluded at runtime.
+    private var commercialSongs: [ThemeSong] {
+        songs.filter { $0.source.lowercased() != "animethemes" }
+    }
+
     var body: some View {
-        let parts = SongShelfGrouping.parts(songs)
-        let total = SongShelfGrouping.rowCount(parts)
-        let shown = showsAll ? parts : SongShelfGrouping.folded(parts, limit: Self.collapsedRows)
-        let headed = parts.count > 1
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let shownRows = shown.flatMap(\.rows)
-        VStack(alignment: .leading, spacing: 0) {
-            header(total: total)
-            ForEach(shown) { part in
-                partView(part, headed: headed)
+        let activeSongs = commercialSongs
+        if !activeSongs.isEmpty {
+            let parts = SongShelfGrouping.parts(activeSongs)
+            let total = SongShelfGrouping.rowCount(parts)
+            let shown = showsAll ? parts : SongShelfGrouping.folded(parts, limit: Self.collapsedRows)
+            let headed = parts.count > 1
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            let shownRows = shown.flatMap(\.rows)
+            VStack(alignment: .leading, spacing: 0) {
+                header(total: total)
+                ForEach(shown) { part in
+                    partView(part, headed: headed)
+                }
+                if total > Self.collapsedRows {
+                    KuroFoldButton(isExpanded: $showsAll,
+                                   expandLabel: SongShelfCopy.showAll(total, german: german),
+                                   collapseLabel: SongShelfCopy.showFewer(german: german),
+                                   onCollapse: onCollapse) { title, _ in
+                        Text(title)
+                            .font(.detailSF(11, .medium, relativeTo: .footnote))
+                            .foregroundStyle(DetailInk.soundInk)
+                            .frame(minHeight: 44)
+                    }
+                }
+                footer(rows: shownRows, activeSongs: activeSongs)
             }
-            if total > Self.collapsedRows {
-                KuroFoldButton(isExpanded: $showsAll,
-                               expandLabel: SongShelfCopy.showAll(total, german: german),
-                               collapseLabel: SongShelfCopy.showFewer(german: german),
-                               onCollapse: onCollapse) { title, _ in
-                    Text(title)
-                        .font(.detailSF(11, .medium, relativeTo: .footnote))
-                        .foregroundStyle(DetailInk.soundInk)
-                        .frame(minHeight: 44)
+            .padding(.top, 19)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+            .background {
+                shape.fill(LinearGradient(colors: [material.base.color, material.deep.color], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .shadow(color: Color(hex: "14291C", opacity: 0x0B / 255.0), radius: 7, x: 0, y: 6)
+            }
+            .overlay(shape.strokeBorder(material.base.color, lineWidth: 1))
+            .padding(.top, 25)
+            .onChange(of: player?.phase) { _, phase in
+                if case .playing = phase ?? .idle {
+                    if playingSince == nil { playingSince = Date() }
+                } else {
+                    playingSince = nil
                 }
             }
-            footer(rows: shownRows)
-        }
-        .padding(.top, 19)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 12)
-        .background {
-            shape.fill(LinearGradient(colors: [material.base.color, material.deep.color], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .shadow(color: Color(hex: "14291C", opacity: 0x0B / 255.0), radius: 7, x: 0, y: 6)
-        }
-        .overlay(shape.strokeBorder(material.base.color, lineWidth: 1))
-        .padding(.top, 25)
-        .onChange(of: player?.phase) { _, phase in
-            if case .playing = phase ?? .idle {
-                if playingSince == nil { playingSince = Date() }
-            } else {
-                playingSince = nil
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { stopOwnPreview() }
             }
+            .onDisappear { stopOwnPreview() }
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active { stopOwnPreview() }
-        }
-        .onDisappear { stopOwnPreview() }
     }
 
     // MARK: Header and parts
@@ -383,8 +391,7 @@ struct DetailSongShelf: View {
 
     // MARK: Footer
 
-    private func footer(rows: [SongShelfRow]) -> some View {
-        let fromAnimeThemes = !songs.isEmpty && songs.allSatisfy { $0.source.lowercased() == "animethemes" }
+    private func footer(rows: [SongShelfRow], activeSongs: [ThemeSong]) -> some View {
         let showsAttribution = rows.contains { row in
             row.matched != nil && !SongShelfGrouping.isVeiled(row, revealed: revealed.contains(row.id), progress: progress)
         }
@@ -394,7 +401,7 @@ struct DetailSongShelf: View {
             return false
         }
         return VStack(alignment: .leading, spacing: 6) {
-            if !shelfHasArtists, !songs.isEmpty {
+            if !shelfHasArtists, !activeSongs.isEmpty {
                 Text(SongShelfCopy.artistsNotListed(german: german))
                     .font(.detailSF(9, relativeTo: .caption2))
                     .italic()
@@ -405,45 +412,23 @@ struct DetailSongShelf: View {
                     .font(.detailSF(9, relativeTo: .caption2))
                     .foregroundStyle(DetailInk.soundNote)
             }
-            if fromAnimeThemes || showsAttribution {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline) {
-                        footerTexts(source: fromAnimeThemes, attribution: showsAttribution, spaced: true)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        footerTexts(source: fromAnimeThemes, attribution: showsAttribution, spaced: false)
-                    }
-                }
+            if showsAttribution {
+                Text(SongShelfCopy.attribution(german: german))
+                    .font(.detailSF(9, relativeTo: .caption2))
+                    .foregroundStyle(DetailInk.soundNote)
             }
         }
         .padding(.top, 13)
     }
 
-    @ViewBuilder
-    private func footerTexts(source: Bool, attribution: Bool, spaced: Bool) -> some View {
-        if source {
-            Text(SongShelfCopy.songListSource(german: german))
-                .font(.detailSF(9, relativeTo: .caption2))
-                .foregroundStyle(DetailInk.soundNote)
-                .fixedSize(horizontal: spaced, vertical: false)
-        }
-        if source && attribution && spaced { Spacer(minLength: 8) }
-        if attribution {
-            Text(SongShelfCopy.attribution(german: german))
-                .font(.detailSF(9, relativeTo: .caption2))
-                .foregroundStyle(DetailInk.soundNote)
-                .fixedSize(horizontal: spaced, vertical: false)
-        }
-    }
-
     /// Stops the preview when it is one of this panel's songs (leaving the page must not stop another).
     private func stopOwnPreview() {
         guard let player, let active = player.activeSongID else { return }
-        if songs.contains(where: { $0.id == active }) { player.stop() }
+        if commercialSongs.contains(where: { $0.id == active }) { player.stop() }
     }
 
     /// Whether any song on the shelf names its artist (otherwise one footer note says so for all).
-    private var shelfHasArtists: Bool { SongShelfGrouping.anyArtist(songs) }
+    private var shelfHasArtists: Bool { SongShelfGrouping.anyArtist(commercialSongs) }
 
     /// Without a `NetworkMonitor` in the environment the device counts as online.
     private var isConnected: Bool { network?.isConnected ?? true }

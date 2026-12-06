@@ -1,0 +1,9 @@
+/.well-known/apple-app-site-association
+  Content-Type: application/json
+  Cache-Control: public, max-age=3600
+
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-8f5OLLXK95rJ5QpVMoSyxbibOLOFZ/rZLl8hrbIw2Pw=' 'sha256-3W7XdbdVhX6WqxDsM+7cf54r6KeShlRHGD9dXyjIj78='; connect-src https://bkdifromsqxkndnllmdj.supabase.co/functions/v1/contact-submit; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+  Permissions-Policy: interest-cohort=(), browsing-topics=()

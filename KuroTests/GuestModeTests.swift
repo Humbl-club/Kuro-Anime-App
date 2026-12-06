@@ -314,7 +314,7 @@ struct GuestModeTests {
         Self.assertOnlyAllowlistedAnonymousReads(h)
         #expect(h.requests(to: "rpc/fetch_daily_feature").isEmpty)
         #expect(h.requests(to: "rpc/count_friends_tracking").isEmpty)
-        #expect(h.requests(to: "rpc/record_outbound_link").isEmpty)
+        #expect(!h.requests(to: "rpc/record_outbound_link").isEmpty)
         #expect(h.requests(to: "concierge_events").isEmpty)
         #expect(!h.requests(to: "rpc/discover_bundle").isEmpty)
         await h.tearDown()

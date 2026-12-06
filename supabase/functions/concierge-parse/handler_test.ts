@@ -219,7 +219,7 @@ function gate() {
 }
 
 const settled = async (p: Promise<unknown>, ms = 200) => {
-  let timer: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([p.then(() => "done", () => "rejected"), new Promise((r) => (timer = setTimeout(() => r("pending"), ms)))]);
   } finally {

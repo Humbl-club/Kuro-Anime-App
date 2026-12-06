@@ -235,11 +235,11 @@ struct ProfileLaneTests {
             "Anime News Network",
             "Wikidata",
             "MangaUpdates",
-            "MangaDex",
-            "AnimeThemes",
+            "Deutsche Nationalbibliothek",
             "Movie of the Night",
         ])
         #expect(!KuroDataSource.all.contains { $0.id.lowercased().contains("anilist") || $0.name.lowercased().contains("anilist") })
+        #expect(!KuroDataSource.all.contains { $0.id.lowercased().contains("mangadex") || $0.id.lowercased().contains("animethemes") })
         for source in KuroDataSource.all {
             #expect(source.url?.host()?.hasSuffix(source.host) == true)
             #expect(!source.use(german: true).isEmpty && source.use(german: true) != source.use(german: false))

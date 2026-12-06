@@ -36,6 +36,9 @@ insert into w5_allow(sig) values
   ('public.search_anime_page_v2(text,integer,double precision,integer,integer,boolean,boolean,boolean,boolean,boolean,text,integer)'),
   ('public.search_manga_page_v2(text,integer,double precision,integer,integer,boolean,boolean,boolean,boolean)'),
   ('public.search_media_page_v1(text,text,integer,double precision,integer,integer,double precision,integer,integer,boolean,boolean,boolean,boolean,boolean,text,integer)'),
+  -- Wave 1 & Wave 5 (prepared): guest outbound telemetry + physical manga commerce links
+  ('public.record_outbound_link(text,integer,text,text)'),
+  ('public.manga_commerce_links_v1(integer,text,integer)'),
   -- signed-out infrastructure (not guest pages): contact form limiter (anon client), anonymous public parse
   ('public.check_concierge_rate_limit(text,text,integer,integer,integer)'),
   ('public.search_titles(text,text,integer)'),
@@ -58,8 +61,11 @@ declare r record;
 begin
   -- I3: every allowlisted signature must resolve, except W4's two search_*_v2 and Phase 2 M2 search_media_page_v1 (prepared, may be absent under --exclude-pending).
   for r in select sig from w5_allow where to_regprocedure(sig) is null loop
-    if r.sig like 'public.search\_%\_page\_v2(%' or r.sig like 'public.search\_media\_page\_v1(%' then
-      perform tests.blocked('W5: prepared search function absent from fixture (allowed): ' || r.sig, 'prepared migration not yet deployed; the live audit enforces it');
+    if r.sig like 'public.search\_%\_page\_v2(%'
+       or r.sig like 'public.search\_media\_page\_v1(%'
+       or r.sig like 'public.manga\_commerce\_links\_v1(%'
+    then
+      perform tests.blocked('W5: prepared function absent from fixture (allowed): ' || r.sig, 'prepared migration not yet deployed; the live audit enforces it');
     else
       perform tests.ok('W5: allowlisted function resolves in the fixture: ' || r.sig, false);
     end if;
@@ -213,6 +219,8 @@ begin
       ('anime_cast_v1', $q$select * from public.anime_cast_v1(1, 'JAPANESE', 50)$q$, null),
       ('character_voice_actors_v1', $q$select * from public.character_voice_actors_v1(1, 'JAPANESE')$q$, null),
       ('staff_voice_roles_v1', $q$select * from public.staff_voice_roles_v1(1, 50)$q$, null),
+      ('record_outbound_link', $q$select public.record_outbound_link('ANIME', 1, 'watch', 'Crunchyroll')$q$, null),
+      ('manga_commerce_links_v1', $q$select public.manga_commerce_links_v1(1, 'DE', null)$q$, 'public.manga_commerce_links_v1(integer,text,integer)'),
       ('check_concierge_rate_limit', $q$select * from public.check_concierge_rate_limit('contact', 'c1:00000000000000000000000000000005', 5, 3600, 1)$q$, null),
       ('search_titles', $q$select * from public.search_titles('a', 'ANIME', 5)$q$, null)
     ) as t(name, stmt, needs)
@@ -246,13 +254,13 @@ do $$
 declare v_name text;
 begin
   foreach v_name in array array[
-    'fetch_daily_feature', 'enqueue_media_relation_refresh', 'record_outbound_link', 'series_detail_bundle_v1',
+    'fetch_daily_feature', 'enqueue_media_relation_refresh', 'series_detail_bundle_v1',
     'count_friends_tracking', 'purge_outbound_link_events', 'home_bundle_v1', 'apply_progress_mutations_v1',
     'fetch_my_taste_profile', 'record_taste_deck_signal', 'join_club', 'create_club', 'rate_limit_hit',
     'check_email_exists', 'log_concierge_run', 'llm_budget_reserve', 'is_flag_enabled', 'curated_rail_cards',
     'collection_feed_page', 'collection_anime_page', 'collection_manga_page', 'acquire_import_lock',
     'create_club_poll', 'create_club_rail', 'release_import_lock', 'catalogue_search_blob_v1', 'get_concierge_config',
-    'get_provider_availability_refresh_candidates'] loop
+    'get_provider_availability_refresh_candidates', 'upsert_manga_print_editions_v1'] loop
     if not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = v_name) then
       perform tests.blocked('W5: denied-check ' || v_name || ' absent from fixture', 'the live audit enforces it');
       continue;

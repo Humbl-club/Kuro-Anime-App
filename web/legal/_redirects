@@ -1,0 +1,15 @@
+# Cloudflare Pages redirects & Universal Link rewrites for kuro.app
+/privacy         /datenschutz#en          302
+/privacy-policy  /datenschutz#en          302
+/terms           /nutzungsbedingungen#en  302
+/legal-notice    /impressum#en            302
+/contact         /kontakt                 302
+/index           /                        302
+
+# Universal Links fallback landing page (serves open.html with 200)
+/anime/*         /open.html               200
+/manga/*         /open.html               200
+/club/*          /open.html               200
+/join/*          /open.html               200
+/collection      /open.html               200
+/discover        /open.html               200

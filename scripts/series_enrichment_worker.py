@@ -569,7 +569,8 @@ def main():
     parser.add_argument('--limit', type=int, default=10)
     parser.add_argument('--backfill-medium', choices=('anime','manga'))
     parser.add_argument('--after-id', type=int, default=0)
-    parser.add_argument('--themes', action='store_true', help='batched AnimeThemes pass instead of jobs')
+    parser.add_argument('--themes', action='store_true', help='batched AnimeThemes pass (disabled by default for commercial cutover)')
+    parser.add_argument('--allow-non-commercial-animethemes', action='store_true', help='explicit opt-in required to run non-commercial --themes pass')
     parser.add_argument('--anilist-ids', default='', help='comma-separated AniList ids for --themes')
     parser.add_argument('--apple', action='store_true', help='iTunes Search pass for theme songs instead of jobs')
     parser.add_argument('--dry-run', action='store_true', help='--apple: query and print matches, write nothing')
@@ -580,6 +581,11 @@ def main():
               '--apple: iTunes Search (JP then US, <=20/min, strict title+artist, confidence >= 0.8) '
               '-> upsert_theme_apple_matches_v1. No requests made.')
         return
+    if args.themes and not args.allow_non_commercial_animethemes:
+        raise SystemExit(
+            'REFUSED: AnimeThemes --themes pass is disabled under Wave 3 commercial cutover. '
+            'Pass --allow-non-commercial-animethemes only for explicitly authorized non-commercial use.'
+        )
     client = RPC(args.allow_hosted)
     if args.apple:
         rows = client.select(apple_candidates_path(args.limit))

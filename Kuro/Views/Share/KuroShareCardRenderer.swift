@@ -20,10 +20,11 @@ struct KuroShareCardTransferable: Transferable {
 enum KuroShareCardRenderer {
     static func renderImage<Content: View>(
         _ card: Content,
+        aspect: KuroShareCardAspect = .feed,
         scale: CGFloat = 3.0
     ) -> UIImage? {
         let renderer = ImageRenderer(content: card)
-        renderer.proposedSize = ProposedViewSize(KuroShareCardMetrics.size)
+        renderer.proposedSize = ProposedViewSize(aspect.size)
         renderer.scale = scale
         renderer.isOpaque = true
         return renderer.uiImage
@@ -31,9 +32,10 @@ enum KuroShareCardRenderer {
 
     static func renderPNG<Content: View>(
         _ card: Content,
+        aspect: KuroShareCardAspect = .feed,
         scale: CGFloat = 3.0
     ) -> Data? {
-        renderImage(card, scale: scale)?.pngData()
+        renderImage(card, aspect: aspect, scale: scale)?.pngData()
     }
 
     static func cachedArtwork(urls: [URL?], maxPixelSizes: [Int?]) -> UIImage? {
@@ -91,7 +93,7 @@ enum KuroShareCardRenderer {
         present(items: [image])
     }
 
-    static func presentMediaCard(
+    static func makeMediaShareCard(
         kind: MediaKind,
         mediaId: Int,
         title: String,
@@ -99,13 +101,14 @@ enum KuroShareCardRenderer {
         excerpt: String?,
         entry: LibraryEntry?,
         artworkURLs: [URL?],
+        aspect: KuroShareCardAspect = .feed,
         german: Bool
-    ) {
+    ) -> (card: KuroMediaShareCard, url: URL)? {
         let fallbackScheme = kind == .anime ? "kuro://anime/\(mediaId)" : "kuro://manga/\(mediaId)"
         let url: URL? = kind == .anime
             ? (KuroLegalLinks.animeURL(id: mediaId) ?? URL(string: fallbackScheme))
             : (KuroLegalLinks.mangaURL(id: mediaId) ?? URL(string: fallbackScheme))
-        guard let url else { return }
+        guard let url else { return nil }
 
         let artwork = cachedArtwork(urls: artworkURLs, maxPixelSizes: [600, 1400, 1100, 520, nil])
         let badge: String? = entry.flatMap { e in
@@ -124,13 +127,40 @@ enum KuroShareCardRenderer {
             statusBadge: badge,
             linkPath: "kuro.app/\(pathPrefix)/\(mediaId)",
             artwork: artwork,
-            german: german
+            german: german,
+            aspect: aspect
         )
+        return (card, url)
+    }
+
+    static func presentMediaCard(
+        kind: MediaKind,
+        mediaId: Int,
+        title: String,
+        metadataLine: String?,
+        excerpt: String?,
+        entry: LibraryEntry?,
+        artworkURLs: [URL?],
+        aspect: KuroShareCardAspect = .feed,
+        german: Bool
+    ) {
+        guard let built = makeMediaShareCard(
+            kind: kind,
+            mediaId: mediaId,
+            title: title,
+            metadataLine: metadataLine,
+            excerpt: excerpt,
+            entry: entry,
+            artworkURLs: artworkURLs,
+            aspect: aspect,
+            german: german
+        ) else { return }
+
         var items: [Any] = []
-        if let image = renderImage(card) {
+        if let image = renderImage(built.card, aspect: aspect) {
             items.append(image)
         }
-        items.append(url)
+        items.append(built.url)
         present(items: items)
     }
 

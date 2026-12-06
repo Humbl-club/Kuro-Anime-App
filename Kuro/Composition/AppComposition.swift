@@ -31,9 +31,8 @@ import UIKit
 ///   SocialActivity and ProviderAvailability owners for club revocation.
 /// - Collection owner (E5c) on that same client: `collection` (the account's card pages and feed,
 ///   refreshed by the Collection change sink).
-/// - Assistant owners (E6b) on that same client: `imports` (Imports), `concierge` (Concierge) and
-///   `taste` (Taste, with the deck signal outbox drained whenever the app returns to the foreground),
-///   plus `deviceIntelligence`, the single on-device FM service.
+/// - Assistant owners (E6b) on that same client: `imports` (Imports) and `taste` (Taste, with the
+///   deck signal outbox drained whenever the app returns to the foreground).
 /// - Support owner on that same client: `support` (the in-app contact form; account-scoped draft). The server-side list writers among
 ///   them reach the Library through one hook (`LibraryRefreshHook`), connected to `libraryActions`.
 /// - Export owner (W2): `libraryExport` (Profile > Export your list; account-scoped identity cache and files), built over
@@ -67,6 +66,7 @@ final class AppComposition {
     var releases: ReleasesStore { graph.releases }
     var social: SocialActivityStore { graph.social }
     var availability: ProviderAvailabilityStore { graph.availability }
+    var commerce: MangaCommerceStore { graph.commerce }
     var clubs: ClubsStore { graph.clubs }
     var collection: CollectionStore { graph.collection }
     var upNext: UpNextStore { graph.upNext }
@@ -74,9 +74,7 @@ final class AppComposition {
     var libraryTags: LibraryTagsStore { graph.libraryTags }
     var customLists: CustomListsStore { graph.customLists }
     var imports: ImportsService { graph.imports }
-    var concierge: ConciergeStore { graph.concierge }
     var taste: TasteStore { graph.taste }
-    var deviceIntelligence: AppleFMService { graph.deviceIntelligence }
     /// The contact form (Profile > About > Contact us).
     var support: SupportStore { graph.support }
     /// The list export (Profile > Export your list; account-scoped).
@@ -285,11 +283,11 @@ final class AppComposition {
         let epochProvider: @MainActor () -> Int = { [weak taste = assistant.taste] in
             taste?.tasteProfileEpoch ?? 0
         }
-        assistant.concierge.tasteProfileEpochProvider = epochProvider
         publicData.discovery.tasteProfileEpochProvider = epochProvider
         let collection = makeCollection(client: client, accountSession: accountSession, userDefaults: userDefaults,
                                         groupingEnabled: { shell.flags.collectionSeriesGroupingV1Enabled })
         let support = makeSupport(client: client, accountSession: accountSession)
+        let commerce = MangaCommerceStore(client: client, flags: shell.flags)
         // W9: the tag and custom-list owners over the one client and the one FeatureFlags; they feed the export.
         let libraryTags = LibraryTagsStore(client: client, accountSession: accountSession, flags: shell.flags)
         let customLists = CustomListsStore(client: client, accountSession: accountSession, flags: shell.flags)
@@ -464,15 +462,14 @@ final class AppComposition {
             releases: personalData.releases,
             social: personalData.social,
             availability: personalData.availability,
+            commerce: commerce,
             clubs: clubs,
             collection: collection,
             upNext: upNext,
             libraryTags: libraryTags,
             customLists: customLists,
             imports: assistant.imports,
-            concierge: assistant.concierge,
             taste: assistant.taste,
-            deviceIntelligence: assistant.deviceIntelligence,
             support: support,
             libraryExport: libraryExport,
             libraryHook: assistant.libraryHook,
@@ -483,7 +480,7 @@ final class AppComposition {
             artworkMaterials: shell.artworkMaterials,
             songPreview: shell.songPreview,
             freshness: shell.freshness,
-            memoryPressure: MemoryPressureRelief(owners: memoryPressureOwners(publicData: publicData, assistant: assistant)),
+            memoryPressure: MemoryPressureRelief(owners: memoryPressureOwners(publicData: publicData, assistant: assistant, commerce: commerce)),
             widgets: widgets,
             pushTokens: pushTokens,
             spotlight: spotlight,
@@ -622,23 +619,24 @@ final class AppComposition {
     /// is cleared by `MemoryPressureRelief` itself; user-facing state is never trimmed.
     static func memoryPressureOwners(
         publicData: PublicDataOwners,
-        assistant: AssistantOwners
+        assistant: AssistantOwners,
+        commerce: MangaCommerceStore? = nil
     ) -> [any MemoryPressureTrimmable] {
-        [publicData.catalog, publicData.discovery, assistant.imports, assistant.concierge]
+        var owners: [any MemoryPressureTrimmable] = [publicData.catalog, publicData.discovery, assistant.imports]
+        if let commerce { owners.append(commerce) }
+        return owners
     }
 
     /// The assistant owners over `client` (the single SDK client; never a second one): Imports
-    /// (parse, apply/Undo, AniList import, library export), Concierge (recommend, warmup, feedback) and
-    /// Taste (deck, signals + outbox, profile, personalised NEW TO YOU), plus the on-device FM service.
-    /// Imports reads the Library store and the Catalog's legacy anime pages (export text). Imports and
-    /// Taste share one `LibraryRefreshHook`; connect it to `LibraryActions` once that exists. Without a
-    /// `deviceIntelligence`, a new FM service is created (one per object graph).
+    /// (parse, apply/Undo, AniList import, library export) and Taste (deck, signals + outbox,
+    /// profile, personalised NEW TO YOU). Imports reads the Library store and the Catalog's legacy
+    /// anime pages (export text). Imports and Taste share one `LibraryRefreshHook`; connect it to
+    /// `LibraryActions` once that exists.
     static func makeAssistant(
         client: SupabaseClient?,
         accountSession: AccountSessionCoordinator,
         library: LibraryStore,
         catalog: CatalogStore,
-        deviceIntelligence: AppleFMService? = nil,
         malRegistration: MALNativeRegistration? = nil,
         malCredentials: any MALCredentialStore = KeychainMALCredentialStore(),
         userDefaults: UserDefaults = .standard
@@ -653,18 +651,15 @@ final class AppComposition {
             malRegistration: malRegistration,
             malCredentials: malCredentials
         )
-        let concierge = ConciergeStore(client: client, accountSession: accountSession)
         // The graph's device store (KuroTests pass their own suite, so Discover answers never leak
         // between test graphs through `UserDefaults.standard`).
         let taste = TasteStore(client: client, accountSession: accountSession, libraryHook: libraryHook,
                                defaults: userDefaults)
         return AssistantOwners(
             imports: imports,
-            concierge: concierge,
             taste: taste,
-            deviceIntelligence: deviceIntelligence ?? AppleFMService(),
             libraryHook: libraryHook,
-            accountScopedStates: [imports, concierge, taste]
+            accountScopedStates: [imports, taste]
         )
     }
 
@@ -873,6 +868,7 @@ struct AppGraph {
     let releases: ReleasesStore
     let social: SocialActivityStore
     let availability: ProviderAvailabilityStore
+    let commerce: MangaCommerceStore
     let clubs: ClubsStore
     let collection: CollectionStore
     /// W10: "Up next in your series" (Collection's Completed view; account-scoped, behind `collection_up_next_v1`).
@@ -882,9 +878,7 @@ struct AppGraph {
     /// W9: custom lists with manual order (account-scoped, behind `library_organise_v1`).
     let customLists: CustomListsStore
     let imports: ImportsService
-    let concierge: ConciergeStore
     let taste: TasteStore
-    let deviceIntelligence: AppleFMService
     /// Support: the in-app contact form (account-scoped draft).
     let support: SupportStore
     /// The list export (Profile > Export your list): identity cache and private files, account-scoped.
@@ -973,13 +967,9 @@ struct AssistantOwners {
     /// Imports: concierge parse (+ cache), apply/Undo (server-side list writers), AniList import,
     /// library export text (account-scoped).
     let imports: ImportsService
-    /// Concierge: recommendations (+ cache), warmup, retrieval feedback (account-scoped).
-    let concierge: ConciergeStore
     /// Taste: deck batch, signals + outbox, taste profile, realm copy, personalised NEW TO YOU
     /// (account-scoped).
     let taste: TasteStore
-    /// DeviceIntelligence: the single on-device FM service (`FMProvider` seam; devices without Foundation Models fall back through `AppleFMService`'s availability guards).
-    let deviceIntelligence: AppleFMService
     /// The single Library hook of the server-side list writers (Imports apply/Undo, Taste 'love').
     let libraryHook: LibraryRefreshHook
     /// The owners holding account-scoped state; the session funnel cancels and clears exactly these.

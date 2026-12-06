@@ -158,9 +158,9 @@ struct ImportSourceChooser: View {
                 // Without `series_foundation_v1` the coordinator refuses both MAL paths: AniList only.
                 if flags.seriesFoundationV1Enabled {
                     sourceButton(
-                        kicker: isGerman ? "MAL-Datei" : "MAL file",
-                        title: isGerman ? "XML oder .xml.gz von diesem Gerät" : "XML or .xml.gz from this device",
-                        label: isGerman ? "MAL-Datei importieren" : "Import a MAL file"
+                        kicker: isGerman ? "Datei-Import" : "File import",
+                        title: isGerman ? "MAL XML, JSON oder CSV von diesem Gerät" : "MAL XML, JSON, or CSV from this device",
+                        label: isGerman ? "Datei importieren (XML, JSON oder CSV)" : "Import a file (XML, JSON, or CSV)"
                     ) {
                         if owner?.beginMALFileSelection() == true { showMALImporter = true }
                     }
@@ -255,7 +255,7 @@ struct ImportSourceChooser: View {
             coordinator?.stop()
             coordinator = nil
         }
-        .fileImporter(isPresented: $showMALImporter, allowedContentTypes: [.xml, .gzip]) { result in
+        .fileImporter(isPresented: $showMALImporter, allowedContentTypes: [.xml, .gzip, .json, .commaSeparatedText]) { result in
             owner?.receiveMALFile(result)
         }
         .sheet(isPresented: $showAniList, onDismiss: {

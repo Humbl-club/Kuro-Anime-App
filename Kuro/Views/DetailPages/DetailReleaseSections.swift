@@ -118,14 +118,16 @@ struct DetailSongsSection: View {
 
     private static let collapsedCount = 4
 
-    private var credit: String? {
-        guard !songs.isEmpty, songs.allSatisfy({ $0.source.lowercased() == "animethemes" }) else { return nil }
-        return KuroLocale.text("via AnimeThemes", "über AnimeThemes")
+    private var commercialSongs: [ThemeSong] {
+        songs.filter { $0.source.lowercased() != "animethemes" }
     }
 
+    private var credit: String? { nil }
+
     var body: some View {
-        if !songs.isEmpty {
-            let shown = showsAll ? songs : Array(songs.prefix(Self.collapsedCount))
+        let activeSongs = commercialSongs
+        if !activeSongs.isEmpty {
+            let shown = showsAll ? activeSongs : Array(activeSongs.prefix(Self.collapsedCount))
             VStack(alignment: .leading, spacing: 0) {
                 KuroSectionHeader(KuroLocale.text("Songs.", "Musik."), size: .title)
                     .padding(.bottom, KuroDesignSpacing.xs)
