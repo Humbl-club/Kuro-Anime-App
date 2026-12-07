@@ -1912,14 +1912,21 @@ struct KuroHeaderNew: View {
                         Button {
                             onTitleTap?()
                         } label: {
-                            Text("KURO")
-                                .font(Self.wordmarkFont)
-                                .tracking(KuroHeaderRowLayout.wordmarkTracking)
-                                .foregroundStyle(inkColor)
-                                .lineLimit(1)
-                                .fixedSize()
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
+                            HStack(spacing: 4.5) {
+                                Text("KURO")
+                                    .font(Self.wordmarkFont)
+                                    .tracking(KuroHeaderRowLayout.wordmarkTracking)
+                                    .foregroundStyle(inkColor)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                RoundedRectangle(cornerRadius: 1.25, style: .continuous)
+                                    .fill(Color.kuroVermilion)
+                                    .frame(width: 4.5, height: 4.5)
+                                    .offset(y: -3.5)
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(KuroLocale.text("KURO, scroll to top", "KURO, nach oben scrollen"))

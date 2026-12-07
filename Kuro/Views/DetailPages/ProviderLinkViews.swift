@@ -271,12 +271,12 @@ struct DetailWhereToWatchSection: View {
                         } label: {
                             Text(label)
                                 .font(.detailSF(11.5, isSelected ? .semibold : .regular, relativeTo: .footnote))
-                                .foregroundStyle(isSelected ? Color.kuroInk : DetailInk.creditRole)
+                                .foregroundStyle(isSelected ? Color.kuroIndigo : DetailInk.creditRole)
                                 .padding(.top, 8)
                                 .padding(.bottom, 9)
                                 .overlay(alignment: .bottom) {
                                     if isSelected {
-                                        Rectangle().fill(Color.kuroInk).frame(height: 1.5)
+                                        Rectangle().fill(Color.kuroIndigo).frame(height: 1.5)
                                     }
                                 }
                                 .frame(minHeight: 40)
@@ -593,16 +593,16 @@ struct DetailWhereToWatchSection: View {
                 if let badgeText, !badgeText.isEmpty {
                     Text(badgeText)
                         .font(.detailSF(10, badgeEmphasized ? .semibold : .medium, relativeTo: .caption2))
-                        .foregroundStyle(badgeEmphasized ? Color.kuroInk : DetailInk.disclosure)
+                        .foregroundStyle(badgeEmphasized ? Color.kuroIndigo : Color.kuroInkSecondary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(badgeEmphasized ? Color.kuroWhite : Color.kuroControlFill)
+                                .fill(badgeEmphasized ? Color.kuroIndigoWash : Color.kuroControlFill)
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .strokeBorder(badgeEmphasized ? Color.kuroKeyRim : DetailInk.creditRule, lineWidth: 1)
+                                .strokeBorder(badgeEmphasized ? Color.kuroIndigo.opacity(0.22) : DetailInk.creditRule, lineWidth: 1)
                         )
                         .lineLimit(1)
                 }
@@ -660,11 +660,11 @@ private struct DetailWatchFilterPill: View {
                 .frame(minHeight: 30)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(isSelected ? Color.kuroInk : Color.kuroControlFill)
+                        .fill(isSelected ? Color.kuroIndigo : Color.kuroControlFill)
                 )
                 .overlay(
                     Capsule(style: .continuous)
-                        .strokeBorder(isSelected ? Color.kuroInk : Color.kuroKeyRim, lineWidth: 1)
+                        .strokeBorder(isSelected ? Color.kuroIndigo : Color.kuroKeyRim, lineWidth: 1)
                 )
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
@@ -758,23 +758,23 @@ private struct DetailCountryScopeMenu: View {
         } label: {
             HStack(spacing: 5) {
                 Text(currentLabel)
-                    .font(.detailSF(11, .medium, relativeTo: .footnote))
-                    .foregroundStyle(Color.kuroInk)
+                    .font(.detailSF(11, .semibold, relativeTo: .footnote))
+                    .foregroundStyle(Color.kuroIndigo)
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(DetailInk.creditRole)
+                    .foregroundStyle(Color.kuroIndigo.opacity(0.8))
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(
                 Capsule(style: .continuous)
-                    .fill(Color.kuroControlFill)
+                    .fill(Color.kuroIndigoWash)
             )
             .overlay(
                 Capsule(style: .continuous)
-                    .strokeBorder(Color.kuroHairline, lineWidth: 0.5)
+                    .strokeBorder(Color.kuroIndigo.opacity(0.18), lineWidth: 0.75)
             )
             .frame(minHeight: 44)
             .contentShape(Rectangle())

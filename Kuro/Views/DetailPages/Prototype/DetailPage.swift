@@ -16,49 +16,49 @@ import SwiftUI
 // - Motion: every disclosure, scroll jump and toast goes through `KuroMotion.detail(_:reduceMotion:)`,
 //   so Reduce Motion and Low Power show the final frame.
 
-/// The prototype's measured detail colours (PROTOTYPE_SPEC.md §4, detail tables).
+/// Detail inks harmonized onto the Japanese Dentoshoku palette (Ai-iro, Shu-iro, Tokiwa, Washi).
 enum DetailInk {
-    static let eyebrow = Color(hex: "68776F")
-    static let disclosure = Color(hex: "59685F")
-    static let synopsis = Color(hex: "58635B")
-    static let expectation = Color(hex: "56635B")
-    static let clubRow = Color(hex: "526459")
-    static let avatarFill = Color(hex: "D3DED3")
-    /// `.tiny-people i:nth-child(1…3)`: the prototype's three member fills, cycled by index.
-    static let avatarFills = ["D3DED3", "E2E3D7", "C8D4CE"]
-    static let avatarInk = Color(hex: "3C5041")
-    static let count = Color(hex: "727873")
-    static let tileInk = Color(hex: "7B847E")
-    static let tileBorder = Color(hex: "D9DEDB")
-    static let tileFillBottom = Color(hex: "EEF1EE")
-    static let thread = Color(hex: "BECBC0")
-    static let threadStem = Color(hex: "718A78")
-    static let progressLabel = Color(hex: "5A695F")
-    static let progressCaption = Color(hex: "6B776D")
-    static let track = Color(hex: "D7D9D7")
-    static let rowRule = Color(hex: "344A39", opacity: Double(0x14) / 255)
-    static let upNextKicker = Color(hex: "526D56")
-    static let finished = Color(hex: "79847B")
-    static let finishedState = Color(hex: "6C766E")
-    static let moreLink = Color(hex: "495E50")
-    static let sourceRule = Color(hex: "364B36", opacity: Double(0x20) / 255)
-    static let bookInk = Color(hex: "516149")
-    static let bookBorder = Color(hex: "B6C1AC")
-    static let bookSpine = Color(hex: "D6DBCE")
-    static let bookPage = Color(hex: "FAFAF0")
-    static let author = Color(hex: "6C786A")
-    static let note = Color(hex: "7A8576")
-    static let soundInk = Color(hex: "F0F5F1")
-    static let soundKicker = Color(hex: "B0C3B5")
-    static let soundArtist = Color(hex: "B4C6BA")
-    static let soundArrow = Color(hex: "C1D4C6")
-    static let soundNote = Color(hex: "A9BEB0")
-    static let castNote = Color(hex: "738076")
-    static let portrait = Color(hex: "E3E8E2")
-    static let creditRole = Color(hex: "69766C")
-    static let creditRule = Color(hex: "26382E", opacity: Double(0x14) / 255)
-    static let kicker = Color(hex: "C6CECA")
-    static let statusInk = Color(hex: "DAE4DF")
+    static let eyebrow = Color.kuroInkQuiet
+    static let disclosure = Color.kuroIndigo
+    static let synopsis = Color.kuroInkSecondary
+    static let expectation = Color.kuroInkSecondary
+    static let clubRow = Color.kuroIndigo
+    static let avatarFill = Color(hex: "DCE6F2")
+    /// Three soft traditional washes (Ai, Tokiwa, Shu) cycled by member index.
+    static let avatarFills = ["DCE6F2", "E5EFEA", "F5E5DF"]
+    static let avatarInk = Color.kuroIndigo
+    static let count = Color.kuroInkQuiet
+    static let tileInk = Color.kuroInkSecondary
+    static let tileBorder = Color(hex: "DDD6C9")
+    static let tileFillBottom = Color(hex: "F1ECE2")
+    static let thread = Color(hex: "BCC9DA")
+    static let threadStem = Color.kuroIndigo
+    static let progressLabel = Color.kuroInkSecondary
+    static let progressCaption = Color.kuroInkQuiet
+    static let track = Color(hex: "E2DCD0")
+    static let rowRule = Color(hex: "171C26", opacity: 0.09)
+    static let upNextKicker = Color.kuroVermilion
+    static let finished = Color.kuroPine
+    static let finishedState = Color.kuroInkQuiet
+    static let moreLink = Color.kuroIndigo
+    static let sourceRule = Color(hex: "1F4470", opacity: 0.14)
+    static let bookInk = Color.kuroPine
+    static let bookBorder = Color(hex: "B8C9C0")
+    static let bookSpine = Color(hex: "D5E0D9")
+    static let bookPage = Color(hex: "FAF7F0")
+    static let author = Color.kuroInkSecondary
+    static let note = Color.kuroInkQuiet
+    static let soundInk = Color(hex: "F3F6FA")
+    static let soundKicker = Color(hex: "B8C8DC")
+    static let soundArtist = Color(hex: "C0CEE0")
+    static let soundArrow = Color(hex: "CEDAE9")
+    static let soundNote = Color(hex: "AFC0D6")
+    static let castNote = Color.kuroInkQuiet
+    static let portrait = Color(hex: "E8E2D7")
+    static let creditRole = Color.kuroInkQuiet
+    static let creditRule = Color(hex: "171C26", opacity: 0.09)
+    static let kicker = Color(hex: "D4DCE8")
+    static let statusInk = Color(hex: "E2E9F2")
 }
 
 extension KuroMotion {

@@ -16,26 +16,25 @@ import SwiftUI
 // The artwork, the title and the key are three separate targets (never nested); the season tab is a
 // fourth that opens the season overview.
 
-/// Home's component inks: neutral monochrome on gallery white (2026-11-20; the prototype's sage
-/// casts are retired). Statuses stay monochrome.
+/// Home's component inks: Japanese Dentoshoku editorial palette on warm Gofun paper.
 enum HomeInk {
     /// Opening kicker.
-    static let kicker = Color(hex: "6B6B6B")
+    static let kicker = Color.kuroInkQuiet
     /// Quiet card border.
-    static let quietBorder = Color.black.opacity(0.09)
+    static let quietBorder = Color.kuroHairline
     /// Glance title and count.
-    static let glanceInk = Color(hex: "18181A")
+    static let glanceInk = Color.kuroInk
     /// Glance caption, count label and arrow.
-    static let glanceMuted = Color(hex: "6B6B6B")
-    /// Glance card fill.
-    static let glanceFill = Color(hex: "FFFFFF")
+    static let glanceMuted = Color.kuroInkQuiet
+    /// Glance card fill: crisp white lifted above Gofun canvas.
+    static let glanceFill = Color.kuroSurface
     /// Glance border.
-    static let glanceBorder = Color.black.opacity(0.09)
+    static let glanceBorder = Color.kuroHairline
     /// Glance shadow.
-    static let glanceShadow = Color.black.opacity(0.03)
+    static let glanceShadow = Color(hex: "171C26", opacity: 0.04)
     /// Season tab and S stamp face, and its ink.
-    static let tabFace = Color(hex: "F4F4F5")
-    static let tabInk = Color(hex: "18181A")
+    static let tabFace = Color.kuroIndigoWash
+    static let tabInk = Color.kuroIndigo
     /// Scene foot title; readout secondary; footer fact.
     static let footTitle = Color(hex: "FAFAFA")
     static let footSecondary = Color.white.opacity(0.78)
@@ -44,20 +43,20 @@ enum HomeInk {
     static let footTrack = Color.white.opacity(Double(0x1C) / 255)
     static let footTrace = Color.white.opacity(0.92)
     /// Caught-up key glyph on the scene foot, elsewhere.
-    static let caughtUpOnArt = Color.white.opacity(0.7)
-    static let caughtUpOnPaper = Color(hex: "7A7A7C")
+    static let caughtUpOnArt = Color.white.opacity(0.75)
+    static let caughtUpOnPaper = Color.kuroPine
     /// Also watching: unit, scrub track, trace, poster fill.
-    static let tileUnit = Color(hex: "5C5C5E")
-    static let tileTrack = Color.black.opacity(0.10)
-    static let tileTrace = Color.kuroControlInk
-    static let posterFill = Color(hex: "EDEDEF")
-    /// Medium switch: unselected word, underline, hairline, the selected word's fill under its artwork.
-    static let switchUnselected = Color(hex: "8E8E93")
-    static let switchMark = Color(hex: "18181A")
-    static let switchHairline = Color.black.opacity(0.12)
-    static let switchUnlit = Color(hex: "18181A")
+    static let tileUnit = Color.kuroInkSecondary
+    static let tileTrack = Color.kuroHairline
+    static let tileTrace = Color.kuroIndigo
+    static let posterFill = Color.kuroMissingArt
+    /// Medium switch: unselected word, underline (Shu-iro Hanko bar), hairline, selected word fill.
+    static let switchUnselected = Color.kuroInkQuiet
+    static let switchMark = Color.kuroVermilion
+    static let switchHairline = Color.kuroKeyRim
+    static let switchUnlit = Color.kuroInk
     /// Calendar heading summary.
-    static let calendarSummary = Color(hex: "6B6B6B")
+    static let calendarSummary = Color.kuroInkQuiet
 }
 
 /// Layout rules shared by the scene card and the Also watching tile (pure).

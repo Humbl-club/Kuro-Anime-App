@@ -328,15 +328,15 @@ struct DiscoverCoverTile: View {
     static let coverRadius: CGFloat = 8
 }
 
-/// The ANIME / MANGA kicker over a card's title on the All issue (§5.11): 8 pt, 1.05, `kuroMuted`.
+/// The ANIME / MANGA kicker over a card's title on the All issue (§5.11): Ai-iro indigo for Anime, Tokiwa pine for Manga.
 struct DiscoverKindKicker: View {
     let kind: MediaKind
 
     var body: some View {
         Text(DiscoverIssueCopy.kindKicker(kind))
-            .font(.kuroCustom(8, weight: .medium, relativeTo: .caption2, maxSize: 16))
+            .font(.kuroCustom(8, weight: .semibold, relativeTo: .caption2, maxSize: 16))
             .tracking(1.05)
-            .foregroundStyle(Color.kuroMuted)
+            .foregroundStyle(kind == .anime ? Color.kuroIndigo : Color.kuroPine)
             .accessibilityHidden(true)
     }
 }

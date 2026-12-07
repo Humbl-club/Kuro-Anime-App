@@ -34,7 +34,7 @@ struct DiscoverRefineRow: View {
                             .padding(.vertical, 7)
                             .background(
                                 Capsule(style: .continuous)
-                                    .fill(selected ? Color.kuroInk : Color.kuroControlFill)
+                                    .fill(selected ? Color.kuroIndigo : Color.kuroControlFill)
                             )
                             .overlay(
                                 Capsule(style: .continuous)

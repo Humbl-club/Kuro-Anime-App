@@ -52,16 +52,17 @@ struct KuroCardRatingBadge: View {
             HStack(spacing: 2.5) {
                 Image(systemName: "star.fill")
                     .font(.system(size: 6.5, weight: .bold))
+                    .foregroundStyle(Color.kuroGold)
                 Text(text)
                     .font(.kuroCustom(9, weight: .semibold, relativeTo: .caption2, maxSize: 13))
                     .monospacedDigit()
+                    .foregroundStyle(Color.white.opacity(0.96))
             }
-            .foregroundStyle(Color.white.opacity(0.96))
-            .padding(.horizontal, 5)
+            .padding(.horizontal, 5.5)
             .padding(.vertical, 2.5)
             .background(
                 Capsule(style: .continuous)
-                    .fill(Color.black.opacity(0.56))
+                    .fill(Color.kuroRoom.opacity(0.76))
             )
             .overlay(
                 Capsule(style: .continuous)

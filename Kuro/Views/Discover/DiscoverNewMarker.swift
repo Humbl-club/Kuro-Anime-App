@@ -89,29 +89,28 @@ nonisolated struct DiscoverVisitLedger: Codable, Equatable, Sendable {
     }
 }
 
-/// The NEW / NEU tab on a cover: the season-tab face (`HomeInk.tabFace`, `HomeInk.tabInk`), 7 pt caps,
-/// top-left, 6 pt in.
+/// The NEW / NEU tab on a cover: Shu-iro vermilion Hanko seal stamp, 7 pt caps, top-left, 6 pt in.
 struct DiscoverNewTab: View {
     var body: some View {
         Text(DiscoverIssueCopy.newTab(german: KuroLocale.isGerman))
-            .font(.kuroCustom(7, weight: .semibold, relativeTo: .caption2, maxSize: 14))
+            .font(.kuroCustom(7, weight: .bold, relativeTo: .caption2, maxSize: 14))
             .tracking(0.6)
-            .foregroundStyle(HomeInk.tabInk)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
-            .background(HomeInk.tabFace, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 2.5)
+            .background(Color.kuroVermilion, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
             .padding(6)
             .accessibilityHidden(true)
     }
 }
 
-/// The heading's NEW marker: a 5 pt ink dot (.7) and "{n} new since {weekday}".
+/// The heading's NEW marker: a 5 pt Shu-iro vermilion dot and "{n} new since {weekday}".
 struct DiscoverNewSince: View {
     let text: String
 
     var body: some View {
         HStack(spacing: 5) {
-            Circle().fill(Color.kuroInk.opacity(0.7)).frame(width: 5, height: 5)
+            Circle().fill(Color.kuroVermilion).frame(width: 5, height: 5)
             Text(text).monospacedDigit()
         }
         .accessibilityElement(children: .combine)

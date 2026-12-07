@@ -52,9 +52,9 @@ extension Color {
     /// 5.3:1): the former black at 45% (3.4:1) failed AA for normal text (rulebook §3.1).
     static let kuroTextTertiary = kuroInkQuiet
 
-    // Media Type Accents (Monochrome)
-    static let kuroAnime = Color.black.opacity(0.55)    // Anime badge
-    static let kuroManga = Color.black.opacity(0.45)    // Manga badge
+    // Media Type Accents (Japanese Dentoshoku: Ai-iro Indigo for Anime, Tokiwa-iro Pine for Manga)
+    static let kuroAnime = kuroIndigo                   // Anime accent
+    static let kuroManga = kuroPine                     // Manga accent
 
     // MARK: - Page and surface roles (light mode only)
     // The app is light mode only (`KuroApp`). The legacy names resolve to the frozen neutral roles
@@ -79,68 +79,81 @@ extension Color {
     static let kuroSeparator = kuroHairline
     /// Grouped background. Same as `kuroCanvasQuiet`.
     static let kuroGroupedBackground = kuroCanvasQuiet
-    /// Card surface. Same as `kuroCanvasPage`.
-    static let kuroSurface = kuroCanvasPage
+    /// Card surface: pure crisp white lifted subtly above warm Gofun paper (`kuroCanvasPage`).
+    static let kuroSurface = Color(hex: "FFFFFF")
 
-    // MARK: - Neutral palette (frozen roles, rulebook §3.1)
-    // Use only these roles for new work. Artwork keeps its own color; statuses never carry color.
-    /// Primary page for every screen. Clean white, no yellow or green cast.
-    static let kuroCanvasPage = Color(hex: "FFFFFF")
-    /// Secondary groups and contained controls. Never a whole-page background.
-    static let kuroCanvasQuiet = Color(hex: "F6F6F6")
-    /// Headlines, title names, primary actions and progress numerals. The prototype's `--ink`
-    /// #252625 (15.2:1 on white; was #181818 before the prototype-fidelity pass).
-    static let kuroInk = Color(hex: "252625")
-    /// Explanatory text and ordinary metadata (6.7:1 on white).
-    static let kuroInkSecondary = Color(hex: "5C5C5C")
-    /// Captions and kickers (5.3:1 on white). The lightest ink allowed for text that carries meaning.
-    static let kuroInkQuiet = Color(hex: "6B6B6B")
-    /// Separators. Black at 10%, inside the 8–12% hairline range.
-    static let kuroHairline = Color.black.opacity(0.10)
-    /// Neutral stand-in when a title has no artwork, or the artwork fails to decode.
-    static let kuroMissingArt = Color(hex: "E6E6E6")
-    /// Inset rim of the light advance key and the chapter ticket stroke. Black at 12%.
-    static let kuroKeyRim = Color.black.opacity(0.12)
-    /// The private club room: a neutral near-black (replaces the prototype's green #252B28).
-    static let kuroRoom = Color(hex: "222222")
+    // MARK: - Japanese Dentoshoku (伝統色) Editorial Accents
+    // Disciplined Japanese printmaking harmony: Sumi-Indigo ink, Gofun paper, Ai-iro indigo for
+    // interactive craft, Shu-iro vermilion (Hanko seal) for live/new focal marks, Tokiwa-iro pine
+    // for manga craft, and Yamabuki gold for scores. Red (`kuroDestructiveInk`) remains destructive.
+    /// Ai-iro (藍色) — traditional Japanese indigo for editorial links, active filters, and anime accents (8.6:1 on paper).
+    static let kuroIndigo = Color(hex: "1F4470")
+    /// Soft indigo wash for subtle tinted pills and emphasized streaming badges.
+    static let kuroIndigoWash = Color(hex: "E9F0F8")
+    /// Shu-iro (朱色) — traditional vermilion Hanko seal accent for NEW stamps, Up Next, and masthead mark (4.7:1 on paper).
+    static let kuroVermilion = Color(hex: "C9432B")
+    /// Soft vermilion wash for warm subtle highlights.
+    static let kuroVermilionWash = Color(hex: "FAEDE9")
+    /// Tokiwa-iro (常盤色) — deep evergreen pine for manga accents and reading milestones (6.8:1 on paper).
+    static let kuroPine = Color(hex: "2A6150")
+    /// Soft pine wash for manga badges and subtle surfaces.
+    static let kuroPineWash = Color(hex: "E8F3EE")
+    /// Yamabuki-iro (山吹色) — warm traditional gold for rating star accents.
+    static let kuroGold = Color(hex: "E5A93B")
+    /// Deeper Yamabuki ink for legible gold accents on light paper.
+    static let kuroGoldInk = Color(hex: "A86E14")
+
+    // MARK: - Core Washi & Sumi Palette (WCAG AA contrast-safe)
+    /// Primary page for every screen: luminous Gofun-iro (胡粉色) warm white so pure `#FFFFFF` cards lift cleanly.
+    static let kuroCanvasPage = Color(hex: "FAF7F2")
+    /// Secondary groups and contained controls: warm Kinari (生成り) stone. Never a whole-page background.
+    static let kuroCanvasQuiet = Color(hex: "F0EBE1")
+    /// Headlines, title names, primary actions and progress numerals: Kachi-iro (勝色) deep sumi-indigo ink (16.4:1 on paper).
+    static let kuroInk = Color(hex: "171C26")
+    /// Explanatory text and ordinary metadata: Nibi-iro (鈍色) slate-indigo (7.4:1 on paper).
+    static let kuroInkSecondary = Color(hex: "495264")
+    /// Captions and kickers: Nezu-iro (鼠色) muted slate (5.4:1 on paper, WCAG AA).
+    static let kuroInkQuiet = Color(hex: "5E6778")
+    /// Separators: sumi-indigo at 10%, inside the 8–12% hairline range.
+    static let kuroHairline = Color(hex: "171C26", opacity: 0.10)
+    /// Warm linen stand-in when a title has no artwork, or the artwork fails to decode.
+    static let kuroMissingArt = Color(hex: "E8E2D7")
+    /// Inset rim of the light advance key and the chapter ticket stroke. Sumi-indigo at 12%.
+    static let kuroKeyRim = Color(hex: "171C26", opacity: 0.12)
+    /// The private club room: Tetsukon (鉄紺) deep iron-indigo instead of flat charcoal.
+    static let kuroRoom = Color(hex: "162131")
     /// Primary text inside the club room.
-    static let kuroRoomText = Color.white.opacity(0.9)
+    static let kuroRoomText = Color.white.opacity(0.92)
     /// Secondary text inside the club room.
-    static let kuroRoomTextSecondary = Color.white.opacity(0.6)
+    static let kuroRoomTextSecondary = Color.white.opacity(0.66)
     /// Pressed fill of an ink control (the primary capsule while held).
-    static let kuroInkPressed = Color(hex: "2E2E2E")
-    /// Destructive text, outline and spinner (about 5.7:1 on white, AA for normal text). Red stays
-    /// reserved for destructive actions; `kuroError` remains for icons and inline error marks.
-    static let kuroDestructiveInk = Color(hex: "C4271D")
+    static let kuroInkPressed = Color(hex: "252E3D")
+    /// Destructive text, outline and spinner (6.1:1 on paper, AA for normal text).
+    static let kuroDestructiveInk = Color(hex: "B91C1C")
 
-    // MARK: - Prototype palette (prototype-fidelity pass, PROTOTYPE_SPEC.md §2)
-    // The approved prototype's component palette returns (owner, 2026-11-01). Statuses stay
-    // monochrome; red stays reserved for destructive actions. Artwork colour comes from
-    // `ArtworkMaterial`, never from a fixed per-title table.
-    // Gallery-white pass (owner, 2026-11-20): every page sits on the Collection's pure white. The
-    // warm cream (#fffef8), grey-beige (#f5f5f3) and sage key tints are retired for neutral greys.
-    /// The Home canvas, also Taste, Discover and Clubs: pure gallery white (as Collection).
-    static let kuroCanvasHome = Color(hex: "FFFFFF")
-    /// The manga canvas: the same pure white (the medium switch no longer tints the page).
-    static let kuroCanvasHomeManga = Color(hex: "FFFFFF")
-    /// The detail sheet paper: pure white, as Collection.
-    static let kuroPaper = Color(hex: "FFFFFF")
-    /// Secondary text, e.g. the header's page name (neutral #6b6b6b, about 5.3:1 on white).
-    static let kuroMuted = Color(hex: "6B6B6B")
-    /// Hairlines: neutral black at 11 %.
-    static let kuroLine = Color.black.opacity(0.11)
-    /// Quiet neutral control surface (search fields, light chips): #f4f4f5.
-    static let kuroControlFill = Color(hex: "F4F4F5")
-    /// The selected / saved control face: near-black #18181a.
-    static let kuroControlInk = Color(hex: "18181A")
-    /// Top of the light key face: a clean white with a faint neutral fall-off.
+    // MARK: - Prototype palette aliases (harmonized onto Washi & Sumi)
+    /// The Home canvas, also Taste, Discover and Clubs: warm Gofun-iro paper.
+    static let kuroCanvasHome = kuroCanvasPage
+    /// The manga canvas: slightly warmer Washi paper tint for print book feel.
+    static let kuroCanvasHomeManga = Color(hex: "F8F5EE")
+    /// The detail sheet paper: crisp warm Gofun white.
+    static let kuroPaper = kuroCanvasPage
+    /// Secondary text, e.g. the header's page name (Nezu-iro, 5.4:1 on paper).
+    static let kuroMuted = kuroInkQuiet
+    /// Hairlines: sumi-indigo at 11%.
+    static let kuroLine = Color(hex: "171C26", opacity: 0.11)
+    /// Quiet tactile control surface (search fields, unselected chips): warm Kinari stone.
+    static let kuroControlFill = Color(hex: "EFEAE0")
+    /// The selected / saved control face: deep Kachi-iro sumi-indigo.
+    static let kuroControlInk = Color(hex: "171C26")
+    /// Top of the light key face: crisp gallery white.
     static let kuroKeyLightTop = Color(hex: "FFFFFF")
-    /// Bottom of the light key face.
-    static let kuroKeyLightBottom = Color(hex: "F1F1F3")
+    /// Bottom of the light key face: subtle warm stone fall-off.
+    static let kuroKeyLightBottom = Color(hex: "F1ECE2")
     /// Top of the dark key face where no artwork material exists.
-    static let kuroKeyDarkTop = Color(hex: "2A2A2D")
+    static let kuroKeyDarkTop = Color(hex: "222C3D")
     /// Bottom of the dark key face.
-    static let kuroKeyDarkBottom = Color(hex: "161618")
+    static let kuroKeyDarkBottom = Color(hex: "141B27")
 }
 
 // MARK: - Dynamic Type Scaling

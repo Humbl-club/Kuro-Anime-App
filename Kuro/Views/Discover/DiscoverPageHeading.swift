@@ -59,7 +59,7 @@ struct DiscoverPageHeading: View {
     private func summaryText(_ summary: String, alignment: TextAlignment) -> some View {
         HStack(alignment: .center, spacing: 5) {
             if marksNew {
-                Circle().fill(Color.kuroInk.opacity(0.7)).frame(width: 5, height: 5).accessibilityHidden(true)
+                Circle().fill(Color.kuroVermilion).frame(width: 5, height: 5).accessibilityHidden(true)
             }
             Text(summary)
                 .font(.kuroCustom(compact ? 9 : 10, relativeTo: .caption2, maxSize: 20))
@@ -169,9 +169,9 @@ struct DiscoverSectionHeader: View {
             action()
         } label: {
             Text(seeAllTitle)
-                .font(.kuroCustom(12, weight: .medium, relativeTo: .footnote, maxSize: 24))
+                .font(.kuroCustom(12, weight: .semibold, relativeTo: .footnote, maxSize: 24))
                 .monospacedDigit()
-                .foregroundStyle(Color.kuroInkSecondary)
+                .foregroundStyle(Color.kuroIndigo)
                 .frame(minHeight: 44, alignment: alignment)
                 .contentShape(Rectangle())
         }
@@ -182,7 +182,7 @@ struct DiscoverSectionHeader: View {
     private func newMarkerBadge(_ marker: String) -> some View {
         HStack(alignment: .center, spacing: 5) {
             Circle()
-                .fill(Color.kuroInk.opacity(0.7))
+                .fill(Color.kuroVermilion)
                 .frame(width: 5, height: 5)
                 .accessibilityHidden(true)
             Text(marker)
