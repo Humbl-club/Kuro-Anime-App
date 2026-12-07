@@ -36,10 +36,20 @@ struct DiscoverIndexSection: View {
     var body: some View {
         let compact = DiscoverIssueLayout.isCompact(column: column)
         let rows = Array(cards.prefix(rowLimit))
+        let offersSeeAll = DiscoverIssueLayout.offersSeeAll(total: total, shown: rows.count)
+        let german = KuroLocale.isGerman
         let motion = KuroMotion.playsMotionNow(reduceMotion: reduceMotion)
         VStack(alignment: .leading, spacing: 0) {
-            DiscoverSectionHeader(title: title, purpose: purpose, newMarker: newMarker, compact: compact)
-                .padding(.bottom, purpose == nil ? DiscoverIssueLayout.headingToContent - 6 : 0)
+            DiscoverSectionHeader(
+                title: title,
+                purpose: purpose,
+                newMarker: newMarker,
+                compact: compact,
+                seeAllTitle: offersSeeAll ? DiscoverIssueCopy.seeAll(exactCount ? total : nil, german: german) : nil,
+                seeAllSpoken: offersSeeAll ? DiscoverIssueCopy.seeAllSpoken(exactCount ? total : nil, section: title, german: german) : nil,
+                onSeeAll: offersSeeAll ? onSeeAll : nil
+            )
+            .padding(.bottom, purpose == nil ? DiscoverIssueLayout.headingToContent - 6 : 0)
             if let hook, hook.shows {
                 DiscoverProgressHook(model: hook, manga: hookIsManga)
                     .padding(.bottom, 6)
@@ -47,12 +57,6 @@ struct DiscoverIndexSection: View {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, card in
                 DiscoverIndexRow(position: index + 1, card: card, compact: compact)
                     .transition(DiscoverCardMotion.transition(motion: motion))
-            }
-            if DiscoverIssueLayout.offersSeeAll(total: total, shown: rows.count) {
-                DiscoverTextAction(title: DiscoverIssueCopy.seeAll(exactCount ? total : nil, german: KuroLocale.isGerman),
-                                   spoken: DiscoverIssueCopy.seeAllSpoken(exactCount ? total : nil, section: title, german: KuroLocale.isGerman),
-                                   action: onSeeAll)
-                    .padding(.top, 4)
             }
         }
         .animation(motion ? KuroMotion.settle : nil, value: cards.map(\.id))

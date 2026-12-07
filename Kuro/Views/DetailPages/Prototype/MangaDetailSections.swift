@@ -232,6 +232,7 @@ struct MangaDetailPage: View {
     private var input: DetailInput {
         var input = MangaDetailSections.input(hasSynopsis: manga.hasMeaningfulSynopsis, hasHook: hook != nil,
                                               clubPeople: clubPeople, isTracked: entry != nil, chapters: content.chapters,
+                                              chapterCount: manga.chapterCount, latestChapter: manga.latestChapter,
                                               nextChapter: nextChapter, hasAdaptation: content.adaptation != nil,
                                               characterCount: DetailCastRail.shown(castMembers).count,
                                               creditRows: credits.count,
@@ -1135,27 +1136,56 @@ struct MangaChaptersSection: View {
 
     @Environment(CatalogStore.self) private var catalog
     @State private var allChapters: [MangaChapter] = []
+    @State private var dbOffset = 0
+    @State private var dbExhausted = false
     @State private var hasMore = true
     @State private var loadingMore = false
     @State private var runChapters: [MangaChapter] = []
     @State private var loadingRun = false
 
+    private var knownTotal: Int? {
+        MangaDetailSections.knownChapterTotal(
+            chapterCount: total ?? manga.chapterCount,
+            latestChapter: manga.latestChapter,
+            loadedChapters: allChapters.isEmpty ? chapters : allChapters
+        )
+    }
+
+    private var effectiveInitialChapters: [MangaChapter] {
+        guard chapters.isEmpty else { return chapters }
+        guard let knownTotal, knownTotal > 0 else { return [] }
+        let start = isTracked && progress > 0 ? max(1, min(progress, knownTotal)) : 1
+        let end = min(knownTotal, start + 9)
+        return MangaDetailSections.syntheticChapters(mangaId: manga.id, range: start...end)
+    }
+
+    private var hasUnits: Bool { !effectiveInitialChapters.isEmpty }
+
+    private var chapterHeadingNote: String? {
+        if let total {
+            return KuroLocale.isGerman ? "\(total) Kapitel" : "\(total) chapters"
+        }
+        if manga.latestChapter == nil || (manga.latestChapter ?? 0) <= 0, let knownTotal {
+            return KuroLocale.isGerman ? "\(knownTotal) Kapitel" : "\(knownTotal) chapters"
+        }
+        return nil
+    }
+
     /// Read runs of three or more: the chapters before the last read one fold into one line.
     private var run: ClosedRange<Int>? {
-        guard real, !showsAll, isTracked, progress >= 3 else { return nil }
+        guard hasUnits, !showsAll, isTracked, progress >= 3 else { return nil }
         return 1...(progress - 1)
     }
 
     private var upNext: Int? { isTracked ? nextChapter : nil }
-    private var real: Bool { MangaDetailSections.chaptersAreReal(chapters) }
 
     /// Collapsed: the last finished chapter under Up next (tracked; the prototype shows no later row),
-    /// or the first three. Placeholder lists show no rows at all.
+    /// or the first three. Works cleanly for placeholder and synthetic numbered chapters as well.
     private var shownRows: [MangaChapter] {
-        guard real else { return [] }
-        if showsAll { return allChapters.isEmpty ? chapters : allChapters }
-        guard isTracked else { return Array(chapters.prefix(3)) }
-        return Self.collapsedRows(chapters, progress: progress)
+        guard hasUnits else { return [] }
+        if showsAll { return allChapters.isEmpty ? effectiveInitialChapters : allChapters }
+        guard isTracked else { return Array(effectiveInitialChapters.prefix(3)) }
+        return Self.collapsedRows(effectiveInitialChapters, progress: progress)
     }
 
     /// The tracked, collapsed list: the last finished chapter only (ref-detail-manga-390.png).
@@ -1164,15 +1194,15 @@ struct MangaChaptersSection: View {
     }
 
     private var hasMoreToShow: Bool {
-        guard real, !showsAll else { return false }
-        if let total { return total > shownRows.count + (upNext == nil ? 0 : 1) }
-        return chapters.count > shownRows.count
+        guard hasUnits, !showsAll else { return false }
+        if let knownTotal { return knownTotal > shownRows.count + (upNext == nil ? 0 : 1) }
+        return effectiveInitialChapters.count > shownRows.count
     }
 
     var body: some View {
         let german = KuroLocale.isGerman
         VStack(alignment: .leading, spacing: 0) {
-            DetailSectionHeading(title: KuroLocale.text("Chapters", "Kapitel"))
+            DetailSectionHeading(title: KuroLocale.text("Chapters", "Kapitel"), note: chapterHeadingNote)
             if total == nil, let latest = manga.latestChapter, latest > 0 {
                 let out = Int(floor(latest))
                 let unread = isTracked ? max(0, out - progress) : 0
@@ -1248,8 +1278,8 @@ struct MangaChaptersSection: View {
         .padding(.bottom, 8)
         // Opened by the fold, or restored open from the session's memory (F3): load the full list.
         .task(id: showsAll) {
-            guard real, DetailFold.loadsAllUnits(expanded: showsAll, loadedCount: allChapters.count,
-                                                 hasMore: hasMore, loading: loadingMore) else { return }
+            guard hasUnits, DetailFold.loadsAllUnits(expanded: showsAll, loadedCount: allChapters.count,
+                                                     hasMore: hasMore, loading: loadingMore) else { return }
             await loadAll()
         }
         .task(id: showsRead.wrappedValue) {
@@ -1258,7 +1288,7 @@ struct MangaChaptersSection: View {
         }
     }
 
-    /// The read run's chapters (chapter 1 to `last`), at most four pages; placeholders are never drawn.
+    /// The read run's chapters (chapter 1 to `last`), at most four pages, with synthetic fill for any gaps.
     private func loadRun(through last: Int) async {
         guard !loadingRun else { return }
         loadingRun = true
@@ -1270,7 +1300,12 @@ struct MangaChaptersSection: View {
             loaded += page
             if page.count < 50 || (loaded.map(\.number).max() ?? 0) >= last { break }
         }
-        runChapters = loaded.filter { !MangaDetailSections.isPlaceholder($0) }
+        let existingNumbers = Set(loaded.map(\.number))
+        let missing = (1...max(1, last)).filter { !existingNumbers.contains($0) }
+        if !missing.isEmpty {
+            loaded += missing.compactMap { MangaDetailSections.syntheticChapters(mangaId: manga.id, range: $0...$0).first }
+        }
+        runChapters = loaded.sorted { $0.number < $1.number }
     }
 
     private func upNextRow(_ number: Int, german: Bool) -> some View {
@@ -1381,10 +1416,37 @@ struct MangaChaptersSection: View {
         guard !loadingMore, hasMore else { return }
         loadingMore = true
         defer { loadingMore = false }
-        let page = await catalog.fetchChaptersPage(mangaId: manga.id, offset: allChapters.count, limit: 50)
-        guard !Task.isCancelled else { return }
-        allChapters += page.filter { item in !allChapters.contains(where: { $0.id == item.id }) }
-        hasMore = page.count == 50
+        var appendedFromDB = 0
+        if !dbExhausted {
+            let page = await catalog.fetchChaptersPage(mangaId: manga.id, offset: dbOffset, limit: 50)
+            guard !Task.isCancelled else { return }
+            dbOffset += page.count
+            appendedFromDB = page.count
+            let newRows = page.filter { item in !allChapters.contains(where: { $0.id == item.id }) }
+            if !newRows.isEmpty {
+                allChapters += newRows
+            }
+            if page.count < 50 {
+                dbExhausted = true
+            }
+        }
+        if dbExhausted, let knownTotal, knownTotal > 0 {
+            let existingNumbers = Set(allChapters.map(\.number))
+            let missing = (1...knownTotal).filter { !existingNumbers.contains($0) }
+            let budget = max(0, 50 - appendedFromDB)
+            if budget > 0, !missing.isEmpty {
+                let batch = missing.prefix(budget)
+                let synthetic = batch.compactMap {
+                    MangaDetailSections.syntheticChapters(mangaId: manga.id, range: $0...$0).first
+                }
+                allChapters += synthetic
+                allChapters.sort { $0.number < $1.number }
+            }
+            let remainingMissing = max(0, missing.count - budget)
+            hasMore = remainingMissing > 0
+        } else {
+            hasMore = !dbExhausted
+        }
     }
 }
 

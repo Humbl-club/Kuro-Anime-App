@@ -89,18 +89,61 @@ enum MangaDetailSections {
             .first
     }
 
+    /// Highest known chapter count across metadata (`chapters`), serialized latest (`latest_chapter`),
+    /// and fetched chapter rows. Returns nil when zero or unknown.
+    static func knownChapterTotal(chapterCount: Int?, latestChapter: Double?, loadedChapters: [MangaChapter]) -> Int? {
+        var best = 0
+        if let chapterCount, chapterCount > best { best = chapterCount }
+        if let latestChapter, latestChapter >= 1 {
+            best = max(best, Int(latestChapter.rounded(.down)))
+        }
+        if let maxLoaded = loadedChapters.map(\.number).max(), maxLoaded > best {
+            best = maxLoaded
+        }
+        return best > 0 ? best : nil
+    }
+
+    /// Deterministic fallback chapter rows for numbered ranges when `public.chapters` has gaps or
+    /// placeholder metadata only. Uses negative IDs so synthetic rows never collide with DB primary keys.
+    static func syntheticChapters(mangaId: Int, range: ClosedRange<Int>) -> [MangaChapter] {
+        guard range.lowerBound <= range.upperBound else { return [] }
+        let epoch = Date(timeIntervalSince1970: 0)
+        return range.map { number in
+            MangaChapter(
+                id: -number,
+                mangaId: mangaId,
+                number: number,
+                title: nil,
+                titleRomaji: nil,
+                description: nil,
+                releaseDate: nil,
+                releaseAt: nil,
+                thumbnail: nil,
+                pages: nil,
+                createdAt: epoch,
+                updatedAt: epoch
+            )
+        }
+    }
+
     static func input(hasSynopsis: Bool, hasHook: Bool, clubPeople: Int, isTracked: Bool, chapters: [MangaChapter],
+                      chapterCount: Int? = nil, latestChapter: Double? = nil,
                       nextChapter: Int?, hasAdaptation: Bool, characterCount: Int, creditRows: Int,
                       hasPublisherLink: Bool, hasClubs: Bool, socialEnabled: Bool = false,
                       clubRailCount: Int = 0) -> DetailInput {
-        DetailInput(kind: .manga,
+        let resolvedUnitCount = max(
+            chapters.count,
+            knownChapterTotal(chapterCount: chapterCount, latestChapter: latestChapter, loadedChapters: chapters) ?? 0
+        )
+        return DetailInput(kind: .manga,
                     hasSynopsis: hasSynopsis,
                     hasHook: hasHook,
                     clubPeopleCount: clubPeople,
                     seasonCount: 0,
                     isTracked: isTracked,
-                    // Placeholder chapters count as none: their list is hidden, Up next still shows.
-                    unitCount: chaptersAreReal(chapters) ? chapters.count : 0,
+                    // Any known or fetched chapters (including numbered placeholders) keep the list visible
+                    // for both signed-in and guest/untracked readers.
+                    unitCount: resolvedUnitCount,
                     hasNextUnit: nextChapter != nil,
                     hasSource: hasAdaptation,
                     songCount: 0,

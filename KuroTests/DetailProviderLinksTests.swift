@@ -891,4 +891,73 @@ struct DetailProviderLinksTests {
 
         await harness.tearDown()
     }
+
+    @Test("Watchboard auto-detects Luxembourg/EU/major libraries via time zone, storefront, and language fallback with curated dropdown groups")
+    func watchboardCountryAutoDetectionAndPickerGroups() {
+        let unknownTZ = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let luxTZ = TimeZone(identifier: "Europe/Luxembourg") ?? .gmt
+        let berlinTZ = TimeZone(identifier: "Europe/Berlin") ?? .gmt
+
+        // Physical time zone wins for travelers / residents in Luxembourg or Germany.
+        #expect(KuroStreamingRegion.automaticCountryCode(
+            timeZone: luxTZ,
+            storefrontCountryCode: nil,
+            locale: Locale(identifier: "de_DE")
+        ) == "LU")
+        #expect(KuroStreamingRegion.automaticCountryCode(
+            timeZone: berlinTZ,
+            storefrontCountryCode: nil,
+            locale: Locale(identifier: "en_US")
+        ) == "DE")
+
+        // When time zone & explicit region are absent, language maps to default EU/major country.
+        #expect(KuroStreamingRegion.automaticCountryCode(
+            timeZone: unknownTZ,
+            storefrontCountryCode: nil,
+            locale: Locale(identifier: "de")
+        ) == "DE")
+        #expect(KuroStreamingRegion.automaticCountryCode(
+            timeZone: unknownTZ,
+            storefrontCountryCode: nil,
+            locale: Locale(identifier: "fr")
+        ) == "FR")
+        #expect(KuroStreamingRegion.automaticCountryCode(
+            timeZone: unknownTZ,
+            storefrontCountryCode: nil,
+            locale: Locale(identifier: "lb")
+        ) == "LU")
+        #expect(KuroStreamingRegion.automaticCountryCode(
+            timeZone: unknownTZ,
+            storefrontCountryCode: nil,
+            locale: Locale(identifier: "en_GB")
+        ) == "GB")
+
+        let providers = [
+            ProviderAvailabilityProvider(
+                slug: "crunchyroll",
+                displayName: "Crunchyroll",
+                url: "https://www.crunchyroll.com",
+                languages: ["ja", "en", "pt"],
+                audioLanguages: ["ja", "en"],
+                subtitleLanguages: ["pt", "en"],
+                countriesByAudioLang: ["ja": ["US", "DE", "LU", "BR"], "en": ["US", "GB"]],
+                countriesBySubtitleLang: ["pt": ["BR", "PT"], "en": ["LU", "SG"]],
+                isStale: false
+            ),
+        ]
+        let groups = KuroStreamingRegion.pickerGroups(
+            activeCountry: "lu",
+            providers: providers,
+            locale: Locale(identifier: "en_US")
+        )
+        #expect(groups.detectedCountry == "LU")
+        #expect(groups.majorLibraries == ["US", "GB", "DE", "FR", "JP", "CA", "AU", "KR"])
+        #expect(groups.europe.contains("NL"))
+        #expect(groups.europe.contains("BE"))
+        #expect(groups.europe.contains("CH"))
+        #expect(groups.europe.contains("NO"))
+        #expect(!groups.europe.contains("LU"))
+        #expect(!groups.europe.contains("DE"))
+        #expect(groups.worldwideExtras == ["BR", "SG"])
+    }
 }

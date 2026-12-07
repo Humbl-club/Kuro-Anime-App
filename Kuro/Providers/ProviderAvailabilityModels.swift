@@ -314,6 +314,66 @@ nonisolated enum KuroStreamingRegion {
         return storefrontAlpha3ToAlpha2[trimmed]
     }
 
+    /// Maps primary BCP-47 device languages to their default European/major streaming country
+    /// when neither physical time zone nor explicit storefront/region identifies a country.
+    private static let languageToDefaultCountry: [String: String] = [
+        "de": "DE",
+        "lb": "LU",
+        "fr": "FR",
+        "nl": "NL",
+        "it": "IT",
+        "es": "ES",
+        "pt": "PT",
+        "pl": "PL",
+        "sv": "SE",
+        "da": "DK",
+        "nb": "NO", "nn": "NO", "no": "NO",
+        "fi": "FI",
+        "ga": "IE",
+        "cs": "CZ",
+        "el": "GR",
+        "ro": "RO",
+        "hu": "HU",
+        "sk": "SK",
+        "hr": "HR",
+        "bg": "BG",
+        "lt": "LT",
+        "lv": "LV",
+        "et": "EE",
+        "sl": "SI",
+        "mt": "MT",
+        "ja": "JP",
+        "ko": "KR",
+        "en": "US",
+    ]
+
+    /// Largest global anime streaming catalogues shown prominently in the country picker.
+    static let majorLibraryCodes: [String] = [
+        "US", "GB", "DE", "FR", "JP", "CA", "AU", "KR",
+    ]
+
+    /// EU member states plus UK, Switzerland, and Norway.
+    static let euAndEuropeCodes: [String] = [
+        "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR",
+        "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL",
+        "PL", "PT", "RO", "SK", "SI", "ES", "SE", "GB", "CH", "NO",
+    ]
+
+    struct CountryPickerGroups: Sendable, Equatable {
+        let detectedCountry: String
+        let majorLibraries: [String]
+        let europe: [String]
+        let worldwideExtras: [String]
+    }
+
+    /// Maps the locale's primary language subtag to an ISO 3166-1 alpha-2 country code.
+    static func countryCode(forLanguage locale: Locale) -> String? {
+        guard let code = locale.language.languageCode?.identifier.lowercased(), !code.isEmpty else {
+            return nil
+        }
+        return languageToDefaultCountry[code]
+    }
+
     static func automaticCountryCode(
         timeZone: TimeZone = .autoupdatingCurrent,
         storefrontCountryCode: String? = nil,
@@ -322,6 +382,7 @@ nonisolated enum KuroStreamingRegion {
         countryCode(forTimeZone: timeZone)
             ?? countryCode(forStorefrontAlpha3: storefrontCountryCode)
             ?? normalize(locale.region?.identifier)
+            ?? countryCode(forLanguage: locale)
             ?? "US"
     }
 
@@ -345,6 +406,48 @@ nonisolated enum KuroStreamingRegion {
     static func localizedName(for code: String, locale: Locale = .autoupdatingCurrent) -> String {
         guard let normalized = normalize(code) else { return code }
         return locale.localizedString(forRegionCode: normalized) ?? normalized
+    }
+
+    /// Builds deduplicated country dropdown sections anchored on the detected country,
+    /// major global streaming libraries, EU/European markets, and any extra countries
+    /// carrying the current title.
+    static func pickerGroups(
+        activeCountry: String,
+        providers: [ProviderAvailabilityProvider] = [],
+        locale: Locale = .autoupdatingCurrent
+    ) -> CountryPickerGroups {
+        let detected = normalize(activeCountry) ?? "US"
+        var seen: Set<String> = [detected]
+
+        let majorLibraries = majorLibraryCodes.filter { seen.insert($0).inserted }
+
+        let europe = euAndEuropeCodes
+            .filter { seen.insert($0).inserted }
+            .sorted {
+                localizedName(for: $0, locale: locale)
+                    .localizedCaseInsensitiveCompare(localizedName(for: $1, locale: locale)) == .orderedAscending
+            }
+
+        let extraPool = Set(
+            providers.flatMap { provider in
+                Array(provider.countriesByAudioLang.values.joined())
+                    + Array(provider.countriesBySubtitleLang.values.joined())
+            }
+            .compactMap(normalize)
+        )
+        let worldwideExtras = extraPool
+            .filter { seen.insert($0).inserted }
+            .sorted {
+                localizedName(for: $0, locale: locale)
+                    .localizedCaseInsensitiveCompare(localizedName(for: $1, locale: locale)) == .orderedAscending
+            }
+
+        return CountryPickerGroups(
+            detectedCountry: detected,
+            majorLibraries: majorLibraries,
+            europe: europe,
+            worldwideExtras: worldwideExtras
+        )
     }
 }
 

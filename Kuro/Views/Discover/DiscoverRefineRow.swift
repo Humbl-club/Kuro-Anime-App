@@ -15,33 +15,41 @@ struct DiscoverRefineRow: View {
     @Binding var selection: DiscoverRailFilter
 
     var body: some View {
-        FlowLayout(spacing: 16) {
-            ForEach(DiscoverRailFilter.allCases, id: \.self) { filter in
-                let selected = filter == selection
-                let word = DiscoverIssueCopy.refineWord(filter, german: KuroLocale.isGerman)
-                Button {
-                    guard !selected else { return }
-                    KuroAccessibility.impactHaptic(.light)
-                    selection = filter
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(DiscoverRailFilter.allCases, id: \.self) { filter in
+                    let selected = filter == selection
+                    let word = DiscoverIssueCopy.refineWord(filter, german: KuroLocale.isGerman)
+                    Button {
+                        guard !selected else { return }
+                        KuroAccessibility.impactHaptic(.light)
+                        selection = filter
+                    } label: {
                         Text(word)
-                            .font(.kuroCustom(11, weight: .medium, relativeTo: .caption1, maxSize: 22))
-                            .foregroundStyle(selected ? Color.kuroInk : Color.kuroMuted)
+                            .font(.kuroCustom(12, weight: .medium, relativeTo: .caption1, maxSize: 22))
+                            .foregroundStyle(selected ? Color.white : Color.kuroInkSecondary)
                             .lineLimit(1)
                             .fixedSize()
-                        Rectangle()
-                            .fill(selected ? Color.kuroInk : Color.clear)
-                            .frame(width: 16, height: 1.5)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 7)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(selected ? Color.kuroInk : Color.kuroControlFill)
+                            )
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(selected ? Color.clear : Color.kuroHairline, lineWidth: 0.5)
+                            )
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    .buttonStyle(HomeContactStyle())
+                    .accessibilityLabel(word)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
-                .buttonStyle(HomeContactStyle())
-                .accessibilityLabel(word)
-                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
+        .kuroSwipeExclusionZone()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(DiscoverIssueCopy.refineLabel(german: KuroLocale.isGerman))
     }
@@ -84,11 +92,23 @@ struct DiscoverIssueRail: View {
                                               ownCards: ownCards, refinePool: refinePool)
         let rail = Array(refined.cards.prefix(DiscoverIssueLayout.railCap))
         let seeAllTotal = refined.total
+        let offersSeeAll = onSeeAll != nil && DiscoverIssueLayout.offersSeeAll(total: seeAllTotal, shown: rail.count)
+        let german = KuroLocale.isGerman
         let motion = KuroMotion.playsMotionNow(reduceMotion: reduceMotion)
         VStack(alignment: .leading, spacing: 0) {
-            DiscoverSectionHeader(title: title, purpose: purpose, newMarker: newMarker, compact: compact)
-                .padding(.horizontal, gutter)
-                .padding(.bottom, purpose == nil ? (refines ? 2 : DiscoverIssueLayout.headingToContent) : 0)
+            DiscoverSectionHeader(
+                title: title,
+                purpose: purpose,
+                newMarker: newMarker,
+                compact: compact,
+                seeAllTitle: offersSeeAll ? DiscoverIssueCopy.seeAll(exactCount ? seeAllTotal : nil, german: german) : nil,
+                seeAllSpoken: offersSeeAll ? DiscoverIssueCopy.seeAllSpoken(exactCount ? seeAllTotal : nil, section: title, german: german) : nil,
+                onSeeAll: offersSeeAll ? {
+                    if refines, filter != .all, let onSeeAllRefined { onSeeAllRefined(filter) } else { onSeeAll?() }
+                } : nil
+            )
+            .padding(.horizontal, gutter)
+            .padding(.bottom, purpose == nil ? (refines ? 4 : DiscoverIssueLayout.headingToContent) : 0)
             if refines {
                 DiscoverRefineRow(selection: $filter)
                     .padding(.horizontal, gutter)
@@ -121,15 +141,6 @@ struct DiscoverIssueRail: View {
                     .padding(.vertical, 6)
                 }
                 .kuroSwipeExclusionZone()
-            }
-            if let onSeeAll, DiscoverIssueLayout.offersSeeAll(total: seeAllTotal, shown: rail.count) {
-                DiscoverTextAction(title: DiscoverIssueCopy.seeAll(exactCount ? seeAllTotal : nil, german: KuroLocale.isGerman),
-                                   spoken: DiscoverIssueCopy.seeAllSpoken(exactCount ? seeAllTotal : nil, section: title, german: KuroLocale.isGerman),
-                                   action: {
-                                       if refines, filter != .all, let onSeeAllRefined { onSeeAllRefined(filter) } else { onSeeAll() }
-                                   })
-                    .padding(.horizontal, gutter)
-                    .padding(.top, 4)
             }
         }
         .animation(motion ? KuroMotion.settle : nil, value: cards.map(\.id))

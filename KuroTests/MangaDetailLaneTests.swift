@@ -37,8 +37,8 @@ struct MangaDetailLaneTests {
         ProviderSheetItem(id: url, title: title, url: url, subtitle: nil, isVerified: false)
     }
 
-    @Test("Placeholder chapters hide the chapter list; Up next stays")
-    func placeholderChaptersHideTheChapterList() {
+    @Test("Numbered chapters keep the list visible for tracked and guest readers; realTitle strips redundant labels")
+    func numberedChaptersStayVisibleForTrackedAndGuestReaders() {
         let placeholders = [Self.chapter(24, title: "Chapter 24"), Self.chapter(25, title: "chapter 25"),
                             Self.chapter(26, title: nil), Self.chapter(27, title: "  ")]
         #expect(!MangaDetailSections.chaptersAreReal(placeholders))
@@ -50,18 +50,39 @@ struct MangaDetailLaneTests {
         #expect(MangaDetailSections.realTitle(Self.chapter(28, title: "Chapter 28", date: Date())) == nil)
         #expect(MangaDetailSections.realTitle(Self.chapter(28, title: "The Devil's Bargain")) == "The Devil's Bargain")
 
-        // Tracked, placeholders only: no rows counted, but the section still exists for Up next.
+        // Tracked, numbered chapters only: rows remain visible alongside Up next.
         let input = MangaDetailSections.input(hasSynopsis: true, hasHook: false, clubPeople: 0, isTracked: true,
                                               chapters: placeholders, nextChapter: 25, hasAdaptation: false,
                                               characterCount: 0, creditRows: 0, hasPublisherLink: false, hasClubs: false)
-        #expect(input.unitCount == 0)
+        #expect(input.unitCount == 27)
         #expect(DetailSectionPolicy.sections(for: input).contains(.units))
         #expect(DetailSectionPolicy.showsUpNext(for: input))
-        // Untracked with placeholders: no chapters block at all.
+        // Untracked / Guest mode with numbered chapters: chapters list remains visible without progress bookmark.
         var untracked = input
         untracked.isTracked = false
-        #expect(!DetailSectionPolicy.sections(for: untracked).contains(.units))
+        #expect(DetailSectionPolicy.sections(for: untracked).contains(.units))
         #expect(!DetailSectionPolicy.sections(for: untracked).contains(.progress))
+
+        // Untracked with zero chapters AND zero metadata total hides the chapters block.
+        let emptyUntracked = MangaDetailSections.input(hasSynopsis: true, hasHook: false, clubPeople: 0, isTracked: false,
+                                                       chapters: [], chapterCount: nil, latestChapter: nil,
+                                                       nextChapter: nil, hasAdaptation: false,
+                                                       characterCount: 0, creditRows: 0, hasPublisherLink: false, hasClubs: false)
+        #expect(emptyUntracked.unitCount == 0)
+        #expect(!DetailSectionPolicy.sections(for: emptyUntracked).contains(.units))
+
+        // Known total + synthetic fallback work for metadata-only manga in guest mode.
+        #expect(MangaDetailSections.knownChapterTotal(chapterCount: nil, latestChapter: 142.5, loadedChapters: []) == 142)
+        let metadataGuest = MangaDetailSections.input(hasSynopsis: true, hasHook: false, clubPeople: 0, isTracked: false,
+                                                      chapters: [], chapterCount: 54, latestChapter: nil,
+                                                      nextChapter: nil, hasAdaptation: false,
+                                                      characterCount: 0, creditRows: 0, hasPublisherLink: false, hasClubs: false)
+        #expect(metadataGuest.unitCount == 54)
+        #expect(DetailSectionPolicy.sections(for: metadataGuest).contains(.units))
+
+        let synthetic = MangaDetailSections.syntheticChapters(mangaId: 99, range: 1...3)
+        #expect(synthetic.map(\.number) == [1, 2, 3])
+        #expect(synthetic.allSatisfy { $0.id < 0 && $0.mangaId == 99 })
     }
 
     @Test("The bookmark shows Ch. N / total only when the total is known")

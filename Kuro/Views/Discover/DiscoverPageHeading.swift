@@ -89,19 +89,106 @@ struct DiscoverPurposeLine: View {
     }
 }
 
-/// The section heading block: the heading (with the NEW marker in its summary slot) and the purpose.
+/// The section heading block: optional top hairline rule, heading with top-right "See all ›" or NEW marker,
+/// and the editorial purpose line.
 struct DiscoverSectionHeader: View {
     let title: String
     let purpose: String?
     let newMarker: String?
     let compact: Bool
+    var showDivider: Bool = true
+    var seeAllTitle: String? = nil
+    var seeAllSpoken: String? = nil
+    var onSeeAll: (() -> Void)? = nil
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            DiscoverPageHeading(title: title, summary: newMarker, compact: compact, marksNew: newMarker != nil)
+            if showDivider {
+                Rectangle()
+                    .fill(Color.kuroHairline)
+                    .frame(height: 0.5)
+                    .padding(.bottom, 16)
+            }
+            if let seeAllTitle, let onSeeAll {
+                headingWithSeeAll(seeAllTitle: seeAllTitle, onSeeAll: onSeeAll)
+                if let newMarker, !newMarker.isEmpty {
+                    newMarkerBadge(newMarker)
+                        .padding(.top, 4)
+                }
+            } else {
+                DiscoverPageHeading(title: title, summary: newMarker, compact: compact, marksNew: newMarker != nil)
+            }
             if let purpose, !purpose.isEmpty {
                 DiscoverPurposeLine(text: purpose)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func headingWithSeeAll(seeAllTitle: String, onSeeAll: @escaping () -> Void) -> some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                titleLabel
+                seeAllButton(seeAllTitle: seeAllTitle, alignment: .leading, action: onSeeAll)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    titleLabel
+                    Spacer(minLength: 8)
+                    seeAllButton(seeAllTitle: seeAllTitle, alignment: .trailing, action: onSeeAll)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    titleLabel
+                    seeAllButton(seeAllTitle: seeAllTitle, alignment: .leading, action: onSeeAll)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private var titleLabel: some View {
+        Text(title)
+            .font(.kuroCustom(compact ? 22 : 24, weight: .semibold, relativeTo: .title2, maxSize: 40))
+            .tracking(-0.85)
+            .foregroundStyle(Color.kuroInk)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func seeAllButton(seeAllTitle: String, alignment: Alignment, action: @escaping () -> Void) -> some View {
+        Button {
+            KuroAccessibility.impactHaptic(.light)
+            action()
+        } label: {
+            Text(seeAllTitle)
+                .font(.kuroCustom(12, weight: .medium, relativeTo: .footnote, maxSize: 24))
+                .monospacedDigit()
+                .foregroundStyle(Color.kuroInkSecondary)
+                .frame(minHeight: 44, alignment: alignment)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(HomeContactStyle())
+        .accessibilityLabel(seeAllSpoken ?? seeAllTitle)
+    }
+
+    private func newMarkerBadge(_ marker: String) -> some View {
+        HStack(alignment: .center, spacing: 5) {
+            Circle()
+                .fill(Color.kuroInk.opacity(0.7))
+                .frame(width: 5, height: 5)
+                .accessibilityHidden(true)
+            Text(marker)
+                .font(.kuroCustom(compact ? 9 : 10, relativeTo: .caption2, maxSize: 20))
+                .monospacedDigit()
+                .foregroundStyle(HomeInk.calendarSummary)
         }
     }
 }

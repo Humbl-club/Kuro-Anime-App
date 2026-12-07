@@ -25,10 +25,10 @@ nonisolated enum DiscoverIssueLayout {
     static let openingToSwitch: CGFloat = 4
     static let openingStack: CGFloat = 10
     /// Above the first section after the contents line, then between sections.
-    static let firstSection: CGFloat = 22
-    static let section: CGFloat = 26
-    /// Section heading → its content (the calendar heading's 17).
-    static let headingToContent: CGFloat = 17
+    static let firstSection: CGFloat = 18
+    static let section: CGFloat = 28
+    /// Section heading → its content (the calendar heading's 15).
+    static let headingToContent: CGFloat = 15
     /// Heading → purpose line, and purpose line → content (usability spec §5.6).
     static let headingToPurpose: CGFloat = 6
     static let purposeToContent: CGFloat = 14

@@ -45,10 +45,20 @@ struct DiscoverFeatureTrio: View {
         let trio = Array(cards.dropFirst(feature ? 1 : 0).prefix(columns))
         let coverWidth = DiscoverIssueLayout.trioCoverWidth(column: column, columns: columns)
         let shown = (lead == nil ? 0 : 1) + trio.count
+        let offersSeeAll = DiscoverIssueLayout.offersSeeAll(total: total, shown: shown)
+        let german = KuroLocale.isGerman
         let motion = KuroMotion.playsMotionNow(reduceMotion: reduceMotion)
         VStack(alignment: .leading, spacing: 0) {
-            DiscoverSectionHeader(title: title, purpose: purpose, newMarker: newMarker, compact: compact)
-                .padding(.bottom, purpose == nil ? DiscoverIssueLayout.headingToContent : 0)
+            DiscoverSectionHeader(
+                title: title,
+                purpose: purpose,
+                newMarker: newMarker,
+                compact: compact,
+                seeAllTitle: offersSeeAll ? DiscoverIssueCopy.seeAll(exactCount ? total : nil, german: german) : nil,
+                seeAllSpoken: offersSeeAll ? DiscoverIssueCopy.seeAllSpoken(exactCount ? total : nil, section: title, german: german) : nil,
+                onSeeAll: offersSeeAll ? onSeeAll : nil
+            )
+            .padding(.bottom, purpose == nil ? DiscoverIssueLayout.headingToContent : 0)
             if let glance {
                 glance.padding(.bottom, 14)
             }
@@ -75,12 +85,6 @@ struct DiscoverFeatureTrio: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, lead == nil ? 0 : 14)
-            }
-            if DiscoverIssueLayout.offersSeeAll(total: total, shown: shown) {
-                DiscoverTextAction(title: DiscoverIssueCopy.seeAll(exactCount ? total : nil, german: KuroLocale.isGerman),
-                                   spoken: DiscoverIssueCopy.seeAllSpoken(exactCount ? total : nil, section: title, german: KuroLocale.isGerman),
-                                   action: onSeeAll)
-                    .padding(.top, 4)
             }
         }
         .animation(motion ? KuroMotion.settle : nil, value: cards.map(\.id))
@@ -229,7 +233,7 @@ struct DiscoverCoverTile: View {
                         .clipShape(RoundedRectangle(cornerRadius: DiscoverCoverTile.coverRadius, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: DiscoverCoverTile.coverRadius, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                                .strokeBorder(Color.kuroHairline, lineWidth: 0.5)
                         )
                         .shadow(color: Color.black.opacity(0.10), radius: 6, y: 3)
                         .kuroZoomSource(zoomID)

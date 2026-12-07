@@ -78,10 +78,17 @@ struct DetailWhereToWatchSection: View {
         isStreamingAvailabilityEnabled && !globalProviders.isEmpty
     }
 
+    private var selectedRegionCode: String {
+        if case .region(let code) = scope {
+            return code
+        }
+        return activeRegion
+    }
+
     private var inlineLanguages: [String] {
         ProviderAvailabilityLanguageFilter.inlineLanguages(
             from: globalProviders,
-            activeRegion: activeRegion,
+            activeRegion: selectedRegionCode,
             originalLanguage: originalLanguage,
             locale: KuroLocale.locale,
             limit: 5
@@ -98,7 +105,7 @@ struct DetailWhereToWatchSection: View {
         }
         return ProviderAvailabilityLanguageFilter.defaultLanguage(
             from: globalProviders,
-            activeRegion: activeRegion,
+            activeRegion: selectedRegionCode,
             locale: KuroLocale.locale
         ) ?? inlineLanguages.first
     }
@@ -152,7 +159,7 @@ struct DetailWhereToWatchSection: View {
     }
 
     private var regionName: String {
-        KuroStreamingRegion.localizedName(for: activeRegion, locale: KuroLocale.locale)
+        KuroStreamingRegion.localizedName(for: selectedRegionCode, locale: KuroLocale.locale)
     }
 
     private var fallbackHeadingNote: String? {
@@ -185,17 +192,27 @@ struct DetailWhereToWatchSection: View {
             .accessibilityElement(children: .contain)
             .onAppear { syncWatchboardDefaults() }
             .onChange(of: globalProviders) { _, _ in syncWatchboardDefaults() }
-            .onChange(of: activeRegion) { _, newRegion in
-                if case .region = scope {
-                    scope = .region(newRegion)
-                }
+            .onChange(of: scope) { _, newScope in
+                let targetRegion = if case .region(let code) = newScope { code } else { activeRegion }
                 if let lang = ProviderAvailabilityLanguageFilter.defaultLanguage(
                     from: globalProviders,
-                    activeRegion: newRegion,
+                    activeRegion: targetRegion,
                     locale: KuroLocale.locale
-                ) {
+                ), !inlineLanguages.contains(selectedLanguage ?? "") {
                     selectedLanguage = lang
-                    didAutoSelectLanguage = true
+                }
+            }
+            .onChange(of: activeRegion) { oldRegion, newRegion in
+                if scope == .region(oldRegion) {
+                    scope = .region(newRegion)
+                    if let lang = ProviderAvailabilityLanguageFilter.defaultLanguage(
+                        from: globalProviders,
+                        activeRegion: newRegion,
+                        locale: KuroLocale.locale
+                    ) {
+                        selectedLanguage = lang
+                        didAutoSelectLanguage = true
+                    }
                 }
             }
         }
@@ -206,7 +223,7 @@ struct DetailWhereToWatchSection: View {
         didAutoSelectLanguage = true
         selectedLanguage = ProviderAvailabilityLanguageFilter.defaultLanguage(
             from: globalProviders,
-            activeRegion: activeRegion,
+            activeRegion: selectedRegionCode,
             locale: KuroLocale.locale
         ) ?? inlineLanguages.first
     }
@@ -219,58 +236,24 @@ struct DetailWhereToWatchSection: View {
             .detailLineHeight(17 * 1.4, size: 17, relativeTo: .title3)
             .accessibilityAddTraits(.isHeader)
 
-        let toggle = HStack(spacing: 8) {
-            scopeOptionButton(
-                title: regionName,
-                isSelected: scope == .region(activeRegion)
-            ) {
-                KuroAccessibility.impactHaptic(.light)
-                scope = .region(activeRegion)
-            }
-            Text("·")
-                .font(.detailSF(10, relativeTo: .caption2))
-                .foregroundStyle(DetailInk.count)
-                .accessibilityHidden(true)
-            scopeOptionButton(
-                title: KuroLocale.text("Worldwide", "Weltweit"),
-                isSelected: scope == .allCountries
-            ) {
-                KuroAccessibility.impactHaptic(.light)
-                scope = .allCountries
-            }
-        }
+        let countryPicker = DetailCountryScopeMenu(
+            scope: $scope,
+            activeRegion: activeRegion,
+            providers: globalProviders
+        )
         .kuroSwipeExclusionZone()
 
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 heading.fixedSize()
                 Spacer(minLength: 8)
-                toggle
+                countryPicker.fixedSize()
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 heading.fixedSize(horizontal: false, vertical: true)
-                toggle
+                countryPicker
             }
         }
-    }
-
-    private func scopeOptionButton(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.detailSF(11, isSelected ? .semibold : .regular, relativeTo: .footnote))
-                .foregroundStyle(isSelected ? Color.kuroInk : DetailInk.creditRole)
-                .padding(.bottom, 3)
-                .overlay(alignment: .bottom) {
-                    if isSelected {
-                        Rectangle().fill(Color.kuroInk).frame(height: 1.5)
-                    }
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.vertical, -10)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     @ViewBuilder
@@ -363,13 +346,13 @@ struct DetailWhereToWatchSection: View {
             if hasDub && hasSub && match.dubCountries != match.subtitleCountries {
                 let dubCountries = ProviderAvailabilityLanguageFilter.formatCountries(
                     match.dubCountries,
-                    preferredRegion: activeRegion,
+                    preferredRegion: selectedRegionCode,
                     locale: KuroLocale.locale,
                     maxNamed: 2
                 )
                 let subCountries = ProviderAvailabilityLanguageFilter.formatCountries(
                     match.subtitleCountries,
-                    preferredRegion: activeRegion,
+                    preferredRegion: selectedRegionCode,
                     locale: KuroLocale.locale,
                     maxNamed: 2
                 )
@@ -380,7 +363,7 @@ struct DetailWhereToWatchSection: View {
             if hasDub {
                 return ProviderAvailabilityLanguageFilter.formatCountries(
                     match.dubCountries,
-                    preferredRegion: activeRegion,
+                    preferredRegion: selectedRegionCode,
                     locale: KuroLocale.locale,
                     maxNamed: 3
                 )
@@ -388,14 +371,14 @@ struct DetailWhereToWatchSection: View {
             if hasSub {
                 return ProviderAvailabilityLanguageFilter.formatCountries(
                     match.subtitleCountries,
-                    preferredRegion: activeRegion,
+                    preferredRegion: selectedRegionCode,
                     locale: KuroLocale.locale,
                     maxNamed: 3
                 )
             }
             return ProviderAvailabilityLanguageFilter.formatCountries(
                 match.allCountries,
-                preferredRegion: activeRegion,
+                preferredRegion: selectedRegionCode,
                 locale: KuroLocale.locale,
                 maxNamed: 3
             )
@@ -414,7 +397,7 @@ struct DetailWhereToWatchSection: View {
         let availableCountries = Array(Set(globalMatches.flatMap(\.allCountries)))
         let countriesLine = ProviderAvailabilityLanguageFilter.formatCountries(
             availableCountries,
-            preferredRegion: activeRegion,
+            preferredRegion: selectedRegionCode,
             locale: KuroLocale.locale,
             maxNamed: 3
         )
@@ -692,6 +675,115 @@ private struct DetailWatchFilterPill: View {
     }
 }
 
+// MARK: - Monochrome Country Scope Dropdown Menu
+
+private struct DetailCountryScopeMenu: View {
+    @Binding var scope: ProviderAvailabilityScope
+    let activeRegion: String
+    let providers: [ProviderAvailabilityProvider]
+
+    private var groups: KuroStreamingRegion.CountryPickerGroups {
+        KuroStreamingRegion.pickerGroups(
+            activeCountry: activeRegion,
+            providers: providers,
+            locale: KuroLocale.locale
+        )
+    }
+
+    private var currentLabel: String {
+        switch scope {
+        case .allCountries:
+            return KuroLocale.text("Worldwide", "Weltweit")
+        case .region(let code):
+            let name = KuroStreamingRegion.localizedName(for: code, locale: KuroLocale.locale)
+            return "\(name) (\(code))"
+        }
+    }
+
+    private func countryMenuRow(_ code: String) -> some View {
+        let name = KuroStreamingRegion.localizedName(for: code, locale: KuroLocale.locale)
+        let isSelected = scope == .region(code)
+        return Button {
+            KuroAccessibility.impactHaptic(.light)
+            scope = .region(code)
+        } label: {
+            if isSelected {
+                Label("\(name) (\(code))", systemImage: "checkmark")
+            } else {
+                Text("\(name) (\(code))")
+            }
+        }
+    }
+
+    var body: some View {
+        Menu {
+            Button {
+                KuroAccessibility.impactHaptic(.light)
+                scope = .allCountries
+            } label: {
+                if scope == .allCountries {
+                    Label(KuroLocale.text("Worldwide", "Weltweit"), systemImage: "checkmark")
+                } else {
+                    Text(KuroLocale.text("Worldwide", "Weltweit"))
+                }
+            }
+
+            Section(KuroLocale.text("Your Country", "Aktuelles Land")) {
+                countryMenuRow(groups.detectedCountry)
+            }
+
+            if !groups.majorLibraries.isEmpty {
+                Section(KuroLocale.text("Major Libraries", "Wichtigste Kataloge")) {
+                    ForEach(groups.majorLibraries, id: \.self) { code in
+                        countryMenuRow(code)
+                    }
+                }
+            }
+
+            if !groups.europe.isEmpty {
+                Section(KuroLocale.text("Europe & EU", "Europa & EU")) {
+                    ForEach(groups.europe, id: \.self) { code in
+                        countryMenuRow(code)
+                    }
+                }
+            }
+
+            if !groups.worldwideExtras.isEmpty {
+                Section(KuroLocale.text("More Countries", "Weitere Länder")) {
+                    ForEach(groups.worldwideExtras, id: \.self) { code in
+                        countryMenuRow(code)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(currentLabel)
+                    .font(.detailSF(11, .medium, relativeTo: .footnote))
+                    .foregroundStyle(Color.kuroInk)
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(DetailInk.creditRole)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(Color.kuroControlFill)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(Color.kuroHairline, lineWidth: 0.5)
+            )
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(KuroLocale.text("Streaming country: \(currentLabel)", "Streaming-Land: \(currentLabel)"))
+        .accessibilityHint(KuroLocale.text("Choose a country or Worldwide.", "Wähle ein Land oder Weltweit."))
+    }
+}
+
 // MARK: - Full Provider Selection Sheet (Editorial Hairline Grammar)
 
 struct ProviderSelectionSheet: View {
@@ -750,6 +842,13 @@ struct ProviderSelectionSheet: View {
         availability?.effectiveStreamingCountryCode ?? KuroStreamingRegion.automaticCountryCode()
     }
 
+    private var selectedRegionCode: String {
+        if case .region(let code) = scope {
+            return code
+        }
+        return activeRegion
+    }
+
     private var providerRanking: [String] {
         availability?.animeProviderRanking ?? ["crunchyroll", "netflix", "hidive", "disney", "amazon", "hulu", "youtube", "apple", "max"]
     }
@@ -804,7 +903,7 @@ struct ProviderSelectionSheet: View {
 
     private var explainerBody: String {
         if hasVerifiedGlobalData {
-            let regionName = KuroStreamingRegion.localizedName(for: activeRegion, locale: KuroLocale.locale)
+            let regionName = KuroStreamingRegion.localizedName(for: selectedRegionCode, locale: KuroLocale.locale)
             return switch scope {
             case .region:
                 KuroLocale.text(
@@ -881,28 +980,15 @@ struct ProviderSelectionSheet: View {
 
     @ViewBuilder
     private var filterControls: some View {
-        let regionName = KuroStreamingRegion.localizedName(for: activeRegion, locale: KuroLocale.locale)
         VStack(alignment: .leading, spacing: 8) {
-            DetailEyebrow(text: KuroLocale.text("Region & Language", "Region & Sprache"), size: 8)
+            DetailEyebrow(text: KuroLocale.text("Country & Language", "Land & Sprache"), size: 8)
                 .accessibilityAddTraits(.isHeader)
 
-            HStack(spacing: 6) {
-                DetailWatchFilterPill(
-                    label: "\(regionName) (\(activeRegion))",
-                    isSelected: scope == .region(activeRegion)
-                ) {
-                    KuroAccessibility.impactHaptic(.light)
-                    scope = .region(activeRegion)
-                }
-
-                DetailWatchFilterPill(
-                    label: KuroLocale.text("Worldwide", "Weltweit"),
-                    isSelected: scope == .allCountries
-                ) {
-                    KuroAccessibility.impactHaptic(.light)
-                    scope = .allCountries
-                }
-            }
+            DetailCountryScopeMenu(
+                scope: $scope,
+                activeRegion: activeRegion,
+                providers: globalProviders
+            )
 
             if !availableLanguages.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -939,7 +1025,7 @@ struct ProviderSelectionSheet: View {
     private var matchedLinksSection: some View {
         if filteredMatches.isEmpty {
             ProviderEmptyFilteredRegionCard(
-                regionName: KuroStreamingRegion.localizedName(for: activeRegion, locale: KuroLocale.locale),
+                regionName: KuroStreamingRegion.localizedName(for: selectedRegionCode, locale: KuroLocale.locale),
                 languageName: selectedLanguage.map { KuroStreamingLanguage.localizedName(for: $0, locale: KuroLocale.locale) },
                 globalMatchCount: globalMatchCountForLanguage,
                 showsGlobalButton: scope != .allCountries && globalMatchCountForLanguage > 0,
@@ -960,7 +1046,7 @@ struct ProviderSelectionSheet: View {
                                 match: match,
                                 languageCode: selectedLanguage,
                                 scope: scope,
-                                preferredRegion: activeRegion
+                                preferredRegion: selectedRegionCode
                             )
                         }
                         .buttonStyle(.plain)
@@ -1002,7 +1088,7 @@ struct ProviderSelectionSheet: View {
         let lines = match.detailLines(
             languageCode: selectedLanguage,
             scope: scope,
-            preferredRegion: activeRegion,
+            preferredRegion: selectedRegionCode,
             locale: KuroLocale.locale,
             maxNamed: 5
         )
