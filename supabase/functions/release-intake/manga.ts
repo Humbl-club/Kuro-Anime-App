@@ -84,6 +84,7 @@ export type MangaResult = {
   nonOfficialReleases: number;
   events: number;
   estimates: number;
+  chaptersUpserted: number;
   mangaPatched: number;
   errors: number;
   stoppedEarly: string | null;
@@ -187,6 +188,56 @@ export function dedupeReleases(
   }
   const chapters = [...byNumber.entries()].map(([number, date]) => ({ number, date })).sort((a, b) => b.number - a.number);
   return { chapters, dropped };
+}
+
+export type ChapterReleaseUpsert = { number: number; date: string; title: string | null };
+
+/** Returns a real chapter title if supplied, dropping empty values, placeholders ("Chapter N"), and the series title itself. */
+export function sanitizeChapterTitle(rawTitle: unknown, seriesTitle?: unknown): string | null {
+  if (typeof rawTitle !== "string") return null;
+  const trimmed = rawTitle.trim();
+  if (!trimmed) return null;
+  if (typeof seriesTitle === "string") {
+    const cleanSeries = seriesTitle.trim();
+    if (cleanSeries && trimmed.toLowerCase() === cleanSeries.toLowerCase()) return null;
+  }
+  if (/^(chapter|ch\.?)\s*\d+(\.\d+)?$/i.test(trimmed)) return null;
+  return trimmed.slice(0, 300);
+}
+
+/**
+ * Official-group integer chapters (>= 1) with valid release_date <= today, ready for non-destructive
+ * enrichment via `upsert_manga_chapter_release_v1`. Fractional/missing/non-official records are ignored.
+ */
+export function extractChapterReleasesForUpsert(
+  // deno-lint-ignore no-explicit-any
+  results: any[],
+  seriesId: number,
+  officialGroupIds: ReadonlySet<number>,
+  today: string,
+  seriesTitle?: unknown,
+): ChapterReleaseUpsert[] {
+  const byNumber = new Map<number, ChapterReleaseUpsert>();
+  for (const r of results) {
+    const metaSeries = r?.metadata?.series?.series_id;
+    if (metaSeries != null && Number(metaSeries) !== seriesId) continue;
+    const record = r?.record ?? r;
+    if (!isOfficialRelease(record, officialGroupIds)) continue;
+    const number = parseChapterNumber(record?.chapter);
+    const date = typeof record?.release_date === "string" ? record.release_date.trim() : "";
+    if (number === null || !Number.isInteger(number) || number < 1) continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today) continue;
+    const title = sanitizeChapterTitle(record?.chapter_title ?? record?.subtitle, seriesTitle) ??
+      sanitizeChapterTitle(record?.title, seriesTitle);
+    const prior = byNumber.get(number);
+    if (!prior) {
+      byNumber.set(number, { number, date, title });
+    } else {
+      if (date < prior.date) prior.date = date;
+      if (!prior.title && title) prior.title = title;
+    }
+  }
+  return [...byNumber.values()].sort((a, b) => b.number - a.number);
 }
 
 // deno-lint-ignore no-explicit-any
@@ -322,6 +373,7 @@ export async function runMangaReleases(
     nonOfficialReleases: 0,
     events: 0,
     estimates: 0,
+    chaptersUpserted: 0,
     mangaPatched: 0,
     errors: 0,
     stoppedEarly: null,
@@ -381,6 +433,7 @@ export async function runMangaReleases(
 
       const rows: ReleaseEventRow[] = [];
       let dated: DatedChapter[] = [];
+      let chapterUpserts: ChapterReleaseUpsert[] = [];
       if (officialGroups.size > 0) {
         const releases = await mu.request(`${MU_API}/releases/search`, {
           method: "POST",
@@ -393,6 +446,7 @@ export async function runMangaReleases(
         result.nonOfficialReleases += official.dropped;
         // history only: a record dated after today is not a release yet
         dated = official.chapters.filter((c) => c.date <= today);
+        chapterUpserts = extractChapterReleasesForUpsert(raw, seriesId, officialGroups, today, s?.title);
       }
       for (const c of dated.slice(0, Math.max(0, opts.confirmedPastLimit))) {
         rows.push({
@@ -432,7 +486,26 @@ export async function runMangaReleases(
         });
         result.estimates++;
       }
-      if (!opts.dryRun) await writeReleaseEvents(supabase, rows);
+      if (!opts.dryRun) {
+        await writeReleaseEvents(supabase, rows);
+        for (const ch of chapterUpserts.slice(0, Math.max(0, opts.confirmedPastLimit))) {
+          try {
+            const { error: chErr } = await supabase.rpc("upsert_manga_chapter_release_v1", {
+              p_manga_id: candidate.id,
+              p_chapter_number: ch.number,
+              p_release_date: ch.date,
+              p_title: ch.title,
+            });
+            if (chErr) {
+              console.error("release-intake upsert_manga_chapter_release_v1 failed:", candidate.id, ch.number, chErr.message ?? chErr);
+            } else {
+              result.chaptersUpserted++;
+            }
+          } catch (rpcErr) {
+            console.error("release-intake upsert_manga_chapter_release_v1 threw:", candidate.id, ch.number, rpcErr instanceof Error ? rpcErr.message : rpcErr);
+          }
+        }
+      }
       result.events += rows.length;
       if (result.sampleRows.length < 5) result.sampleRows.push(...rows.slice(0, 5 - result.sampleRows.length));
 

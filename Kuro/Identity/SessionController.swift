@@ -1065,6 +1065,14 @@ final class SessionController {
             }
         }
 
+        // Personal user-list realtime (`anime_user_lists`/`manga_user_lists`) stays off unless
+        // `library_realtime_v1` is explicitly enabled; foreground delta sync remains active.
+        if flags.isLibraryRealtimeV1Enabled {
+            libraryRealtime.subscribe()
+        } else if libraryRealtime.subscribedUserId != nil {
+            await libraryRealtime.stop()
+        }
+
         // Streaming availability: load registry + user services / region preference (non-blocking)
         if flags.isStreamingAvailabilityV1Enabled || flags.isStreamingAvailabilityCountryV3Enabled {
             Task {

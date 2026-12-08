@@ -27,11 +27,15 @@ Deno.test("muNeverOverlapsReleaseIntake: no MangaUpdates run fires from 03:30 to
       assert.ok(m < MU_QUIET_WINDOW.startMinute || m > MU_QUIET_WINDOW.endMinute, `MangaUpdates fires at minute ${m} inside the quiet window`);
     }
   }
-  // the window is the only gap: every other even minute of the day fires
+  // steady-state MangaUpdates fires at :00 and :30 outside 03:30-04:20 UTC (46 runs/day)
   const fires = jobMinutes(MU_JOBS);
-  for (let m = 0; m < 1440; m += 2) {
-    const inWindow = m >= MU_QUIET_WINDOW.startMinute && m <= MU_QUIET_WINDOW.endMinute;
-    assert.equal(fires.has(m), !inWindow, `minute ${m}`);
+  assert.equal(fires.size, 46, "46 steady-state MangaUpdates runs per day");
+  for (let h = 0; h < 24; h++) {
+    for (const min of [0, 30]) {
+      const m = h * 60 + min;
+      const inWindow = m >= MU_QUIET_WINDOW.startMinute && m <= MU_QUIET_WINDOW.endMinute;
+      assert.equal(fires.has(m), !inWindow, `minute ${m}`);
+    }
   }
   // the guard inside the handler
   assert.equal(inMangaUpdatesQuietWindow(at(3, 29)), false);
@@ -72,88 +76,94 @@ Deno.test("cron expressions parse and the staggered handlers never share a minut
   assert.throws(() => parseCron("* * 1 * *"));
 });
 
-// Counts from the 2026-11-09 inventory (spec section 3.1) and the figures of the spec's throughput table.
-const COUNTS = { anime: 21_867, manga: 41_899, annAnimeRecords: 20_000, muRequests: 80_000, pageviewsCalls: 28_800 };
-const PER_RUN = { wikidataQueries: 4, annRequests: 45, muRequests: 45, pageviewsCalls: 200, composeTitles: 5_000 };
-const SPEC = { wikidataInitialHours: 8, annInitialHours: 4.5, muInitialDays: 2.6, muRunsPerDay: 695, pageviewsInitialHours: 12, pageviewsRefreshRuns: 144, composeFirstRuns: 13, wikidataQueriesPerDay: 384 };
+// Steady-state 90%-cut schedule invariants (~3,444 catalogue-intake invocations/30d vs ~36,700 initial backfill).
+const COUNTS = { anime: 21_867, manga: 41_899, annAnimeRecords: 20_000, pageviewsCalls: 28_800 };
+const PER_RUN = { pageviewsCalls: 200 };
+const STEADY_SPEC = { pageviewsRefreshRuns: 144, maxMonthlyInvocations: 4_000, priorMonthlyInvocations: 36_700 };
 const within = (actual: number, spec: number) => Math.abs(actual - spec) / spec <= 0.1;
 
-Deno.test("passLengthsMatchSpecTable: initial pass and refresh recomputed from the constants stay within 10% of spec section 3.1", () => {
-  const runsPerDay = (jobs: typeof CRON_JOBS) => jobMinutes(jobs, 1).size;
-  const jobs = (h: string, medium?: string, phase?: string) => CRON_JOBS.filter((j) => j.handler === h && (!medium || j.medium === medium) && (!phase || j.phase === phase));
-
-  // Wikidata: 128 queries, 4 per run, one run per medium every 30 min (each medium 48 runs a day)
-  const wdQueries = Math.ceil(COUNTS.anime / WIKIDATA_BATCH) + Math.ceil(COUNTS.manga / WIKIDATA_BATCH);
-  assert.equal(wdQueries, 128);
-  const wdRuns = Math.ceil(wdQueries / PER_RUN.wikidataQueries);
-  const wdRunsPerDay = runsPerDay(jobs("wikidata"));
-  const wdHours = (wdRuns / wdRunsPerDay) * 24;
-  assert.ok(within(wdHours, SPEC.wikidataInitialHours), `wikidata initial pass ${wdHours} h vs ${SPEC.wikidataInitialHours}`);
-  assert.ok(within(wdRunsPerDay * PER_RUN.wikidataQueries, SPEC.wikidataQueriesPerDay), "wikidata queries per day");
-  assert.ok(wdQueries <= wdRunsPerDay * PER_RUN.wikidataQueries, "a daily refresh fits in a day");
-
-  // ANN records: 20,000 / 50 = 400 requests
-  const annRequests = Math.ceil(COUNTS.annAnimeRecords / ANN_BATCH);
-  assert.equal(annRequests, 400);
-  const annHours = (Math.ceil(annRequests / PER_RUN.annRequests) / runsPerDay(jobs("ann"))) * 24;
-  assert.ok(within(annHours, SPEC.annInitialHours), `ann initial pass ${annHours} h vs ${SPEC.annInitialHours}`);
-
-  // MangaUpdates: ~80,000 requests, 45 per run
-  const muPerDay = runsPerDay(MU_JOBS);
-  assert.ok(within(muPerDay, SPEC.muRunsPerDay), `mangaupdates runs per day ${muPerDay} vs ${SPEC.muRunsPerDay}`);
-  const muDays = Math.ceil(COUNTS.muRequests / PER_RUN.muRequests) / muPerDay;
-  assert.ok(within(muDays, SPEC.muInitialDays), `mangaupdates initial pass ${muDays} d vs ${SPEC.muInitialDays}`);
-
-  // Pageviews: 28,800 calls, ~200 per serial 50 s run; one run every 5 min across the two media
-  const pvRuns = Math.ceil(COUNTS.pageviewsCalls / PER_RUN.pageviewsCalls);
-  const pvInitialHours = (pvRuns / runsPerDay(jobs("pageviews", undefined, "initial"))) * 24;
-  assert.ok(within(pvInitialHours, SPEC.pageviewsInitialHours), `pageviews initial pass ${pvInitialHours} h vs ${SPEC.pageviewsInitialHours}`);
-  const weekly = jobs("pageviews", undefined, "refresh");
-  const weeklyRuns = jobMinutes(weekly, 0).size; // Sunday only
-  assert.ok(within(weeklyRuns, SPEC.pageviewsRefreshRuns), `pageviews weekly runs ${weeklyRuns} vs ${SPEC.pageviewsRefreshRuns}`);
-  assert.ok(weeklyRuns * PER_RUN.pageviewsCalls >= COUNTS.pageviewsCalls, "the Sunday window covers a full weekly refresh");
-  assert.equal(jobMinutes(weekly, 1).size, 0, "the weekly refresh does not run on other days");
-
-  // compose / publish: <= 5,000 titles an hour; ~64,000 titles for the first full compose
-  const composeRuns = Math.ceil((COUNTS.anime + COUNTS.manga) / PER_RUN.composeTitles);
-  assert.ok(within(composeRuns, SPEC.composeFirstRuns), `compose first full pass ${composeRuns} runs vs ${SPEC.composeFirstRuns}`);
-  const minuteOfHour = (h: string, medium: "anime" | "manga" = "anime") => [...new Set([...jobMinutes(jobs(h, medium), 1)].map((m) => m % 60))];
-  assert.deepEqual(minuteOfHour("compose", "anime"), [55]);
-  assert.deepEqual(minuteOfHour("compose", "manga"), [57]);
-  assert.deepEqual(minuteOfHour("publish", "anime"), [58]);
-  assert.equal(jobMinutes(jobs("compose", "anime"), 1).size, 24, "hourly");
-  assert.equal(jobs("compose", "anime")[0]?.extra?.limit, 200, "compose anime capped at 200 per hourly run to avoid Edge CPU limits");
-  // create: hourly on :20 manga and :23 anime (3 min apart for single lock; :23 collides with no other non-initial job)
-  assert.deepEqual(minuteOfHour("create", "manga"), [20]);
-  assert.deepEqual(minuteOfHour("create", "anime"), [23]);
-  assert.equal(jobMinutes(jobs("create", "anime"), 1).size, 24, "create anime hourly");
-  const createAnimeMinutes = jobMinutes(jobs("create", "anime"), 1);
-  const nonInitialWithoutCreateAnime = jobMinutes(
-    CRON_JOBS.filter((j) => j.phase !== "initial" && !(j.handler === "create" && j.medium === "anime")),
-    1,
-  );
-  for (const m of createAnimeMinutes) {
-    assert.equal(nonInitialWithoutCreateAnime.has(m), false, `create anime minute ${m} collides with another non-initial job`);
+function monthlyInvocations(jobs: readonly (typeof CRON_JOBS)[number][]): number {
+  let total = 0;
+  for (let day = 0; day < 30; day++) {
+    const dow = day % 7;
+    for (const j of jobs) total += firingMinutes(j.schedule, dow).length;
   }
-  // fill_empty: hourly on odd minutes (:03 anime, :09 manga), 6 min apart for single lock, clear of other non-initial jobs
-  assert.deepEqual(minuteOfHour("fill_empty", "anime"), [3]);
-  assert.deepEqual(minuteOfHour("fill_empty", "manga"), [9]);
-  assert.equal(jobMinutes(jobs("fill_empty", "anime"), 1).size, 24, "fill_empty anime hourly");
-  assert.equal(jobMinutes(jobs("fill_empty", "manga"), 1).size, 24, "fill_empty manga hourly");
-  const fillEmptyMinutes = jobMinutes(jobs("fill_empty"), 1);
-  const otherNonInitialMinutes = jobMinutes(
-    CRON_JOBS.filter((j) => j.phase !== "initial" && j.handler !== "fill_empty"),
-    1,
-  );
-  for (const m of fillEmptyMinutes) {
-    assert.equal(otherNonInitialMinutes.has(m), false, `fill_empty minute ${m} collides with another non-initial job`);
+  return total;
+}
+
+Deno.test("steadyStateSchedule: 90%-cut throughput, zero initial pageviews jobs, and collision-free 6h pipeline", () => {
+  const runsPerDay = (jobs: typeof CRON_JOBS, dow = 1) => jobMinutes(jobs, dow).size;
+  const jobs = (h: string, medium?: string, phase?: string) =>
+    CRON_JOBS.filter((j) => j.handler === h && (!medium || j.medium === medium) && (!phase || j.phase === phase));
+  const minuteOfHour = (h: string, medium: "anime" | "manga" = "anime") => [
+    ...new Set([...jobMinutes(jobs(h, medium), 1)].map((m) => m % 60)),
+  ];
+
+  // Overall 30-day invocation cut >= 85% (~3,444 vs ~36,700)
+  const monthly = monthlyInvocations(CRON_JOBS);
+  assert.ok(monthly <= STEADY_SPEC.maxMonthlyInvocations, `monthly invocations ${monthly} exceeds ${STEADY_SPEC.maxMonthlyInvocations}`);
+  assert.ok(monthly <= STEADY_SPEC.priorMonthlyInvocations * 0.15, `monthly invocations ${monthly} not >=85% cut`);
+
+  // No initial pageviews jobs remain in steady state
+  assert.equal(jobs("pageviews", undefined, "initial").length, 0, "initial pageviews jobs should be retired");
+
+  // Wikidata & ANN: every 6 h (00/06/12/18 UTC) staggered by 15 min
+  assert.equal(Math.ceil(COUNTS.anime / WIKIDATA_BATCH) + Math.ceil(COUNTS.manga / WIKIDATA_BATCH), 128);
+  assert.equal(Math.ceil(COUNTS.annAnimeRecords / ANN_BATCH), 400);
+  assert.equal(runsPerDay(jobs("wikidata", "anime")), 4);
+  assert.equal(runsPerDay(jobs("wikidata", "manga")), 4);
+  assert.equal(runsPerDay(jobs("ann", "anime")), 4);
+  assert.deepEqual(minuteOfHour("wikidata", "anime"), [0]);
+  assert.deepEqual(minuteOfHour("wikidata", "manga"), [15]);
+  assert.deepEqual(minuteOfHour("ann", "anime"), [30]);
+
+  // MangaUpdates: 46 runs/day outside 03:30-04:20 UTC; new series 4 runs/day at :45
+  assert.equal(runsPerDay(MU_JOBS), 46);
+  assert.equal(runsPerDay(jobs("mangaupdates_new", "manga")), 4);
+  assert.deepEqual(minuteOfHour("mangaupdates_new", "manga"), [45]);
+
+  // Pageviews weekly Sunday refresh unchanged (144 runs on Sunday, 0 on weekdays)
+  const weekly = jobs("pageviews", undefined, "refresh");
+  const weeklyRuns = jobMinutes(weekly, 0).size;
+  assert.ok(within(weeklyRuns, STEADY_SPEC.pageviewsRefreshRuns), `pageviews weekly runs ${weeklyRuns} vs ${STEADY_SPEC.pageviewsRefreshRuns}`);
+  assert.ok(weeklyRuns * PER_RUN.pageviewsCalls >= COUNTS.pageviewsCalls, "Sunday window covers a full weekly refresh");
+  assert.equal(jobMinutes(weekly, 1).size, 0, "weekly refresh does not run on weekdays");
+
+  // 6h pipeline at 01/07/13/19 UTC: create (:10/:15) -> compose (:25/:30) -> publish (:40/:45) -> fill_empty (:50/:55)
+  assert.deepEqual(minuteOfHour("create", "manga"), [10]);
+  assert.deepEqual(minuteOfHour("create", "anime"), [15]);
+  assert.deepEqual(minuteOfHour("compose", "anime"), [25]);
+  assert.deepEqual(minuteOfHour("compose", "manga"), [30]);
+  assert.deepEqual(minuteOfHour("publish", "anime"), [40]);
+  assert.deepEqual(minuteOfHour("publish", "manga"), [45]);
+  assert.deepEqual(minuteOfHour("fill_empty", "anime"), [50]);
+  assert.deepEqual(minuteOfHour("fill_empty", "manga"), [55]);
+
+  for (const h of ["create", "compose", "publish", "fill_empty"] as const) {
+    assert.equal(runsPerDay(jobs(h, "anime")), 4, `${h} anime 4/day`);
+    assert.equal(runsPerDay(jobs(h, "manga")), 4, `${h} manga 4/day`);
+  }
+
+  assert.equal(jobs("create", "manga")[0]?.extra?.limit, 25);
+  assert.equal(jobs("create", "anime")[0]?.extra?.limit, 300);
+  assert.equal(jobs("compose", "anime")[0]?.extra?.limit, 200, "compose anime capped at 200 to avoid Edge CPU limits");
+  assert.equal(jobs("fill_empty", "anime")[0]?.extra?.limit, 100);
+  assert.equal(jobs("fill_empty", "manga")[0]?.extra?.limit, 150);
+
+  // Within the 01/07/13/19 UTC pipeline hours, no two pipeline jobs share a minute
+  const pipeline = CRON_JOBS.filter((j) => ["create", "compose", "publish", "fill_empty"].includes(j.handler));
+  const seenPipelineMinutes = new Set<number>();
+  for (const j of pipeline) {
+    for (const m of firingMinutes(j.schedule, 1)) {
+      assert.equal(seenPipelineMinutes.has(m), false, `pipeline collision at minute ${m} for ${j.name}`);
+      seenPipelineMinutes.add(m);
+    }
   }
 });
 
-Deno.test("passLengthsMatchSpecTable: a slower run would fail the check (the guard is live)", () => {
-  // 100 pageviews calls per run would double the initial pass to ~24 h, outside the 10% band
-  const hours = (Math.ceil(COUNTS.pageviewsCalls / 100) / 288) * 24;
-  assert.equal(within(hours, SPEC.pageviewsInitialHours), false);
+Deno.test("steadyStateSchedule: excessive invocation budget fails the check (the guard is live)", () => {
+  assert.equal(monthlyInvocations(CRON_JOBS) <= STEADY_SPEC.maxMonthlyInvocations, true);
+  assert.equal(STEADY_SPEC.priorMonthlyInvocations <= STEADY_SPEC.maxMonthlyInvocations, false);
 });
 
 Deno.test("renderCronSql: every job is scheduled once with its payload, no secret literal", () => {

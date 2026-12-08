@@ -91,19 +91,23 @@ final class ProviderAvailabilityStore: AccountScopedState {
     @ObservationIgnored let flags: FeatureFlags
     /// Scoped defaults used to read account audio preferences (`sub`/`dub`).
     @ObservationIgnored let userDefaults: UserDefaults
+    /// Bounded TTL-aware LRU disk cache for public global Watchboard availability.
+    @ObservationIgnored private let detailDiskCache: KuroPublicDetailDiskCache?
 
     init(
         client: SupabaseClient?,
         accountSession: AccountSessionCoordinator,
         catalog: CatalogStore,
         flags: FeatureFlags,
-        userDefaults: UserDefaults = .standard
+        userDefaults: UserDefaults = .standard,
+        detailDiskCache: KuroPublicDetailDiskCache? = CatalogStore.defaultDetailDiskCache()
     ) {
         self.client = client
         self.accountSession = accountSession
         self.catalog = catalog
         self.flags = flags
         self.userDefaults = userDefaults
+        self.detailDiskCache = detailDiskCache
     }
 
     /// The SDK client, or `MissingSupabaseConfiguration` when the app has none.
@@ -472,6 +476,28 @@ final class ProviderAvailabilityStore: AccountScopedState {
         }
     }
 
+    private func cacheGlobalProviderAvailability(
+        _ providers: [ProviderAvailabilityProvider],
+        forKey key: String,
+        fetchedAt: Date
+    ) {
+        if globalProviderAvailabilityCache.count > 100 {
+            let cutoff = fetchedAt.addingTimeInterval(-Self.detailAvailabilityTTL)
+            let expired = globalProviderAvailabilityFetchedAt.filter { $0.value <= cutoff }.map(\.key)
+            for oldKey in expired {
+                globalProviderAvailabilityFetchedAt[oldKey] = nil
+                globalProviderAvailabilityCache[oldKey] = nil
+            }
+            while globalProviderAvailabilityCache.count > 100,
+                  let oldestKey = globalProviderAvailabilityFetchedAt.min(by: { $0.value < $1.value })?.key {
+                globalProviderAvailabilityFetchedAt[oldestKey] = nil
+                globalProviderAvailabilityCache[oldestKey] = nil
+            }
+        }
+        globalProviderAvailabilityCache[key] = providers
+        globalProviderAvailabilityFetchedAt[key] = fetchedAt
+    }
+
     /// Loads global (all-country, all-language) provider availability for a single media item.
     /// Kept isolated from `providerAvailabilityCache` so region-scoped caches never mix.
     func fetchGlobalProviderAvailability(
@@ -480,11 +506,18 @@ final class ProviderAvailabilityStore: AccountScopedState {
     ) async -> [ProviderAvailabilityProvider] {
         let normalizedType = mediaType.uppercased()
         let key = "\(normalizedType)-\(mediaId)"
+        let diskKey = "watch_global_\(normalizedType)_\(mediaId)"
         let now = Date()
         if let cached = globalProviderAvailabilityCache[key],
            let fetchedAt = globalProviderAvailabilityFetchedAt[key],
            now.timeIntervalSince(fetchedAt) < Self.detailAvailabilityTTL {
             return cached
+        }
+
+        if let detailDiskCache,
+           let diskCached = await detailDiskCache.read(key: diskKey, as: [ProviderAvailabilityProvider].self) {
+            cacheGlobalProviderAvailability(diskCached, forKey: key, fetchedAt: Date())
+            return diskCached
         }
 
         let payload = [["media_type": normalizedType, "media_id": "\(mediaId)"]]
@@ -528,20 +561,14 @@ final class ProviderAvailabilityStore: AccountScopedState {
             }
             let fresh = (raw.first?.providers ?? []).filter { !$0.isStale }
             let resolvedAt = Date()
-            if globalProviderAvailabilityCache.count > 100 {
-                let cutoff = resolvedAt.addingTimeInterval(-Self.detailAvailabilityTTL)
-                let expired = globalProviderAvailabilityFetchedAt.filter { $0.value <= cutoff }.map(\.key)
-                for oldKey in expired {
-                    globalProviderAvailabilityFetchedAt[oldKey] = nil
-                    globalProviderAvailabilityCache[oldKey] = nil
-                }
-                while globalProviderAvailabilityCache.count > 100, let oldestKey = globalProviderAvailabilityFetchedAt.min(by: { $0.value < $1.value })?.key {
-                    globalProviderAvailabilityFetchedAt[oldestKey] = nil
-                    globalProviderAvailabilityCache[oldestKey] = nil
-                }
+            cacheGlobalProviderAvailability(fresh, forKey: key, fetchedAt: resolvedAt)
+            if let detailDiskCache {
+                await detailDiskCache.write(
+                    key: diskKey,
+                    value: fresh,
+                    ttlSeconds: KuroPublicDetailDiskCache.watchGlobalTTL
+                )
             }
-            globalProviderAvailabilityCache[key] = fresh
-            globalProviderAvailabilityFetchedAt[key] = resolvedAt
             return fresh
         } catch is CancellationError {
             return globalProviderAvailabilityCache[key] ?? []
@@ -1152,3 +1179,18 @@ final class ProviderAvailabilityStore: AccountScopedState {
     }
 }
 #endif
+
+extension ProviderAvailabilityProvider: Encodable {
+    nonisolated func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(slug, forKey: .slug)
+        try container.encode(displayName, forKey: .displayName)
+        try container.encodeIfPresent(url, forKey: .url)
+        try container.encode(languages, forKey: .languages)
+        try container.encode(audioLanguages, forKey: .audioLanguages)
+        try container.encode(subtitleLanguages, forKey: .subtitleLanguages)
+        try container.encode(countriesByAudioLang, forKey: .countriesByAudioLang)
+        try container.encode(countriesBySubtitleLang, forKey: .countriesBySubtitleLang)
+        try container.encode(isStale, forKey: .isStale)
+    }
+}

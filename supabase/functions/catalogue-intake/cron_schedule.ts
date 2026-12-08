@@ -29,39 +29,33 @@ export function inMangaUpdatesQuietWindow(nowMs: number): boolean {
 }
 
 export const CRON_JOBS: readonly CronJob[] = [
-  // Wikidata: 4 queries per run; anime and manga alternate every 15 min (384 queries/day in total).
-  { name: "catalogue-intake-wikidata-anime", schedule: "0,30 * * * *", handler: "wikidata", medium: "anime" },
-  { name: "catalogue-intake-wikidata-manga", schedule: "15,45 * * * *", handler: "wikidata", medium: "manga" },
-  // ANN (anime only): every 30 min.
-  { name: "catalogue-intake-ann-anime", schedule: "10,40 * * * *", handler: "ann", medium: "anime" },
-  // MangaUpdates (manga only): every 2 min except 03:30-04:20, as three expressions (cron cannot express the gap
-  // in one) plus the handler guard above.
-  { name: "catalogue-intake-mangaupdates-a", schedule: "*/2 0-2,5-23 * * *", handler: "mangaupdates", medium: "manga" },
-  { name: "catalogue-intake-mangaupdates-b", schedule: "0-28/2 3 * * *", handler: "mangaupdates", medium: "manga" },
-  { name: "catalogue-intake-mangaupdates-c", schedule: "22-58/2 4 * * *", handler: "mangaupdates", medium: "manga" },
-  // MangaUpdates new series (Task 15c): twice an hour on ODD minutes, so it never shares a minute with the matcher (even
-  // minutes, each run ends within 50 s) and never runs in 03:30-04:20 (release-intake): :07 and :37 except 03:37 and 04:07.
-  { name: "catalogue-intake-mangaupdates-new-a", schedule: "7,37 0-2,5-23 * * *", handler: "mangaupdates_new", medium: "manga" },
-  { name: "catalogue-intake-mangaupdates-new-b", schedule: "7 3 * * *", handler: "mangaupdates_new", medium: "manga" },
-  { name: "catalogue-intake-mangaupdates-new-c", schedule: "37 4 * * *", handler: "mangaupdates_new", medium: "manga" },
-  // create (Task 15c): DB only + local title match, minYear 2024 insert mode, staggered 3 min apart for single lock.
-  { name: "catalogue-intake-create-manga", schedule: "20 * * * *", handler: "create", medium: "manga", extra: { mode: "insert", minYear: 2024, limit: 25 } },
-  { name: "catalogue-intake-create-anime", schedule: "23 * * * *", handler: "create", medium: "anime", extra: { mode: "insert", minYear: 2024, limit: 300 } },
-  // Pageviews: about 200 serial calls per 50 s run. Initial pass: both media every 10 min (offset 5 min),
-  // i.e. one run every 5 min. Refresh: Sunday 00:00-12:00 on the same grid.
-  { name: "catalogue-intake-pageviews-anime-initial", schedule: "0-50/10 * * * *", handler: "pageviews", medium: "anime", phase: "initial" },
-  { name: "catalogue-intake-pageviews-manga-initial", schedule: "5-55/10 * * * *", handler: "pageviews", medium: "manga", phase: "initial" },
+  // Steady-state 90%-cut schedule (~3,444 catalogue-intake invocations/month vs ~36,700 initial backfill).
+  // Wikidata: 4 queries per run, every 6 h (anime :00, manga :15).
+  { name: "catalogue-intake-wikidata-anime", schedule: "0 */6 * * *", handler: "wikidata", medium: "anime" },
+  { name: "catalogue-intake-wikidata-manga", schedule: "15 */6 * * *", handler: "wikidata", medium: "manga" },
+  // ANN (anime only): every 6 h at :30.
+  { name: "catalogue-intake-ann-anime", schedule: "30 */6 * * *", handler: "ann", medium: "anime" },
+  // MangaUpdates (manga only): every 30 min except 03:30-04:20 UTC quiet window around release-intake (03:50 UTC),
+  // as three expressions plus the handler guard above.
+  { name: "catalogue-intake-mangaupdates-a", schedule: "0,30 0-2,5-23 * * *", handler: "mangaupdates", medium: "manga" },
+  { name: "catalogue-intake-mangaupdates-b", schedule: "0 3 * * *", handler: "mangaupdates", medium: "manga" },
+  { name: "catalogue-intake-mangaupdates-c", schedule: "30 4 * * *", handler: "mangaupdates", medium: "manga" },
+  // MangaUpdates new series: every 6 h on an odd minute (:45), clear of the 03:30-04:20 quiet window and even-minute matcher.
+  { name: "catalogue-intake-mangaupdates-new-a", schedule: "45 0,6,12,18 * * *", handler: "mangaupdates_new", medium: "manga" },
+  // create: DB only + local title match, minYear 2024 insert mode, every 6 h staggered 5 min apart.
+  { name: "catalogue-intake-create-manga", schedule: "10 1,7,13,19 * * *", handler: "create", medium: "manga", extra: { mode: "insert", minYear: 2024, limit: 25 } },
+  { name: "catalogue-intake-create-anime", schedule: "15 1,7,13,19 * * *", handler: "create", medium: "anime", extra: { mode: "insert", minYear: 2024, limit: 300 } },
+  // Pageviews weekly Sunday refresh (00:00-12:00 UTC on 5-min alternating grid; initial jobs unscheduled).
   { name: "catalogue-intake-pageviews-anime-weekly", schedule: "0-50/10 0-11 * * 0", handler: "pageviews", medium: "anime", phase: "refresh" },
   { name: "catalogue-intake-pageviews-manga-weekly", schedule: "5-55/10 0-11 * * 0", handler: "pageviews", medium: "manga", phase: "refresh" },
-  // compose hourly at :55/:57 (staggered 2 min apart for single lock, clear of */2 mangaupdates and :58 publish)
-  // and publish hourly at :58/:59.
-  { name: "catalogue-intake-compose-anime", schedule: "55 * * * *", handler: "compose", medium: "anime", extra: { limit: 200 } },
-  { name: "catalogue-intake-compose-manga", schedule: "57 * * * *", handler: "compose", medium: "manga" },
-  { name: "catalogue-intake-publish-anime", schedule: "58 * * * *", handler: "publish", medium: "anime" },
-  { name: "catalogue-intake-publish-manga", schedule: "59 * * * *", handler: "publish", medium: "manga" },
-  // Non-destructive fill_empty publish (runs after compose; odd minutes clear of */2 mangaupdates, 6 min apart for single lock).
-  { name: "catalogue-intake-fill-empty-anime", schedule: "3 * * * *", handler: "fill_empty", medium: "anime", extra: { limit: 50 } },
-  { name: "catalogue-intake-fill-empty-manga", schedule: "9 * * * *", handler: "fill_empty", medium: "manga", extra: { limit: 100 } },
+  // compose / publish / fill_empty pipeline in each 6 h window (01/07/13/19 UTC), staggered to avoid lock collisions.
+  { name: "catalogue-intake-compose-anime", schedule: "25 1,7,13,19 * * *", handler: "compose", medium: "anime", extra: { limit: 200 } },
+  { name: "catalogue-intake-compose-manga", schedule: "30 1,7,13,19 * * *", handler: "compose", medium: "manga" },
+  { name: "catalogue-intake-publish-anime", schedule: "40 1,7,13,19 * * *", handler: "publish", medium: "anime" },
+  { name: "catalogue-intake-publish-manga", schedule: "45 1,7,13,19 * * *", handler: "publish", medium: "manga" },
+  // Non-destructive fill_empty publish (runs after compose & publish in each 6 h window).
+  { name: "catalogue-intake-fill-empty-anime", schedule: "50 1,7,13,19 * * *", handler: "fill_empty", medium: "anime", extra: { limit: 100 } },
+  { name: "catalogue-intake-fill-empty-manga", schedule: "55 1,7,13,19 * * *", handler: "fill_empty", medium: "manga", extra: { limit: 150 } },
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -147,9 +141,11 @@ export function renderCronSql(jobs: readonly CronJob[] = CRON_JOBS): string {
     );
   }
   lines.push(
-    "-- After the initial pageviews pass has covered every title (spec 3.1: about 12 h), drop the initial jobs:",
+    "-- Legacy initial/high-frequency jobs superseded by the steady-state 90%-cut schedule:",
     "--   select cron.unschedule('catalogue-intake-pageviews-anime-initial');",
     "--   select cron.unschedule('catalogue-intake-pageviews-manga-initial');",
+    "--   select cron.unschedule('catalogue-intake-mangaupdates-new-b');",
+    "--   select cron.unschedule('catalogue-intake-mangaupdates-new-c');",
     "",
   );
   return lines.join("\n");

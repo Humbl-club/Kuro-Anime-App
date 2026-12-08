@@ -27,9 +27,25 @@ final class CatalogStore: MemoryPressureTrimmable {
     /// The account coordinator: a guest (no current account) sends no `enqueue_media_relation_refresh` (W5).
     @ObservationIgnored private let accountSession: AccountSessionCoordinator
 
-    init(client: SupabaseClient?, accountSession: AccountSessionCoordinator) {
+    /// Bounded TTL-aware LRU disk cache for public detail payloads (disabled by default under XCTest unless injected).
+    @ObservationIgnored private let detailDiskCache: KuroPublicDetailDiskCache?
+
+    nonisolated static func defaultDetailDiskCache() -> KuroPublicDetailDiskCache? {
+        let env = ProcessInfo.processInfo.environment
+        if env["XCTestConfigurationFilePath"] != nil || env["XCTestBundlePath"] != nil {
+            return nil
+        }
+        return .shared
+    }
+
+    init(
+        client: SupabaseClient?,
+        accountSession: AccountSessionCoordinator,
+        detailDiskCache: KuroPublicDetailDiskCache? = CatalogStore.defaultDetailDiskCache()
+    ) {
         self.client = client
         self.accountSession = accountSession
+        self.detailDiskCache = detailDiskCache
     }
 
     /// The SDK client, or `MissingSupabaseConfiguration` when the app has none.
@@ -144,8 +160,30 @@ final class CatalogStore: MemoryPressureTrimmable {
         }
     }
 
+    nonisolated private static func animeDiskKey(_ id: Int) -> String { "anime_detail_\(id)" }
+    nonisolated private static func mangaDiskKey(_ id: Int) -> String { "manga_detail_\(id)" }
+
+    private func cacheAnimeDetail(_ item: Anime, id: Int) {
+        animeDetailCache[id] = item
+        if animeDetailCache.count > 200, let k = animeDetailCache.keys.first {
+            animeDetailCache.removeValue(forKey: k)
+        }
+    }
+
+    private func cacheMangaDetail(_ item: Manga, id: Int) {
+        mangaDetailCache[id] = item
+        if mangaDetailCache.count > 200, let k = mangaDetailCache.keys.first {
+            mangaDetailCache.removeValue(forKey: k)
+        }
+    }
+
     private func loadAnimeById(_ animeId: Int) async throws -> Anime? {
-        let diskFallback: Anime? = await KuroDiskDetailCache.read(kind: .anime, id: animeId, as: Anime.self)
+        let cacheKey = Self.animeDiskKey(animeId)
+        if let detailDiskCache,
+           let diskCached = await detailDiskCache.read(key: cacheKey, as: Anime.self) {
+            cacheAnimeDetail(diskCached, id: animeId)
+            return diskCached
+        }
         let perf = KuroPerf.begin("db.anime_by_id")
         do {
             let client = try requiredClient()
@@ -158,21 +196,21 @@ final class CatalogStore: MemoryPressureTrimmable {
                 .value
             let item = rows.first
             if let item {
-                animeDetailCache[animeId] = item
-                // Keep cache bounded.
-                if animeDetailCache.count > 200, let k = animeDetailCache.keys.first {
-                    animeDetailCache.removeValue(forKey: k)
+                cacheAnimeDetail(item, id: animeId)
+                if let detailDiskCache {
+                    let ttl = KuroPublicDetailDiskCache.ttl(forMediaStatus: item.status)
+                    await detailDiskCache.write(key: cacheKey, value: item, ttlSeconds: ttl)
                 }
                 Task { await KuroDiskDetailCache.write(kind: .anime, id: animeId, value: item) }
             }
             KuroPerf.end(perf, message: item == nil ? "missing" : "ok")
             return item
         } catch {
-            if let diskFallback {
+            if let diskFallback = await KuroDiskDetailCache.read(kind: .anime, id: animeId, as: Anime.self) {
                 #if DEBUG
                 print("⚠️ anime_by_id network error, using disk fallback: \(error)")
                 #endif
-                animeDetailCache[animeId] = diskFallback
+                cacheAnimeDetail(diskFallback, id: animeId)
                 KuroPerf.end(perf, message: "disk_fallback")
                 return diskFallback
             }
@@ -190,7 +228,12 @@ final class CatalogStore: MemoryPressureTrimmable {
     }
 
     private func loadMangaById(_ mangaId: Int) async throws -> Manga? {
-        let diskFallback: Manga? = await KuroDiskDetailCache.read(kind: .manga, id: mangaId, as: Manga.self)
+        let cacheKey = Self.mangaDiskKey(mangaId)
+        if let detailDiskCache,
+           let diskCached = await detailDiskCache.read(key: cacheKey, as: Manga.self) {
+            cacheMangaDetail(diskCached, id: mangaId)
+            return diskCached
+        }
         let perf = KuroPerf.begin("db.manga_by_id")
         do {
             let client = try requiredClient()
@@ -203,20 +246,21 @@ final class CatalogStore: MemoryPressureTrimmable {
                 .value
             let item = rows.first
             if let item {
-                mangaDetailCache[mangaId] = item
-                if mangaDetailCache.count > 200, let k = mangaDetailCache.keys.first {
-                    mangaDetailCache.removeValue(forKey: k)
+                cacheMangaDetail(item, id: mangaId)
+                if let detailDiskCache {
+                    let ttl = KuroPublicDetailDiskCache.ttl(forMediaStatus: item.status)
+                    await detailDiskCache.write(key: cacheKey, value: item, ttlSeconds: ttl)
                 }
                 Task { await KuroDiskDetailCache.write(kind: .manga, id: mangaId, value: item) }
             }
             KuroPerf.end(perf, message: item == nil ? "missing" : "ok")
             return item
         } catch {
-            if let diskFallback {
+            if let diskFallback = await KuroDiskDetailCache.read(kind: .manga, id: mangaId, as: Manga.self) {
                 #if DEBUG
                 print("⚠️ manga_by_id network error, using disk fallback: \(error)")
                 #endif
-                mangaDetailCache[mangaId] = diskFallback
+                cacheMangaDetail(diskFallback, id: mangaId)
                 KuroPerf.end(perf, message: "disk_fallback")
                 return diskFallback
             }
